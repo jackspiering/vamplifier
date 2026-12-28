@@ -18,19 +18,21 @@ All three share one playback core. The core fetches playlists, connects to stati
 
 ### Included
 
-- Browse BitDial's stations, search by name, quality or source, and filter by quality
+- Browse BitDial's stations, search by name, genre, quality or source, and filter by quality
 - Several M3U playlists as sources, each of which can be turned off
 - Add your own FLAC M3U or stream address. Anything that isn't FLAC gets a friendly refusal.
 - Choose the sound output
-- Show how much bandwidth a station uses, and more numbers in nerd mode
-- Play, stop, volume, track info and automatic reconnect
+- Nerd mode: numbers and graphs about the download, FLAC, the connection, the sound and Vamplifier itself
+- A log of what goes wrong, and an issue template that asks for it
+- A light look, next to the dark one
+- Play, pause, volume, track info and automatic reconnect
 - Favourites and track history
 - A sleep timer that fades out
 - `vamplifier` as the command, with `vamp` as a shortcut
 
 ### Left out
 
-- Genre and country browsing. BitDial's M3U doesn't contain them, so this comes later.
+- Browsing by country
 - Media keys and the system's "now playing" controls
 - A background service. Closing the program stops the music, so `vamp play <station>` keeps its terminal busy and there is no `vamp stop`.
 
@@ -43,8 +45,10 @@ All three share one playback core. The core fetches playlists, connects to stati
 
 ### Look
 
-- Station list on top, and what's playing in a bar along the bottom, as in Spotify. Long names of stations and outputs then fit. In the first version, the bar was a panel on the right.
-- Tabs for stations, favourites, history and settings. Nerd mode takes the right side, or the list's place on a narrow terminal.
+- Station list on top, and what's playing in a bar along the bottom, as in Spotify. Long names of stations and outputs then fit.
+- The bar has a button to pause in the middle, the volume on the right, and the track, the format and the output below that. A third line is for what you should know, such as why the sound is resampled.
+- The list has a title above each column. Its last column says why a station can't play. On a narrow terminal, the reason takes the genre's place.
+- Tabs for stations, favourites, history, settings and about. Escape goes back to the stations. Nerd mode takes the right side, or the list's place on a narrow terminal.
 - The volume in drops of blood
 - Plain labels, with the blood theme in status messages, empty screens and errors:
 
@@ -56,12 +60,17 @@ All three share one playback core. The core fetches playlists, connects to stati
 | Sleep timer | Bleeding out in 30 min |
 | No favourites | Your blood bank is empty |
 
-- Red sound bars that follow the music, and a small bat that sleeps when playback stops. One key turns the animation off.
+- A sound wave above the bar that follows the music: thin red bars with their reflection, and the low tones in the middle. It is a flat line when nothing plays. One key turns it off.
+- Two surprises: one behind a search, and one in the About tab
 
 ### Defaults
 
-- Stations that can't play stay in the list and say why when selected. Vamplifier finds out beforehand which servers need encryption that Blood lacks: it opens a connection to each server once a week, without asking for sound. A server that doesn't answer isn't marked, and is asked again at the next start.
+- Stations that can't play stay in the list and say why when selected. Vamplifier finds out beforehand which servers need encryption that Blood lacks: it asks each station about itself once a week, but not for sound. A server that doesn't answer isn't marked, and is asked again at the next start.
 - Plain HTTP stations are allowed.
+- Genres are the stations' own, from `icy-genre`. On 28 December 2026, 87 of 104 stations sent that field, though some only say "Various". 51 already do so when asked without sound, and the rest when they play. When no station has a genre, the column isn't there.
+- Some stations leave out the artist, mostly when the title already has a dash in it, such as "Heart - 2023 Remaster". Vamplifier shows what they send. Looking the artist up elsewhere would tell others what you listen to.
+- On macOS, an output that doesn't support the station's rate goes to the closest one that costs the least, such as 96 kHz for 192 kHz. On Linux, PipeWire decides.
+- The log never has track titles, passwords in addresses, or what follows a "?" in them.
 - If a source can't be reached, use its last downloaded playlist.
 - If the chosen output isn't there, play on the system's output.
 - On start, the last station is selected but doesn't start playing.
@@ -149,7 +158,7 @@ Maxxima was only checked with `curl` and `openssl`, which showed that it accepts
 | 16-bit / 44.1 kHz | 48 kHz, switching turned off | 0%, because it was resampled |
 
 - **Test length:** each run compared 8 to 10 seconds at 100% volume.
-- **Glitches:** the first run had five gaps of 11 to 30 ms at the two high rates. The second run, with the same player, had none. In those gaps the sound was missing, not late, and the player never ran out of audio. macOS also reported an overload while its own `afplay` played at 192 kHz. That points to the virtual machine or the recorder, but it isn't proven.
+- **Glitches:** the first run had five gaps of 11 to 30 ms at the two high rates. The second run, with the same player, had none. In those gaps the sound was missing, not late, and the player never ran out of audio. macOS also reported an overload while its own `afplay` played at 192 kHz. That points to the virtual machine or the recorder, but it isn't proven. Since 0.11.0, the test plays the high rates with `afplay` first. If that loses sound too, Vamplifier may lose up to twice as much, with a maximum of 100 ms.
 - **Sample rate:** Vamplifier switched the output to the station's rate each time and put the old rate back afterwards. macOS reports the real rate, so showing resampling works.
 - **For v1:** put the old rate back after Ctrl-C too, and handle the output changing while a station plays, for example when headphones are plugged in.
 - **Requirements:** macOS 15 or newer on Apple Silicon.
@@ -160,6 +169,7 @@ Maxxima was only checked with `curl` and `openssl`, which showed that it accepts
 - [x] Sound output from Blood on macOS
 - [x] macOS sound output on a real Mac's speakers
 - [ ] Choosing another output on macOS
+- [ ] What a Mac's output and a real Linux sound card say that they support
 - [x] Playing for three minutes and through nine changes of format, on Linux
 - [ ] The same on macOS
 - [x] Sound output from Blood on Linux, through PipeWire's PulseAudio socket

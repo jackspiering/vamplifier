@@ -9,7 +9,8 @@ pub enum Setting {
     NewSource
     /// A place in `choices`.
     Output(u64)
-    Bars
+    Wave
+    Light
     Nerd
     Check
 }
@@ -19,7 +20,8 @@ pub fn Screen.options(s: Screen) -> Vec<Setting> {
     for i in 0..s.settings.sources.len() { out.push(.Source(i)) }
     out.push(.NewSource)
     for i in 0..s.choices().len() { out.push(.Output(i)) }
-    out.push(.Bars)
+    out.push(.Wave)
+    out.push(.Light)
     out.push(.Nerd)
     out.push(.Check)
     out
@@ -99,7 +101,8 @@ pub fn Screen.change_option(mut s: Screen) -> Vec<Act> {
             s.refresh("")
             [.Output(pick.id), .SaveSettings]
         }
-        .Bars => {
+        .Light => s.flip_light(),
+        .Wave => {
             s.settings.animate = !s.settings.animate
             s.clear_levels()
             [.SaveSettings]

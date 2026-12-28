@@ -26,19 +26,23 @@ vamp history
 
 | Key | |
 |---|---|
-| `Enter`, `Space` | Play the selected station, stop |
+| `Enter`, or a click | Play a station |
+| `Space`, or a click on the button | Pause, and play again |
 | `+`, `-` | Volume |
-| `/` | Search by name, quality or source |
-| `n` | Nerd mode: bandwidth, buffer, compression, connection, output, memory and processor |
+| `/` | Search by name, genre, quality or source |
+| `n` | Nerd mode: download, what FLAC saves, connection and encryption, what your output supports, memory and processor |
+| `l`, or a click on the sun or moon | Light or dark |
 | `o` | Choose the sound output |
 | `r` | Fetch the stations again |
 | `4` | Settings: sources of stations, sound output and options |
+| `5` | About: your version and build, and where the log is |
+| `Esc` | Back to the stations |
 
-A station with a red `x` can't be played, and says why when you select it. Some servers ask for a kind of encryption that Blood doesn't support yet.
+A station with a red `x` can't be played, and Vamplifier says why. Some servers ask for a kind of encryption that Blood doesn't support yet.
 
 ## Sound
 
-- **Sample rate:** Vamplifier asks your sound output to run at the station's own rate, and tells you when the system resamples instead.
+- **Sample rate:** Vamplifier asks your sound output to run at the station's own rate, and tells you when the system resamples instead, and why.
 - **Output:** Vamplifier plays on the system's output, or on the one you choose with `o`. If that one is unplugged, it goes back to the system's.
 - **PipeWire:** it uses 48 kHz for everything unless you allow more. Put this in `~/.config/pipewire/pipewire.conf.d/rates.conf` and log in again:
 
@@ -56,13 +60,18 @@ Nothing leaves your computer except these requests:
 
 - to BitDial, and to the playlists you add
 - to the stations you play
-- once a week, or when you refresh, to the servers of all listed stations that use encryption, to see whether Blood can reach them. Servers that don't answer are asked again at the next start. You can turn this off in Settings.
+- once a week, or when you refresh, to all listed stations, but without asking for sound: to see their genre, and whether Blood can reach them. Servers that don't answer are asked again at the next start. You can turn this off in Settings.
 
 | | Linux | macOS |
 |---|---|---|
 | Settings | `~/.config/vamplifier` | `~/Library/Application Support/Vamplifier` |
 | Favourites, history, your stations | `~/.local/share/vamplifier` | `~/Library/Application Support/Vamplifier` |
-| The last playlists, and which servers can be reached | `~/.cache/vamplifier` | `~/Library/Caches/Vamplifier` |
+| The last playlists, genres, and which servers can be reached | `~/.cache/vamplifier` | `~/Library/Caches/Vamplifier` |
+| The log | `~/.local/state/vamplifier` | `~/Library/Logs/Vamplifier` |
+
+## When something goes wrong
+
+Vamplifier writes problems with stations, sound outputs and files to `vamplifier.log`. It has at most 2 MB of them, and no track titles. [Open an issue](https://github.com/jackspiering/vamplifier/issues/new/choose) and paste the last part.
 
 ## Build
 

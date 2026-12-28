@@ -1,0 +1,84 @@
+/// What sound cards on Linux can play. ALSA describes that in `/proc/asound`, in
+/// one way for USB and in another for cards on the mainboard.
+namespace vamplifier
+
+/// What an output supports. Empty and 0 when unknown.
+@derive(Eq, Show)
+pub struct Limits { pub rates: Vec<u32> = [], pub bits: u8 = 0 }
+
+priv fn Limits.add_rates(mut l: Limits, low: u64, high: u64) {
+    for r in vamplifier.radio.RATES {
+        if low <= r.to_u64() && r.to_u64() <= high && !l.rates.contains(r) { l.rates.push(r) }
+    }
+    l.rates.sort()
+}
+
+priv fn Limits.add_bits(mut l: Limits, bits: u64) { l.bits = std.num.max(l.bits, std.num.min(bits, 32).to_u8()) }
+
+priv fn numbers(text: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for w in text.replace(",", " ").split(" ") {
+        let n: Option<u64> = try std.num.parse_u64(w)
+        if n is .Some(x) { out.push(x) }
+    }
+    out
+}
+
+/// Reads a USB card's `stream0`. Only the part about playing counts.
+pub fn read_usb(text: str) -> Limits {
+    let l = Limits {}
+    let plays = false
+    for raw in text.split("\n") {
+        let line = raw.trim()
+        if line == "Playback:" { plays = true }
+        if line == "Capture:" { plays = false }
+        if !plays { continue }
+        if line.starts_with("Rates: ") {
+            let all = numbers(line)
+            if line.contains("continuous") && all.len() == 2 {
+                l.add_rates(all[0], all[1])
+            } else {
+                for r in all { l.add_rates(r, r) }
+            }
+        }
+        if line.starts_with("Bits: ") { for b in numbers(line) { l.add_bits(b) } }
+    }
+    l
+}
+
+/// Reads a `codec#0` for the parts that play as `device`. A card has one for each
+/// chip, and most chips have several devices.
+pub fn read_codec(text: str, device: u32) -> Limits {
+    let l = Limits {}
+    let output = false
+    let ours = false
+    for raw in text.split("\n") {
+        let line = raw.trim()
+        if line.starts_with("Node ") {
+            output = line.contains("[Audio Output]")
+            ours = false
+        }
+        if line.starts_with("Device: ") { ours = line.ends_with(" device=$device") }
+        if !output || !ours { continue }
+        if line.starts_with("rates [") { for r in numbers(line) { l.add_rates(r, r) } }
+        if line.starts_with("bits [") { for b in numbers(line) { l.add_bits(b) } }
+    }
+    l
+}
+
+/// What device `device` of card `card` can play.
+pub fn card_limits(card: u32, device: u32) -> Limits needs { std.sys.Fs } {
+    let dir = "/proc/asound/card$card"
+    let files = (try std.sys.Fs.list(dir)).ok() ?? []
+    let out = Limits {}
+    for f in files {
+        let usb = f.name == "stream$device"
+        if !usb && !f.name.starts_with("codec#") { continue }
+        let b = (try std.sys.Fs.read_regular_bounded("$dir/${f.name}", 256 * 1024)).ok() ?? std.bytes.Bytes.new()
+        let text = std.text.from_utf8_lossy(b)
+        let l = if usb { read_usb(text) } else { read_codec(text, device) }
+        for r in l.rates { out.add_rates(r.to_u64(), r.to_u64()) }
+        out.add_bits(l.bits.to_u64())
+    }
+    out
+}

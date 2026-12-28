@@ -1,0 +1,66 @@
+/// Which encryption a station uses. Blood keeps that to itself, but the server's
+/// first answer names it before the encryption starts, so we listen in on that.
+namespace vamplifier.radio
+
+/// The encryption that a server chose last, such as "AES-256-GCM, X25519".
+pub struct Ear { priv heard: str = "" }
+
+pub fn Ear.new() -> std.sync.Mutex<Ear> { std.sync.Mutex.new(Ear {}) }
+
+priv fn Ear.keep(mut e: Ear, what: str) { e.heard = what.clone() }
+
+/// Tells which encryption the newest connection uses. "" when unknown.
+pub shareable service Handshake { fn cipher() -> str }
+
+pub layer Handshake.Heard(ear: std.sync.Mutex<Ear>): Handshake {
+    fn cipher() -> str { ear.with { mut e => e.heard.clone() } }
+}
+
+/// For when nobody listens in.
+pub layer Handshake.Unheard: Handshake {
+    fn cipher() -> str { "" }
+}
+
+/// Passes everything on, and notes what each server chooses. Provide this below
+/// the TLS of one player only, or connections mix up.
+pub layer std.sys.Net.Overhear(ear: std.sync.Mutex<Ear>): std.sys.Net needs { std.sys.Net } {
+    fn recv_upto(fd: std.os.Fd, mut into: std.bytes.Bytes, max_bytes: u64) -> u64 fails { std.sys.IoError } {
+        let n = std.sys.Net.recv_upto(fd, mut into, max_bytes)?
+        if server_hello(into) is .Some(what) { ear.with { mut e => e.keep(what) } }
+        n
+    }
+    ..
+}
+
+priv fn u16_at(b: [u8], at: u64) -> u64 { b[at].to_u64() * 256 + b[at + 1].to_u64() }
+
+/// Reads the server's choice from a TLS 1.3 "server hello", if that's what this is.
+pub fn server_hello(b: [u8]) -> Option<str> {
+    // Five bytes about the record, four about the message, a version and 32 random bytes.
+    if b.len() < 44 || b[0] != 22 || b[5] != 2 { return .None }
+    let end = 5 + u16_at(b, 3)
+    let at = 44 + b[43].to_u64()
+    if b.len() < end || end < at + 5 { return .None }
+    let cipher = match u16_at(b, at) {
+        0x1301 => "AES-128-GCM",
+        0x1302 => "AES-256-GCM",
+        0x1303 => "ChaCha20-Poly1305",
+        _ => return .None,
+    }
+    at += 5 // the cipher, a zero and the size of the extensions
+    while at + 6 <= end {
+        let size = u16_at(b, at + 2)
+        if u16_at(b, at) == 51 {
+            let keys = match u16_at(b, at + 4) {
+                23 => "P-256",
+                24 => "P-384",
+                29 => "X25519",
+                4588 => "X25519 with ML-KEM",
+                _ => "",
+            }
+            if !keys.is_empty() { return .Some("$cipher, $keys") }
+        }
+        at += 4 + size
+    }
+    .Some(cipher)
+}

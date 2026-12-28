@@ -37,7 +37,7 @@ pub fn Screen.taste_source(mut s: Screen, url: str) -> Vec<Act> {
 }
 
 /// A source answered, or didn't.
-pub fn Screen.hear_source(mut s: Screen, url: str, r: Result<str, str>) -> Vec<Act> {
+pub fn Screen.hear_source(mut s: Screen, url: str, r: Result<str, str>, now: i64) -> Vec<Act> {
     s.waiting -= std.num.min(s.waiting, 1)
     let fresh = url == s.tasting
     if fresh { s.tasting = "" }
@@ -87,18 +87,16 @@ priv fn Screen.sum_up(mut s: Screen) {
     s.notice = "Refreshed: ${count_text(now.len())}, $change."
 }
 
-/// Finds out which servers need encryption that Blood lacks. `again` also asks
-/// the ones that we know about.
+/// Asks stations what they play, and which encryption they need. `again` also asks
+/// those whose server we know already.
 pub fn Screen.check_servers(s: Screen, again: bool) -> Vec<Act> {
     if !s.settings.check { return [] }
-    let servers: Vec<str> = []
+    let all: Vec<str> = []
+    for x in s.own { all.push(x.url.clone()) }
+    for x in s.listed { all.push(x.url.clone()) }
     let urls: Vec<str> = []
-    for x in s.own { urls.push(x.url.clone()) }
-    for x in s.listed { urls.push(x.url.clone()) }
-    for url in urls {
-        let server = vamplifier.radio.locked_part(url)
-        if server.is_empty() || servers.contains(server) || !again && s.checks.contains(server) { continue }
-        servers.push(server)
+    for url in all {
+        if !urls.contains(url) && (again || !s.checks.contains(vamplifier.radio.server_part(url))) { urls.push(url.clone()) }
     }
-    if servers.is_empty() { [] } else { [.Check(servers)] }
+    if urls.is_empty() { [] } else { [.Check(urls)] }
 }

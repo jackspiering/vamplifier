@@ -1,0 +1,38 @@
+namespace vamplifier.radio
+
+/// A server's first answer: `cipher`, and a key of `group`.
+priv fn hello(cipher: u16, group: u16) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u16_be(0x0303)
+    b.push_bytes(Vec.filled(32, 7u8))
+    b.push_byte(32)
+    b.push_bytes(Vec.filled(32, 9u8))
+    b.push_u16_be(cipher)
+    b.push_byte(0)
+    b.push_u16_be(46)
+    b.push_bytes([0, 43, 0, 2, 3, 4]) // the version
+    b.push_u16_be(51)
+    b.push_u16_be(36)
+    b.push_u16_be(group)
+    b.push_u16_be(32)
+    b.push_bytes(Vec.filled(32, 5u8))
+    let out = std.bytes.Bytes.new()
+    out.push_bytes([22, 3, 3])
+    out.push_u16_be((b.len() + 4).to_u16())
+    out.push_bytes([2, 0, 0])
+    out.push_byte(b.len().to_u8())
+    out.push_bytes(b)
+    out.view_of().to_vec()
+}
+
+test "the server's answer tells which encryption it chose" {
+    assert server_hello(hello(0x1302, 29)) == .Some("AES-256-GCM, X25519")
+    assert server_hello(hello(0x1303, 23)) == .Some("ChaCha20-Poly1305, P-256")
+    // An unknown kind of key leaves the cipher.
+    assert server_hello(hello(0x1301, 999)) == .Some("AES-128-GCM")
+    let whole = hello(0x1301, 29)
+    assert server_hello(whole.view_of()[..60]) == .None
+    assert server_hello(std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Type: application/ogg\r\n\r\n")) == .None
+    whole[0] = 23
+    assert server_hello(whole) == .None
+}

@@ -56,3 +56,10 @@ test "ICY metadata is taken out, however the chunks fall" {
         assert seen == .Some(Track { artist: "A", title: "B" })
     }
 }
+
+test "titles lose the comma or the year that some stations put behind them" {
+    for (sent, want) in [("Heart - 2023 Remaster,", "Heart - 2023 Remaster"), ("Heaven For Everyone - Single Version,1995", "Heaven For Everyone - Single Version"),
+        ("Hello, Goodbye", "Hello, Goodbye"), ("Venus in Furs, 1967", "Venus in Furs, 1967"), (",", ""), ("", ""), ("1999", "1999")] {
+        std.test.assert_eq(sent, read_tags(tags(["TITLE=$sent"])).title, want.clone())
+    }
+}

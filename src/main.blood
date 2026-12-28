@@ -2,14 +2,29 @@
 /// so the player gets a task of its own.
 namespace vamplifier
 
+/// The player has a TLS of its own, which lets it hear what stations choose.
+priv fn player(desk: vamplifier.app.Desk)
+    needs { vamplifier.radio.Speaker, vamplifier.radio.Listener, std.sys.Random, std.sys.TlsRoots, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
+    let ear = vamplifier.radio.Ear.new()
+    listen_in(ear, desk)
+    let _ = std.sync.Mutex.into_inner(move ear)
+}
+
+priv fn listen_in(ear: std.sync.Mutex<vamplifier.radio.Ear>, desk: vamplifier.app.Desk)
+    needs { vamplifier.radio.Speaker, vamplifier.radio.Listener, std.sys.Random, std.sys.TlsRoots, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
+    provide { std.sys.Net.Overhear(ear), vamplifier.radio.Handshake.Heard(ear) } {
+        provide { http.tls.Live } { vamplifier.radio.run(desk.commands, 100) }
+    }
+}
+
 priv fn mac_player(slot: std.sync.Mutex<MacSlot>, desk: vamplifier.app.Desk)
-    needs { vamplifier.mac.Audio, vamplifier.mac.Bell, std.Unsafe, vamplifier.radio.Listener, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
-    provide { vamplifier.radio.Speaker.Mac(slot) } { vamplifier.radio.run(desk.commands, 100) }
+    needs { vamplifier.mac.Audio, vamplifier.mac.Bell, std.Unsafe, vamplifier.radio.Listener, std.sys.Random, std.sys.TlsRoots, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
+    provide { vamplifier.radio.Speaker.Mac(slot) } { player(desk) }
 }
 
 priv fn pulse_player(slot: std.sync.Mutex<PulseSlot>, address: PulseAddress, desk: vamplifier.app.Desk)
-    needs { std.sys.Unix, std.sys.Fs, vamplifier.radio.Listener, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
-    provide { vamplifier.radio.Speaker.Pulse(slot, address) } { vamplifier.radio.run(desk.commands, 100) }
+    needs { std.sys.Unix, std.sys.Fs, vamplifier.radio.Listener, std.sys.Random, std.sys.TlsRoots, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
+    provide { vamplifier.radio.Speaker.Pulse(slot, address) } { player(desk) }
 }
 
 /// Runs the screen, or plays one station, on this thread.
@@ -23,11 +38,13 @@ priv fn front(session: vamplifier.app.Session, watcher: std.sys.SignalWatcher, d
         let runner = fork { vamplifier.app.run_errands(errands, desk) }
         let checkers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         for _ in 0..vamplifier.app.CHECKERS { checkers.push(fork { vamplifier.app.run_checks(errands, desk) }) }
+        let beater = fork { vamplifier.app.run_beats(errands, desk) }
         code = vamplifier.app.show_screen(desk, watcher, wake, errands)
         // The music should end now, and an errand may take a few seconds more.
         desk.order(.Quit)
         errands.close()
         std.tasks.Task.cancel(move runner)
+        std.tasks.Task.cancel(move beater)
         for c in move checkers { std.tasks.Task.cancel(move c) }
     }
     vamplifier.app.Errands.release(move errands)

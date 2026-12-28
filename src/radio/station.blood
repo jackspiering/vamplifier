@@ -76,7 +76,7 @@ pub fn holds(text: str, search: str) -> bool {
 }
 
 /// Splits at the first `by`.
-priv fn cut(text: str, by: str) -> Option<(str, str)> {
+pub fn cut(text: str, by: str) -> Option<(str, str)> {
     let .Some(pair) = (try text.split_once(by)).ok() else { return .None }
     .Some((pair.before, pair.after))
 }

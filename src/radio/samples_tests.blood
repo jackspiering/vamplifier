@@ -54,9 +54,10 @@ test "loudness runs from nothing to exactly one" {
     for p in 1..101u8 { assert loudness(p) > loudness(p - 1) }
 }
 
+/// 50 ms of it, as the player reads them.
 priv fn tone(hz: f64, rate: u32) -> Vec<u8> {
     let pcm: Vec<u8> = []
-    for i in 0..1024u64 {
+    for i in 0..rate.to_u64() / 20 {
         let v = ((6.283185307179586 * hz * i.to_f64() / rate.to_f64()).sin() * 8000000.0).to_i32().to_u32()
         for _ in 0..2u32 {
             pcm.push((v & 0xff).to_u8())
@@ -67,15 +68,18 @@ priv fn tone(hz: f64, rate: u32) -> Vec<u8> {
     pcm
 }
 
-test "the bars follow the pitch" {
+test "the wave follows the pitch, whatever the sample rate" {
     let m = Meter.new()
     let quiet: Vec<u8> = Vec.filled(6144, 0)
-    assert m.read(quiet, 2, 48000) == [0; 12]
-    let cases: Vec<(f64, u64)> = [(100.0, 1), (1000.0, 6), (10000.0, 11)]
-    for (hz, band) in cases {
-        let levels = m.read(tone(hz, 48000), 2, 48000)
-        assert levels[band] >= 90
-        for b in 0..12u64 { if b + 2 < band || b > band + 2 { assert levels[b] < 40 } }
+    assert m.read(quiet, 2, 48000) == [0; 32]
+    // The bands are 1.2 times as high as the one before, so 100 Hz is in the fifth.
+    let cases: Vec<(f64, u64)> = [(100.0, 4), (1000.0, 16), (10000.0, 29)]
+    for rate in [44100u32, 96000, 192000] {
+        for (hz, band) in cases {
+            let levels = m.read(tone(hz, rate), 2, rate)
+            assert levels[band] >= 90
+            for b in 0..BANDS { if b + 5 < band || b > band + 5 { std.test.assert_eq("$rate Hz, $hz Hz, band $b", levels[b] < 40, true) } }
+        }
     }
     let _ = m.read([], 2, 44100)
 }

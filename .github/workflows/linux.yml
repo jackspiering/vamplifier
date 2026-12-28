@@ -44,7 +44,10 @@ jobs:
       - name: Build
         run: |
           mkdir -p "$RUNNER_TEMP/out"
+          # So the About tab can say which build this is.
+          sed -i.bak "s/^pub const BUILD: str = .*/pub const BUILD: str = \"$(git rev-parse --short HEAD), $(date -u +%F)\"/" src/app/build.blood
           blood build vamplifier.main --release -o "$RUNNER_TEMP/out/vamplifier"
+          "$RUNNER_TEMP/out/vamplifier" version | grep -F "$(git rev-parse --short HEAD)"
           ln -s vamplifier "$RUNNER_TEMP/out/vamp"
           cp LICENSE README.md "$RUNNER_TEMP/out/"
           tar -czf "$RUNNER_TEMP/vamplifier-linux-x86_64.tgz" -C "$RUNNER_TEMP/out" .

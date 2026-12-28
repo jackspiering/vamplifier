@@ -44,7 +44,13 @@ pub linear struct Client {
 }
 
 /// An output. `name` is for the server, `label` for people.
-pub struct Sink { pub name: str, pub label: str }
+pub struct Sink {
+    pub name: str
+    pub label: str
+    /// The sound card and its device, by ALSA's numbers. Bluetooth has none.
+    pub card: Option<u32>
+    pub device: u32
+}
 
 priv struct Packet { channel: u32, body: Vec<u8> }
 
@@ -268,23 +274,28 @@ pub fn Client.sinks(mut c: Client) -> Vec<Sink> needs { std.sys.Net, std.sys.Pol
         let _ = get_str(mut r)? // driver
         let _ = get_u32(mut r)? // flags
         want(mut r, 'P')?
+        let card: Option<u32> = .None
+        let device: u32 = 0
         loop {
-            let .Some(tag) = r.u8() else { fail bad() }
-            if tag == 'N' { break }
-            if tag != 't' { fail bad() }
-            while true {
-                let .Some(b) = r.u8() else { fail bad() }
-                if b == 0 { break }
-            }
+            let key = get_str(mut r)?
+            if key.is_empty() { break }
             let _ = get_u32(mut r)?
             want(mut r, 'x')?
             let .Some(size) = r.u32_be() else { fail bad() }
-            skip(mut r, size.to_u64())?
+            let .Some(value) = r.take(size.to_u64()) else { fail bad() }
+            if key == "alsa.card" { card = whole_number(value) }
+            if key == "alsa.device" { device = whole_number(value) ?? 0 }
         }
         skip(mut r, 9)? // latency we could ask for
-        out.push(Sink { name, label })
+        out.push(Sink { name, label, card, device })
     }
     out
+}
+
+/// Text such as "2", which ends with a zero byte.
+priv fn whole_number(text: [u8]) -> Option<u32> {
+    let n: Option<u64> = try std.num.parse_u64(std.text.from_utf8_lossy(text).split("\0")[0])
+    if n is .Some(x) && x < 256 { .Some(x.to_u32()) } else { .None }
 }
 
 priv fn label(sinks: Vec<Sink>, name: str) -> str {

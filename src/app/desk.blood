@@ -6,18 +6,26 @@ pub enum Msg {
     Heard(vamplifier.radio.Update)
     /// A source's playlist as text, or why there is none. Starts with its address.
     Listed(str, Result<str, str>)
-    /// Whether a server needs encryption that Blood lacks.
-    Checked(str, bool)
-    /// That was the last server to check.
+    /// What the station at an address tells about itself.
+    Checked(str, vamplifier.radio.Answer)
+    /// That was the last station to ask.
     ChecksDone
     /// What plays at an address the user gave, or why it can't play.
     Found(Result<Vec<vamplifier.radio.Station>, str>)
     /// A click on a row, counted from the top of the list.
     Row(u64)
+    /// A click on the button that plays and pauses.
+    Toggle
+    /// A click on the coffin.
+    Knock
+    /// Time for the next frame of an animation.
+    Beat
     /// A click on a tab.
     Show(Tab)
     /// A click on "Refresh".
     Refresh
+    /// A click on the sun or the moon.
+    Light
     /// The system asks us to stop.
     Quit
 }
@@ -28,7 +36,7 @@ pub struct Desk {
     pub waker: terminal.Waker
 }
 
-/// More than this many messages waiting means nobody is looking at the bars.
+/// More than this many messages waiting means nobody is looking at the sound wave.
 priv const CROWDED: u64 = 64
 
 pub fn Desk.post(d: Desk, move m: Msg) needs { terminal.TermWakeSys } {

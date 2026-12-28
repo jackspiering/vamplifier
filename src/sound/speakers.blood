@@ -55,11 +55,12 @@ priv fn pulse_cookie() -> Vec<u8> needs { std.sys.Env, std.sys.Fs } {
     match r { .Ok(b) => b.view_of().to_vec(), .Err(_) => [] }
 }
 
-/// Reads the rate of the one sound card that is playing. Several cards playing at
-/// once, or none that Linux knows of, gives no answer.
-priv fn card_rate() -> Option<u32> needs { std.sys.Fs } {
+/// Reads the rate that a sound card runs at. Without a card, that is the only one
+/// that plays now. Several playing at once, or none, gives no answer.
+priv fn card_rate(only: Option<u32>) -> Option<u32> needs { std.sys.Fs } {
     let found: Option<u32> = .None
     for card in 0..8u32 {
+        if only is .Some(n) && n != card { continue }
         for device in 0..12u32 {
             let r = try std.sys.Fs.read_regular_bounded("/proc/asound/card$card/pcm${device}p/sub0/hw_params", 4096)
             let .Ok(b) = r else { continue }
@@ -140,12 +141,22 @@ pub layer vamplifier.radio.Speaker.Pulse(slot: std.sync.Mutex<PulseSlot>, addres
         let .Some(c) = move take_pulse(slot) else { return }
         let _ = vamplifier.pulse.Client.close(move c)
     }
-    fn playing_on() -> (str, Option<u32>) {
-        let .Some(c) = move take_pulse(slot) else { return ("", .None) }
-        let r = try c.output_name()
-        let name = match r { .Ok(n) => n.clone(), .Err(_) => "" }
+    fn playing_on() -> vamplifier.radio.Playing {
+        let .Some(c) = move take_pulse(slot) else { return vamplifier.radio.Playing {} }
+        let r = try c.sinks()
+        let name = ""
+        let card: Option<u32> = .None
+        let limits = Limits {}
+        if r is .Ok(all) {
+            for s in all {
+                if s.name != c.sink { continue }
+                name = if s.label.is_empty() { s.name.clone() } else { s.label.clone() }
+                card = s.card
+                if s.card is .Some(n) { limits = card_limits(n, s.device) }
+            }
+        }
         let _ = try put_pulse(slot, move c, match move r { .Ok(_) => .Ok(()), .Err(e) => .Err(e) })
-        (name, card_rate())
+        vamplifier.radio.Playing { name, rate: card_rate(card), rates: limits.rates, bits: limits.bits }
     }
 }
 
@@ -237,9 +248,9 @@ pub layer vamplifier.radio.Speaker.Mac(slot: std.sync.Mutex<MacSlot>): vamplifie
         let .Some(c) = move take_mac(slot) else { return }
         let _ = vamplifier.mac.Client.close(move c)
     }
-    fn playing_on() -> (str, Option<u32>) {
-        let .Some(c) = move take_mac(slot) else { return ("", .None) }
-        let now = (c.output.clone(), (try c.output_rate()).ok())
+    fn playing_on() -> vamplifier.radio.Playing {
+        let .Some(c) = move take_mac(slot) else { return vamplifier.radio.Playing {} }
+        let now = vamplifier.radio.Playing { name: c.output.clone(), rate: (try c.output_rate()).ok(), rates: c.rates(), bits: c.bits() }
         let _ = try put_mac(slot, move c, .Ok(()))
         now
     }

@@ -1,11 +1,11 @@
 /// The texts that both the commands and the screen show.
 namespace vamplifier.app
 
-pub const VERSION: str = "0.10.0"
+pub const VERSION: str = "0.11.0"
 
 pub fn status_text(s: vamplifier.radio.State) -> str {
     match s {
-        .Idle => "Not playing",
+        .Idle => "Paused",
         .Connecting => "Finding a vein...",
         .Buffering => "Clotting...",
         .Playing => "Playing",
@@ -35,10 +35,53 @@ pub fn is_resampled(f: flac.Format, output: Option<u32>) -> bool {
     rate != f.sample_rate
 }
 
+/// Cuts a text to at most `width` cells, with an ellipsis at the end.
+pub fn shorten(text: str, width: u64) -> str {
+    if text.str_width() <= width { return text.clone() }
+    let out = ""
+    for x in text.chars() {
+        let next = "$out${std.text.from_scalar(x)}"
+        if next.str_width() + 1 > width { break }
+        out = next
+    }
+    "$out\u{2026}"
+}
+
 /// "1 station", "90 stations".
 pub fn count_text(n: u64) -> str { if n == 1 { "1 station" } else { "$n stations" } }
 
-pub fn resampled_text(output: u32) -> str { "Resampled to ${vamplifier.radio.khz(output)}" }
+/// Such as "Resampled to 48 kHz, because this output can't play more than 96 kHz".
+pub fn resampled_text(f: flac.Format, on: vamplifier.radio.Playing) -> str {
+    "Resampled to ${vamplifier.radio.khz(on.rate ?? 0)}, because ${resampled_reason(f, on)}"
+}
+
+priv fn resampled_reason(f: flac.Format, on: vamplifier.radio.Playing) -> str {
+    let system = if std.os.target() is .MacOs { "macOS" } else { "PipeWire" }
+    let kept = "$system keeps the output at ${vamplifier.radio.khz(on.rate ?? 0)}"
+    if on.rates.is_empty() || on.rates.contains(f.sample_rate) { return kept }
+    let most = on.rates[on.rates.len() - 1]
+    if most < f.sample_rate { "this output can't play more than ${vamplifier.radio.khz(most)}" } else { "this output can't play ${vamplifier.radio.khz(f.sample_rate)}" }
+}
+
+/// The same for nerds.
+pub fn resampled_story(f: flac.Format, on: vamplifier.radio.Playing) -> str {
+    let mac = std.os.target() is .MacOs
+    let system = if mac { "macOS" } else { "PipeWire" }
+    let sent = vamplifier.radio.khz(f.sample_rate)
+    let rate = on.rate ?? 0
+    let now = vamplifier.radio.khz(rate)
+    let cause = if on.rates.is_empty() {
+        "the station sends $sent, but $system keeps the output at $now."
+    } else if !on.rates.contains(f.sample_rate) {
+        "the station sends $sent, which this output doesn't support. $system converts it to $now."
+    } else if mac {
+        "the output supports $sent, but something else set it to $now."
+    } else {
+        "the output supports $sent, but PipeWire keeps it at $now. Press ? to see how to change that."
+    }
+    if rate < 40000 || rate > f.sample_rate { return cause }
+    "$cause That drops tones above ${vamplifier.radio.khz(rate / 2)}. People hear up to 20 kHz."
+}
 
 pub fn format_text(f: flac.Format) -> str {
     vamplifier.radio.Quality { bits: f.bits_per_sample, rate: f.sample_rate }.label()

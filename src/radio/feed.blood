@@ -8,18 +8,21 @@ pub enum Piece {
     Track(Track)
     Link(Link)
     /// The connection is gone. Another attempt follows.
-    Down(str)
+    Down(Failure)
     /// Trying again is no use.
-    Refused(str)
+    Refused(Failure)
 }
 
 /// Where a station's sound comes from.
 @derive(Eq, Show)
 pub struct Link {
     pub host: str
-    pub encrypted: bool
+    /// The encryption in use, or "".
+    pub security: str
     /// What the server calls itself, or "".
     pub server: str
+    /// What the station says it plays, or "".
+    pub genre: str
     pub in_ogg: bool
 }
 
@@ -33,17 +36,22 @@ pub struct Queue {
     pub decoded: std.sync.Atomic<u64>
     /// Blocks of sound that arrived damaged.
     pub damaged: std.sync.Atomic<u64>
+    /// How often we connected, or tried to.
+    pub tries: std.sync.Atomic<u32>
 }
 
 pub fn Queue.new() -> Queue {
     Queue {
         pieces: std.sync.Channel.new<Piece>(0), waiting: std.sync.Atomic.new(0), received: std.sync.Atomic.new(0),
-        decoded: std.sync.Atomic.new(0), damaged: std.sync.Atomic.new(0),
+        decoded: std.sync.Atomic.new(0), damaged: std.sync.Atomic.new(0), tries: std.sync.Atomic.new(0),
     }
 }
 
+@derive(Eq, Show)
 pub struct Failure {
     pub why: str
+    /// What Blood says about it, for the log.
+    pub detail: str = ""
     /// True when trying again is no use.
     pub lasting: bool = false
     /// True when it is about encryption that Blood lacks.
@@ -60,6 +68,15 @@ priv const LONGEST_PAUSE_S: u64 = 30
 
 /// Explains a failed connection in plain words.
 pub fn explain(e: http.ClientError) -> Failure {
+    let f = plainly(e)
+    f.detail = match e {
+        .Request { kind, .. } => "$kind",
+        .Response { kind, .. } => "$kind",
+    }
+    f
+}
+
+priv fn plainly(e: http.ClientError) -> Failure {
     match e {
         .Request { kind, .. } => match kind {
             .Tls { kind: tls, detail } => if detail.contains("code: 40") || detail.contains("code: 70") {
@@ -121,11 +138,12 @@ pub fn open_station(station: Station) -> http.HttpStream from {}
 
 /// Runs until the player closes the queue or the station can't be played.
 pub fn feed(station: Station, q: Queue)
-    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
+    needs { Handshake, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
     let failures: u32 = 0
     let ever = false
     loop {
         let played = false
+        let _ = q.tries.fetch_add(1, .Relaxed)
         let r = try visit(station, q, mut played)
         if r is .Ok(_) { return } // the player has gone
         let .Err(f) = r else { return }
@@ -135,10 +153,10 @@ pub fn feed(station: Station, q: Queue)
         }
         failures += 1
         if f.lasting || (!ever && failures >= TRIES) {
-            let _ = q.pieces.send(.Refused(f.why.clone()))
+            let _ = q.pieces.send(.Refused(f.clone()))
             return
         }
-        if q.pieces.send(.Down(f.why.clone())).is_err() { return }
+        if q.pieces.send(.Down(f.clone())).is_err() { return }
         let pause = std.num.min(1u64 << std.num.min(failures - 1, 6).to_u64(), LONGEST_PAUSE_S)
         if (try std.tasks.sleep(std.time.seconds(pause.to_i64()))) is .Err(_) { return }
     }
@@ -146,14 +164,23 @@ pub fn feed(station: Station, q: Queue)
 
 /// One connection. Returns normally only when the player has gone.
 priv fn visit(station: Station, q: Queue, mut played: bool)
-    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } fails { Failure } {
+    needs { Handshake, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } fails { Failure } {
     let stream = open_station(station)?
-    let r = try listen(mut stream, q, mut played)
+    let link = Link {
+        host: address_host(stream.url()), security: security_text(stream.is_tls(), Handshake.cipher()),
+        server: clean(stream.header("server") ?? ""), genre: clean(stream.header("icy-genre") ?? ""), in_ogg: false,
+    }
+    let r = try listen(mut stream, link, q, mut played)
     http.HttpStream.close(move stream)
-    if r is .Err(f) { fail Failure { why: f.why.clone(), lasting: f.lasting } }
+    if r is .Err(f) { fail f.clone() }
 }
 
-priv fn listen(mut stream: http.HttpStream, q: Queue, mut played: bool)
+/// Blood speaks TLS 1.3 and nothing older.
+priv fn security_text(tls: bool, cipher: str) -> str {
+    if !tls { "" } else if cipher.is_empty() { "TLS 1.3" } else { "TLS 1.3, $cipher" }
+}
+
+priv fn listen(mut stream: http.HttpStream, link: Link, q: Queue, mut played: bool)
     needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { Failure } {
     let icy = IcyFilter.new(std.num.parse_u64(stream.header("icy-metaint") ?? "0") ?? 0)
     let unpacker = Unpacker.new()
@@ -165,7 +192,7 @@ priv fn listen(mut stream: http.HttpStream, q: Queue, mut played: bool)
     loop {
         let got = stream.next_chunk() catch { e => {
             let f = explain(e)
-            fail Failure { why: if f.why == "the station doesn't answer" { "the station went silent" } else { f.why } }
+            fail Failure { why: if f.why == "the station doesn't answer" { "the station went silent" } else { f.why }, detail: f.detail }
         } }
         let .Some(chunk) = got else { fail Failure { why: "the station ended the stream" } }
         let _ = q.received.fetch_add(chunk.len(), .Relaxed)
@@ -186,11 +213,8 @@ priv fn listen(mut stream: http.HttpStream, q: Queue, mut played: bool)
                     if f.sample_rate == 0 { fail Failure { why: "the station sends FLAC that can't be read" } }
                     decoder = .Some(made)
                     format = .Some(f)
-                    let link = Link {
-                        host: address_host(stream.url()), encrypted: stream.is_tls(), in_ogg: unpacker.is_ogg(),
-                        server: clean(stream.header("server") ?? ""),
-                    }
-                    if q.pieces.send(.Link(link)).is_err() || q.pieces.send(.Format(f)).is_err() { return }
+                    let now = Link { in_ogg: unpacker.is_ogg(), ..link.clone() }
+                    if q.pieces.send(.Link(now)).is_err() || q.pieces.send(.Format(f)).is_err() { return }
                 }
                 .Track(t) => {
                     if !t.is_empty() && q.pieces.send(.Track(t.clone())).is_err() { return }

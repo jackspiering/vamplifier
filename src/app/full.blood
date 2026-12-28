@@ -11,8 +11,10 @@ pub enum Job {
 /// What the screen leaves to tasks, so it never waits for the network.
 pub struct Errands {
     pub jobs: std.sync.Channel<Job>
-    /// Servers to check.
+    /// Addresses of stations to ask about themselves.
     pub checks: std.sync.Channel<str>
+    /// Frames to show, for an animation.
+    pub beats: std.sync.Channel<u32>
     /// How many of them are left.
     pub unchecked: std.sync.Atomic<u64>
     /// Set when the user leaves.
@@ -20,7 +22,7 @@ pub struct Errands {
 }
 
 pub fn Errands.new() -> Errands {
-    Errands { jobs: std.sync.Channel.new(0), checks: std.sync.Channel.new(0), unchecked: std.sync.Atomic.new(0), over: std.sync.Atomic.new(false) }
+    Errands { jobs: std.sync.Channel.new(0), checks: std.sync.Channel.new(0), beats: std.sync.Channel.new(0), unchecked: std.sync.Atomic.new(0), over: std.sync.Atomic.new(false) }
 }
 
 /// Lets the tasks end.
@@ -28,11 +30,13 @@ pub fn Errands.close(e: Errands) {
     e.over.store(true, .Release)
     std.sync.Channel.close(e.jobs)
     std.sync.Channel.close(e.checks)
+    std.sync.Channel.close(e.beats)
 }
 
 pub fn Errands.release(move e: Errands) {
     std.sync.Channel.release(e.jobs)
     std.sync.Channel.release(e.checks)
+    std.sync.Channel.release(e.beats)
 }
 
 /// Fetches playlists and looks at addresses. Runs in a task.
@@ -59,16 +63,28 @@ pub fn run_errands(e: Errands, desk: Desk)
     }
 }
 
-/// How many tasks ask servers at the same time.
+/// Beats the time for animations. Runs in a task.
+pub fn run_beats(e: Errands, desk: Desk) needs { std.tasks.Tasks, terminal.TermWakeSys } {
+    loop {
+        let .Ok(frames) = (try e.beats.recv()) else { return }
+        for _ in 0..frames {
+            if e.over.load(.Acquire) || (try std.tasks.sleep(std.time.millis(FRAME_MS))) is .Err(_) { return }
+            desk.post(.Beat)
+        }
+    }
+}
+
+/// How many tasks ask stations at the same time.
 pub const CHECKERS: u64 = 8
 
-/// Asks servers which encryption they need. Runs in several tasks.
+/// Asks stations what they play, and which encryption they need. Runs in several
+/// tasks.
 pub fn run_checks(e: Errands, desk: Desk)
     needs { std.sys.Clock, std.sys.Net, std.sys.Poll, http.Tls, http.HostLookup, terminal.TermWakeSys } {
     loop {
-        let .Ok(server) = (try e.checks.recv()) else { return }
+        let .Ok(url) = (try e.checks.recv()) else { return }
         if e.over.load(.Acquire) { return }
-        if vamplifier.radio.is_locked(server) is .Some(locked) { desk.post(.Checked(server, locked)) }
+        if vamplifier.radio.ask(url) is .Some(answer) { desk.post(.Checked(url, answer)) }
         if e.unchecked.fetch_sub(1, .AcqRel) == 1 { desk.post(.ChecksDone) }
     }
 }
@@ -104,6 +120,7 @@ priv fn load(shelf: Shelf) -> Screen needs { std.sys.Fs, std.sys.Clock } {
     let checks = shelf.checks(unix_now())
     s.checks_at = checks.at
     s.checks = checks.servers
+    s.genres = shelf.genres()
     let times = clocks(history)
     s.set_history(history, times)
     s.notice = notice
@@ -111,12 +128,15 @@ priv fn load(shelf: Shelf) -> Screen needs { std.sys.Fs, std.sys.Clock } {
 }
 
 /// Carries out what the screen asks for. True when it's time to go.
-priv fn perform(mut s: Screen, shelf: Shelf, desk: Desk, errands: Errands, acts: Vec<Act>) -> bool
+priv fn perform(mut s: Screen, shelf: Shelf, log: Log, desk: Desk, errands: Errands, acts: Vec<Act>) -> bool
     needs { std.sys.Fs, std.sys.Clock } {
     let quit = false
     for a in acts {
         let done = try perform_one(mut s, shelf, desk, errands, a)
-        if done is .Err(e) { s.notice = e.why.clone() }
+        if done is .Err(e) {
+            s.notice = e.why.clone()
+            log.write(failure("file", e.why))
+        }
         if a is .Quit { quit = true }
     }
     quit
@@ -132,10 +152,12 @@ priv fn perform_one(mut s: Screen, shelf: Shelf, desk: Desk, errands: Errands, a
         .Output(id) => desk.order(.Output(id.clone())),
         .Outputs => desk.order(.Outputs),
         .Look(what) => { let _ = errands.jobs.send(.Look(what.clone())) }
+        .KeepGenres => shelf.keep_genres(s.genres)?,
+        .Beats(frames) => { let _ = errands.beats.send(frames) }
         .Fetch(sources) => for x in sources { let _ = errands.jobs.send(.List(x.clone())) },
-        .Check(servers) => {
-            let _ = errands.unchecked.fetch_add(servers.len(), .AcqRel)
-            for x in servers { let _ = errands.checks.send(x.clone()) }
+        .Check(urls) => {
+            let _ = errands.unchecked.fetch_add(urls.len(), .AcqRel)
+            for x in urls { let _ = errands.checks.send(x.clone()) }
         }
         .KeepChecks => {
             if s.checks_at == 0 { s.checks_at = unix_now() }
@@ -165,11 +187,17 @@ pub fn show_screen(desk: Desk, watcher: std.sys.SignalWatcher, wake: terminal.Wa
         return 2
     }
     let shelf = Shelf.open()
+    let log = Log.open()
+    log.write(start_entry())
     let state = load(shelf)
+    state.log_path = from_home(log.path(), std.sys.Env.var("HOME") ?? "")
+    state.system = system_name()
+    state.terminal = terminal_name()
+    if !state.notice.is_empty() { log.write(failure("file", state.notice)) }
     desk.order(.Output(state.settings.output.clone()))
     desk.order(.Volume(state.settings.volume))
     let first = state.fetch_all()
-    let _ = perform(mut state, shelf, desk, errands, first)
+    let _ = perform(mut state, shelf, log, desk, errands, first)
     let machine = Machine {}
     // Every tick draws, which keeps the sleep timer right and notices signals.
     let config = tui.RunConfig { title: "Vamplifier", tick_ms: 1000 }
@@ -179,19 +207,25 @@ pub fn show_screen(desk: Desk, watcher: std.sys.SignalWatcher, wake: terminal.Wa
         { mut s, mut v => {
             if ((try std.sys.Signals.try_recv(watcher)).ok() ?? .None).is_some() { desk.post(.Quit) }
             let now = std.sys.Clock.now()
-            if s.settings.nerd { s.machine = machine.measure(now) }
+            // Also without nerd mode, so there is a history once you turn it on.
+            if machine.measure(now) {
+                s.memory.add(machine.memory)
+                s.work.add(machine.work)
+            }
             draw(mut s, mut v, now)
         } },
         { mut s, move m => {
             let is_beat = m is .Heard(.Levels(_))
             if is_beat && !s.settings.animate { return tui.Action.None }
+            if entry_about(s, m) is .Some(e) { log.write(e) }
             let acts = s.hear(m, unix_now())
-            if perform(mut s, shelf, desk, errands, acts) { tui.Action.Quit } else { tui.Action.Redraw }
+            if perform(mut s, shelf, log, desk, errands, acts) { tui.Action.Quit } else { tui.Action.Redraw }
         } },
         { mut s, ev, rx => {
             let acts = s.key(ev, rx)
-            if perform(mut s, shelf, desk, errands, acts) { tui.Action.Quit } else { tui.Action.Redraw }
+            if perform(mut s, shelf, log, desk, errands, acts) { tui.Action.Quit } else { tui.Action.Redraw }
         } },
     )
+    log.write(info("stop", "closed as usual"))
     if status == 0 { 0 } else { 1 }
 }

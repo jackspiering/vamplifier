@@ -1,84 +1,117 @@
 /// Draws the full-screen player.
 namespace vamplifier.app
 
-/// Below the list: a line, and what is playing. Low terminals get less of it.
-priv const PANEL_ROWS: u16 = 7
 /// With this much width, the nerd panel fits next to the list.
 priv const NERD_BESIDE: u16 = 100
-priv const NERD_WIDTH: u16 = 46
-/// The bat and the sound bars, with wide and with narrow bars.
-priv const BARS: u16 = 36
-priv const SLIM_BARS: u16 = 24
+priv const NERD_WIDTH: u16 = 48
+/// Between the list and the nerd panel.
+priv const GUTTER: u8 = 3
 
-/// Bone on Night, unless the options say something else.
-priv fn painted(o: tui.TextOptions) -> tui.TextOptions {
-    let foreground = if o.foreground.is_default() { bone() } else { o.foreground }
-    let background = if o.background.is_default() { night() } else { o.background }
+/// Text on paper, unless the options say something else.
+priv fn painted(c: Ink, o: tui.TextOptions) -> tui.TextOptions {
+    let foreground = if o.foreground.is_default() { c.text } else { o.foreground }
+    let background = if o.background.is_default() { c.paper } else { o.background }
     tui.TextOptions { foreground, background, ..o }
 }
 
-priv fn line(mut v: tui.View<Msg>, text: str, options: tui.TextOptions = tui.TextOptions {}) {
-    v.text_untrusted(text, painted(tui.TextOptions { width: .Fill, ..options }))
+priv fn line(c: Ink, mut v: tui.View<Msg>, text: str, options: tui.TextOptions = tui.TextOptions {}) {
+    v.text_untrusted(text, painted(c, tui.TextOptions { width: .Fill, ..options }))
 }
 
 /// A cell of a table.
-priv fn cell(mut v: tui.View<Msg>, text: str, width: u16, options: tui.TextOptions) {
-    v.text_untrusted(text, painted(tui.TextOptions { width: .Fixed(width), ..options }))
+priv fn cell(c: Ink, mut v: tui.View<Msg>, text: str, width: u16, options: tui.TextOptions = tui.TextOptions {}) {
+    v.text_untrusted(text, painted(c, tui.TextOptions { width: .Fixed(width), ..options }))
 }
 
-/// `now` is on the scale of `Clock.now`, for the sleep timer and the bat.
+priv fn ink(c: Ink, mut v: tui.View<Msg>, text: str, foreground: tui.Color) { v.span(text, tui.Style { foreground, background: c.paper }) }
+
+priv fn soft(c: Ink) -> tui.TextOptions { tui.TextOptions { foreground: c.soft } }
+
+/// `now` is on the scale of `Clock.now`, for the sleep timer.
 pub fn draw(mut s: Screen, mut v: tui.View<Msg>, now: u64) {
-    // The header, the search line, the note and the keys take four rows.
+    let c = if s.settings.light { light_ink() } else { dark_ink() }
     let height = v.height()
-    let panel_rows = if height >= 20 { PANEL_ROWS } else if height >= 12 { 4 } else { 0 }
+    let width = v.width()
+    // What is playing takes three rows, below the wave or a line.
+    let (up, down): (u16, u16) = if height < 20 || !s.settings.animate { (0, 1) } else if height < 38 { (2, 1) } else { (3, 2) }
+    let wave_rows = up + down
+    let panel_rows = if height >= 12 { wave_rows + 3 } else { 0 }
+    // The header, the search line, the note and the keys take four more.
     let around = 4 + panel_rows
     let rows = if height > around { (height - around).to_u64() } else { 1 }
-    s.rows = rows
-    s.cursor.clamp(s.shown.len(), rows)
-    let beside = v.width() >= NERD_BESIDE
-    v.col(tui.Box { width: .Fill, height: .Fill, padding: tui.Insets.x(1), background: night() }) { mut v =>
-        header(s, mut v)
-        v.row(tui.Box { width: .Fill, height: .Fixed(rows.to_u16()), gap: 3 }) { mut v =>
+    let titled = rows > 3 && !(s.tab is .Settings || s.tab is .About)
+    s.rows = if titled { rows - 1 } else { rows }
+    s.cursor.clamp(s.shown.len(), s.rows)
+    let beside = width >= NERD_BESIDE
+    let inner = std.num.max(width, 3) - 2
+    let list_width = if s.settings.nerd && beside { inner - NERD_WIDTH - GUTTER.to_u16() } else { inner }
+    s.nerd_from = if !s.settings.nerd { 65535 } else if beside { list_width + 1 } else { 0 }
+    v.col(tui.Box { width: .Fill, height: .Fill, padding: tui.Insets.x(1), background: c.paper }) { mut v =>
+        header(s, c, mut v, inner)
+        v.row(tui.Box { width: .Fill, height: .Fixed(rows.to_u16()), gap: GUTTER }) { mut v =>
             if beside || !s.settings.nerd {
                 v.col(tui.Box { width: .Fill, height: .Fill, clip: true }) { mut v =>
-                    if s.tab is .Settings { settings(s, mut v, rows) } else { list(s, mut v, rows) }
+                    if s.egg is .Some(frame) {
+                        vampire(c, mut v, frame, list_width.to_u64(), rows)
+                    } else if s.tab is .Settings {
+                        settings(s, c, mut v, rows)
+                    } else if s.tab is .About {
+                        about(s, c, mut v, list_width.to_u64(), rows)
+                    } else {
+                        list(s, c, mut v, list_width.to_u64(), titled)
+                    }
                 }
             }
             if s.settings.nerd {
-                v.col(tui.Box { width: if beside { .Fixed(NERD_WIDTH) } else { .Fill }, height: .Fill, clip: true }) { mut v => nerd(s, mut v) }
+                let wide = if beside { NERD_WIDTH } else { inner }
+                v.col(tui.Box { width: .Fixed(wide), height: .Fill, clip: true }) { mut v => nerd(mut s, c, mut v, wide.to_u64(), rows) }
             }
         }
         if panel_rows > 0 {
-            v.col(tui.Box { width: .Fill, height: .Fixed(panel_rows), clip: true }) { mut v => panel(s, mut v, now, panel_rows - 1) }
+            if up > 0 {
+                wave(s, c, mut v, inner.to_u64(), up.to_u64(), down.to_u64())
+            } else {
+                v.divider(tui.DividerOptions { foreground: c.blood, background: c.paper })
+            }
+            panel(s, c, mut v, inner.to_u64(), now)
         }
-        line(mut v, note(s), tui.TextOptions { foreground: yellow() })
-        line(mut v, keys(s, v.width()), tui.TextOptions { dim: true })
+        line(c, mut v, note(s, inner.to_u64()), tui.TextOptions { foreground: c.accent })
+        line(c, mut v, keys(s, width), soft(c))
     }
-    if s.mode is .Add || s.mode is .AddSource { add_box(s, mut v) }
-    if s.mode is .Help { help_box(s, mut v) }
+    if s.mode is .Add || s.mode is .AddSource { add_box(s, c, mut v) }
+    if s.mode is .Help { help_box(s, c, mut v) }
 }
 
-priv fn header(s: Screen, mut v: tui.View<Msg>) {
+priv fn header(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u16) {
     v.row(tui.Box { width: .Fill, height: .Fixed(1), gap: 2 }) { mut v =>
-        v.text("VAMPLIFIER", painted(tui.TextOptions { foreground: blood(), bold: true }))
-        tab(s, mut v, .Stations, "Stations")
-        tab(s, mut v, .Favourites, "Favourites")
-        tab(s, mut v, .History, "History")
-        tab(s, mut v, .Settings, "Settings")
-        let only = if s.filter is .All || !(s.tab is .Stations || s.tab is .Favourites) { "" } else { "only ${s.filter.label()}" }
-        line(mut v, only, tui.TextOptions { align: .End, dim: true })
-        v.box_keyed("refresh", tui.Box { height: .Fixed(1) }) { mut v =>
-            v.text(if s.waiting > 0 { "Refreshing..." } else { "Refresh" }, painted(tui.TextOptions { dim: true }))
+        v.text(if width < 72 { "VAMP" } else { "VAMPLIFIER" }, painted(c, tui.TextOptions { foreground: c.blood, bold: true }))
+        tab(s, c, mut v, .Stations, "Stations")
+        tab(s, c, mut v, .Favourites, "Favourites")
+        tab(s, c, mut v, .History, "History")
+        tab(s, c, mut v, .Settings, "Settings")
+        tab(s, c, mut v, .About, "About")
+        let only = if width < 64 || s.filter is .All || !(s.tab is .Stations || s.tab is .Favourites) { "" } else { "only ${s.filter.label()}" }
+        line(c, mut v, only, tui.TextOptions { align: .End, foreground: c.soft })
+        if width >= 64 {
+            v.box_keyed("refresh", tui.Box { height: .Fixed(1) }) { mut v => v.text(if s.waiting > 0 { "Refreshing..." } else { "Refresh" }, painted(c, soft(c))) }
+            v.on_click(.Refresh)
         }
-        v.on_click(.Refresh)
+        // What a click brings: the sun, or the moon. Neither is ever a wide emoji.
+        v.box_keyed("light", tui.Box { height: .Fixed(1) }) { mut v =>
+            v.text(if s.settings.light { " \u{263e}" } else { " \u{263c}" }, painted(c, tui.TextOptions { foreground: c.accent, bold: true }))
+        }
+        v.on_click(.Light)
     }
     let looking = s.mode is .Search
-    let text = if looking { "/${s.search}_" } else if !s.search.is_empty() && !(s.tab is .Settings) { "/${s.search}  (Esc shows all)" } else { "" }
-    line(mut v, text, tui.TextOptions { bold: looking })
+    let text = if looking { "/${s.search}_" } else if !s.search.is_empty() && !(s.tab is .Settings || s.tab is .About) { "/${s.search}  (Esc shows all)" } else { "" }
+    line(c, mut v, text, tui.TextOptions { bold: looking })
 }
 
-priv fn tab(s: Screen, mut v: tui.View<Msg>, t: Tab, label: str) {
-    v.box_keyed(label, tui.Box { height: .Fixed(1) }) { mut v => v.text(label, painted(tui.TextOptions { underline: s.tab == t, dim: s.tab != t })) }
+priv fn tab(s: Screen, c: Ink, mut v: tui.View<Msg>, t: Tab, label: str) {
+    let here = s.tab == t
+    v.box_keyed(label, tui.Box { height: .Fixed(1) }) { mut v =>
+        v.text(label, painted(c, tui.TextOptions { underline: here, foreground: if here { c.text } else { c.soft } }))
+    }
     v.on_click(.Show(t))
 }
 
@@ -94,46 +127,115 @@ priv fn empty_text(s: Screen) -> str {
         },
         .Favourites => "$NO_FAVOURITES. Press f on a station to fill it.",
         .History => "Nothing has been tasted yet",
-        .Settings => "",
+        .Settings | .About => "",
     }
 }
 
-priv fn list(s: Screen, mut v: tui.View<Msg>, rows: u64) {
+// ---- The list ----
+
+/// How wide each column is. A column without room is 0, and the last one with
+/// room takes what is left.
+@derive(Copy)
+priv struct Columns { name: u16, quality: u16, genre: u16, source: u16, note: u16 }
+
+priv const GAP: u64 = 2
+
+/// Divides `width` cells. `widest` is the longest name. Genres only get a column
+/// when a station has one.
+priv fn divide(width: u64, widest: u64, mixed: bool, genres: bool) -> Columns {
+    let quality: u64 = 18
+    let source: u64 = if mixed && width >= 84 { 14 } else { 0 }
+    let after: u64 = if source > 0 { source + GAP } else { 0 }
+    // The mark, and a gap after each column.
+    let before = 1 + GAP
+    if width >= 64 && !genres {
+        let rest = width - before - quality - GAP - after
+        let name = std.num.min(widest, rest - 18 - GAP)
+        return Columns { name: name.to_u16(), quality: quality.to_u16(), genre: 0, source: source.to_u16(), note: (rest - name - GAP).to_u16() }
+    }
+    if width >= 116 {
+        let rest = width - before - quality - GAP - after
+        let name = std.num.min(widest, rest - 24 - 30 - 2 * GAP)
+        let left = rest - name - 2 * GAP
+        // A reason fits in 30 most of the time, and genres can use the rest.
+        let genre = std.num.clamp(std.num.max(left, 36) - 36, 24, 44)
+        return Columns { name: name.to_u16(), quality: quality.to_u16(), genre: genre.to_u16(), source: source.to_u16(), note: (left - genre).to_u16() }
+    }
+    if width >= 64 {
+        let rest = width - before - quality - GAP - after
+        let name = std.num.min(widest, rest - 18 - GAP)
+        return Columns { name: name.to_u16(), quality: quality.to_u16(), genre: (rest - name - GAP).to_u16(), source: source.to_u16(), note: 0 }
+    }
+    let name = std.num.min(widest, std.num.max(width, before + quality + GAP + 8) - before - quality - GAP)
+    Columns { name: name.to_u16(), quality: quality.to_u16(), genre: 0, source: 0, note: 0 }
+}
+
+/// Why a station can't play, short enough for the list.
+pub fn short_reason(why: str) -> str {
+    if why == vamplifier.radio.LOCKED { return "Encryption not supported yet" }
+    let rest = why.clone()
+    for start in ["the station ", "this station "] { if rest.starts_with(start) { rest = rest[start.len()..].clone() } }
+    if rest.is_empty() { "" } else { "${rest[..1].upper()}${rest[1..]}" }
+}
+
+priv fn list(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, titled: bool) {
     if s.shown.is_empty() {
-        line(mut v, empty_text(s), tui.TextOptions { dim: true })
+        line(c, mut v, empty_text(s), soft(c))
         return
     }
-    let stations = if s.tab is .History { [] } else { s.stations() }
-    let mixed = s.is_mixed()
-    // The qualities line up right after the longest name.
-    let widest: u64 = 0
+    let past = s.tab is .History
+    let stations = if past { [] } else { s.stations() }
+    let widest: u64 = 7
     for x in stations { widest = std.num.max(widest, x.name.str_width()) }
-    let beyond: u64 = if mixed { 42 } else { 24 }
-    let room = std.num.max(v.width().to_u64(), beyond + 8) - beyond
-    let names = std.num.min(widest, room).to_u16()
-    let (first, end) = s.cursor.visible_bounds(s.shown.len(), rows)
+    let w = divide(width, widest, s.is_mixed(), stations.any({ x => !s.genre(x).is_empty() }))
+    // In the history: when, what and where.
+    let where = (width / 4).to_u16()
+    if titled {
+        v.row(tui.Box { width: .Fill, height: .Fixed(1), gap: GAP.to_u8() }) { mut v =>
+            let title = tui.TextOptions { foreground: c.soft, underline: true }
+            if past {
+                cell(c, mut v, "Heard", 12, title)
+                line(c, mut v, "Track", title)
+                cell(c, mut v, "Station", where, title)
+            } else {
+                cell(c, mut v, "", 1)
+                cell(c, mut v, "Station", w.name, title)
+                cell(c, mut v, "Quality", w.quality, title)
+                if w.genre > 0 { cell(c, mut v, "Genre", w.genre, title) }
+                if w.source > 0 { cell(c, mut v, "Source", w.source, title) }
+                if w.note > 0 { cell(c, mut v, "Note", w.note, title) }
+            }
+        }
+    }
+    let (first, end) = s.cursor.visible_bounds(s.shown.len(), s.rows)
     for i in first..end {
         let at = s.shown[i]
         let here = i == s.cursor.selected
-        let background = if here { blood() } else { night() }
-        let look = tui.TextOptions { background, foreground: bone() }
+        let background = if here { c.blood } else { c.paper }
+        let look = tui.TextOptions { background, foreground: if here { c.on_blood } else { c.text } }
+        let faint = tui.TextOptions { background, foreground: if here { c.on_blood } else { c.soft } }
         v.indexed(i) { mut v =>
-            v.row_keyed("row", tui.Box { width: .Fill, height: .Fixed(1), background, gap: 1 }) { mut v =>
-                if s.tab is .History {
+            v.row_keyed("row", tui.Box { width: .Fill, height: .Fixed(1), background, gap: GAP.to_u8() }) { mut v =>
+                if past {
                     let p = s.history[at]
-                    v.text(s.clocks[at], tui.TextOptions { dim: !here, ..look })
-                    line(mut v, "${p.track.label()}  (${p.station})", look)
+                    cell(c, mut v, s.clocks[at], 12, faint)
+                    line(c, mut v, p.track.label(), look)
+                    cell(c, mut v, p.station, where, faint)
                 } else {
                     let x = stations[at]
                     let on = s.station is .Some(p) && p.url == x.url && s.is_busy()
-                    let bad = !on && !s.trouble(x).is_empty()
+                    let why = if on { "" } else { s.trouble(x) }
+                    let bad = !why.is_empty()
                     let mark = if on { ">" } else if bad { "x" } else if s.is_favourite(x) { "*" } else { " " }
-                    let ink = if here { bone() } else if on { green() } else { blood() }
-                    let faint = tui.TextOptions { dim: !here, ..look }
-                    v.text(mark, tui.TextOptions { foreground: ink, background, bold: true })
-                    cell(mut v, x.name, names, tui.TextOptions { bold: on, dim: bad && !here, ..look })
-                    cell(mut v, if x.quality is .Some(q) { "  ${q.label()}" } else { "" }, 19, faint)
-                    if mixed { line(mut v, if x.source.is_empty() { "  Yours" } else { "  ${x.source}" }, faint) }
+                    cell(c, mut v, mark, 1, tui.TextOptions { foreground: if here { c.on_blood } else if on { c.green } else { c.blood }, background, bold: true })
+                    cell(c, mut v, x.name, w.name, if bad { faint } else { tui.TextOptions { bold: on, ..look } })
+                    cell(c, mut v, if x.quality is .Some(q) { q.label() } else { "-" }, w.quality, faint)
+                    let genre = s.genre(x)
+                    // Without a column for notes, a reason is worth more than a genre.
+                    let second = if bad && w.note == 0 { short_reason(why) } else { genre }
+                    if w.genre > 0 { cell(c, mut v, second, w.genre, faint) }
+                    if w.source > 0 { cell(c, mut v, if x.source.is_empty() { "Yours" } else { x.source.clone() }, w.source, faint) }
+                    if w.note > 0 { cell(c, mut v, if bad { short_reason(why) } else { "" }, w.note, faint) }
                 }
             }
             v.on_click(.Row(i))
@@ -141,8 +243,10 @@ priv fn list(s: Screen, mut v: tui.View<Msg>, rows: u64) {
     }
 }
 
+// ---- Settings ----
+
 /// Sources, outputs and switches. Titles are between the lines that do something.
-priv fn settings(s: Screen, mut v: tui.View<Msg>, rows: u64) {
+priv fn settings(s: Screen, c: Ink, mut v: tui.View<Msg>, rows: u64) {
     let list = s.options()
     let choices = s.choices()
     // Every group starts with a title, and an empty line before it.
@@ -162,18 +266,18 @@ priv fn settings(s: Screen, mut v: tui.View<Msg>, rows: u64) {
         let title = option_title(list, i)
         if !title.is_empty() {
             if i > 0 {
-                if y >= skip { line(mut v, "") }
+                if y >= skip { line(c, mut v, "") }
                 y += 1
             }
-            if y >= skip { line(mut v, title, tui.TextOptions { bold: true }) }
+            if y >= skip { line(c, mut v, title, tui.TextOptions { bold: true }) }
             y += 1
         }
         if y >= skip && y < skip + rows {
             let here = i == s.cursor.selected
-            let background = if here { blood() } else { night() }
+            let background = if here { c.blood } else { c.paper }
             v.indexed(i) { mut v =>
                 v.row_keyed("option", tui.Box { width: .Fill, height: .Fixed(1), background }) { mut v =>
-                    line(mut v, option_text(s, choices, list[i]), tui.TextOptions { background })
+                    line(c, mut v, option_text(s, choices, list[i]), tui.TextOptions { background, foreground: if here { c.on_blood } else { c.text } })
                 }
                 v.on_click(.Row(i))
             }
@@ -186,7 +290,7 @@ priv fn option_title(list: Vec<Setting>, i: u64) -> str {
     match list[i] {
         .Source(0) => "Sources of stations",
         .Output(0) => "Play on",
-        .Bars => "Options",
+        .Wave => "Options",
         _ => "",
     }
 }
@@ -204,68 +308,125 @@ priv fn option_text(s: Screen, choices: Vec<vamplifier.radio.Output>, o: Setting
         }
         .NewSource => "      Add an M3U playlist...",
         .Output(i) => "  (${if choices[i].id == s.settings.output { "o" } else { " " }}) ${vamplifier.radio.clean(choices[i].name)}",
-        .Bars => tick_box(s.settings.animate, "Sound bars and the bat"),
+        .Wave => tick_box(s.settings.animate, "Sound wave"),
+        .Light => tick_box(s.settings.light, "Light mode"),
         .Nerd => tick_box(s.settings.nerd, "Nerd mode"),
-        .Check => tick_box(s.settings.check, "Mark stations Blood can't open (asks their servers once a week)"),
+        .Check => tick_box(s.settings.check, "Look up genres and stations that can't play, once a week"),
     }
 }
 
-priv fn nerd(s: Screen, mut v: tui.View<Msg>) {
-    line(mut v, "Nerd mode", tui.TextOptions { bold: true })
-    line(mut v, "")
-    for f in facts(s) {
-        v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
-            cell(mut v, f.label, 12, tui.TextOptions { dim: true })
-            line(mut v, f.value)
+// ---- Nerd mode ----
+
+priv fn nerd(mut s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, rows: u64) {
+    let all = nerd_rows(s, width, .High)
+    if all.len() > rows { all = nerd_rows(s, width, .Normal) }
+    if all.len() > rows { all = nerd_rows(s, width, .Low) }
+    if all.len() > rows { all = nerd_rows(s, width, .Tight) }
+    let over = all.len() > rows && rows > 1
+    let shown = if over { rows - 1 } else { rows }
+    s.nerd_skip = std.num.min(s.nerd_skip, all.len() - std.num.min(shown, all.len()))
+    for i in s.nerd_skip..std.num.min(s.nerd_skip + shown, all.len()) {
+        match all[i] {
+            .Title(text) => v.rich(painted(c, tui.TextOptions { width: .Fill })) { mut v =>
+                v.span(text, tui.Style { foreground: c.blood, background: c.paper, bold: true })
+                ink(c, mut v, " ${"\u{2500}".repeat(width - std.num.min(width, text.str_width() + 1))}", c.soft)
+            },
+            .Fact(label, value) => v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
+                cell(c, mut v, label, LABELS.to_u16(), soft(c))
+                line(c, mut v, value)
+            },
+            .Meter(label, value, graph) => v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
+                cell(c, mut v, label, LABELS.to_u16(), soft(c))
+                cell(c, mut v, value, VALUES.to_u16())
+                line(c, mut v, graph, tui.TextOptions { foreground: c.blood })
+            },
+            .Graph(text) => line(c, mut v, text, tui.TextOptions { foreground: c.blood }),
+            .Range(text) => line(c, mut v, text, soft(c)),
+        }
+    }
+    if !over { return }
+    let below = all.len() - s.nerd_skip - shown
+    let how = if s.nerd_from == 0 { "the arrow keys scroll" } else { "scroll with the mouse" }
+    line(c, mut v, if below > 0 { "\u{2193} $below more, $how" } else { "\u{2191} $how" }, tui.TextOptions { foreground: c.accent })
+}
+
+// ---- What is playing ----
+
+/// Between things on one line.
+priv const PIPE: str = " \u{2502} "
+
+/// Three rows: the station with its button and the volume, the track with its
+/// sound, and what else you should know.
+priv fn panel(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, now: u64) {
+    let side = (width - std.num.min(width, BUTTON.to_u64())) / 2
+    v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
+        line(c, mut v, if s.station is .Some(x) { x.name.clone() } else { "Nothing on" }, tui.TextOptions { bold: true })
+        button(s, c, mut v)
+        volume(s, c, mut v, side)
+    }
+    let right = sound_text(s, width)
+    v.row(tui.Box { width: .Fill, height: .Fixed(1), gap: 2 }) { mut v =>
+        now_text(s, c, mut v)
+        if !right.is_empty() { cell(c, mut v, right, right.str_width().to_u16(), soft(c)) }
+    }
+    v.rich(painted(c, tui.TextOptions { width: .Fill })) { mut v =>
+        let some = false
+        if s.sleep_at is .Some(at) {
+            ink(c, mut v, sleep_text(at, now), c.blood)
+            some = true
+        }
+        for text in [if s.slow { SLOW } else { "" }, if s.format is .Some(f) && is_resampled(f, s.output.rate) { resampled_text(f, s.output) } else { "" }] {
+            if text.is_empty() { continue }
+            if some { ink(c, mut v, PIPE, c.soft) }
+            ink(c, mut v, text, c.accent)
+            some = true
         }
     }
 }
 
-/// What is playing, with the most important first: low terminals cut off the rest.
-priv fn panel(s: Screen, mut v: tui.View<Msg>, now: u64, rows: u16) {
-    // The output gets a row of its own, because names of outputs can be long.
-    let has_output = rows >= 5
-    let upper = if has_output { rows - 1 } else { rows }
-    let bars_wide = if !s.settings.animate || !has_output { 0u16 } else if v.width() >= 80 { BARS } else if v.width() >= 64 { SLIM_BARS } else { 0 }
-    v.divider(tui.DividerOptions { foreground: blood(), background: night() })
-    v.row(tui.Box { width: .Fill, height: .Fixed(upper), gap: 2 }) { mut v =>
-        v.col(tui.Box { width: .Fill, height: .Fill, clip: true }) { mut v =>
-            line(mut v, if s.station is .Some(x) { x.name.clone() } else { "Nothing on" }, tui.TextOptions { bold: true })
-            line(mut v, s.track.label())
-            status(s, mut v, now)
-            volume(s, mut v)
-            line(mut v, sound_text(s), tui.TextOptions { dim: true })
+priv const SLOW: str = "Too little blood: the station is slow"
+/// The button with a pipe on both sides.
+priv const BUTTON: u16 = 16
+
+priv fn button(s: Screen, c: Ink, mut v: tui.View<Msg>) {
+    // These two marks are never drawn as wide emoji.
+    let label = if s.is_busy() { " \u{275a}\u{275a} Pause " } else { "  \u{25ba} Play  " }
+    v.row(tui.Box { width: .Fixed(BUTTON), height: .Fixed(1) }) { mut v =>
+        cell(c, mut v, "\u{2502}", 3, soft(c))
+        // Not `v.button`: that takes the Enter key away from the list.
+        v.box_keyed("toggle", tui.Box { height: .Fixed(1), background: c.blood }) { mut v =>
+            v.text(label, tui.TextOptions { foreground: c.on_blood, background: c.blood, bold: true })
         }
-        if bars_wide > 0 {
-            v.col(tui.Box { width: .Fixed(bars_wide), height: .Fill, clip: true }) { mut v =>
-                bat(s, mut v, now)
-                let left = upper.to_u64() - 1
-                for i in 0..left { bars(s, mut v, left - 1 - i, left, bars_wide == BARS) }
-            }
-        }
-    }
-    if !has_output { return }
-    if s.format is .Some(f) && is_resampled(f, s.output_rate) {
-        line(mut v, "${s.output}: resampled to ${vamplifier.radio.khz(s.output_rate ?? 0)} (? tells why)", tui.TextOptions { foreground: yellow() })
-    } else {
-        line(mut v, s.output, tui.TextOptions { dim: true })
+        v.on_click(.Toggle)
+        cell(c, mut v, "\u{2502}", 3, tui.TextOptions { foreground: c.soft, align: .End })
     }
 }
 
-priv fn status(s: Screen, mut v: tui.View<Msg>, now: u64) {
-    let quiet = s.state is .Playing || s.state is .Idle
-    let why = status_reason(s.state)
-    v.rich(painted(tui.TextOptions { width: .Fill })) { mut v =>
-        ink(mut v, "${status_text(s.state)}${if why.is_empty() { "" } else { " $why" }}", if quiet { bone() } else { blood() })
-        if s.sleep_at is .Some(at) { ink(mut v, "  ${sleep_text(at, now)}", blood()) }
-        if s.slow { ink(mut v, "  Too little blood: the station is slow", yellow()) }
+/// The track, or why there is no sound.
+priv fn now_text(s: Screen, c: Ink, mut v: tui.View<Msg>) {
+    v.rich(painted(c, tui.TextOptions { width: .Fill })) { mut v =>
+        if s.station.is_none() {
+            ink(c, mut v, "Pick a station", c.soft)
+        } else if s.state is .Playing {
+            // A station that names its tracks does so at once.
+            let nameless = s.track.is_empty() && s.stats.seconds > 5
+            if nameless { ink(c, mut v, "No artist/title provided", c.soft) } else { ink(c, mut v, s.track.label(), c.text) }
+        } else if s.state is .Idle || s.state is .Asleep {
+            ink(c, mut v, status_text(s.state), c.soft)
+        } else {
+            let why = short_reason(status_reason(s.state))
+            ink(c, mut v, "${status_text(s.state)}${if why.is_empty() { "" } else if s.state is .Failed(_) { ". $why" } else { " $why" }}", c.blood)
+        }
     }
 }
 
-/// The format and how fast the sound comes in.
-priv fn sound_text(s: Screen) -> str {
+/// The format and the output, as far as they fit.
+priv fn sound_text(s: Screen, width: u64) -> str {
     let .Some(f) = s.format else { return "" }
-    if s.is_busy() && s.stats.received > 0 { "FLAC ${format_text(f)}, ${speed_text(s.stats.speed)}" } else { "FLAC ${format_text(f)}" }
+    let out = "FLAC ${format_text(f)}"
+    if s.output.name.is_empty() || width < 70 { return out }
+    let room = std.num.min(width / 4, 40)
+    "$out$PIPE${shorten(s.output.name, room)}"
 }
 
 /// With this mark behind it, terminals that disagree about the drop's width still
@@ -273,13 +434,16 @@ priv fn sound_text(s: Screen) -> str {
 priv const DROP: str = "\u{1fa78}\u{fe0f}"
 
 /// Ten drops of blood are 100%, and nothing less. A soft volume has one drop.
-priv fn volume(s: Screen, mut v: tui.View<Msg>) {
+priv fn volume(s: Screen, c: Ink, mut v: tui.View<Msg>, room: u64) {
     let full = if s.settings.volume == 0 { 0 } else { std.num.max(s.settings.volume.to_u64() / 10, 1) }
     let percent = "${s.settings.volume}%"
-    v.rich(painted(tui.TextOptions { width: .Fill })) { mut v =>
-        ink(mut v, "Volume $percent${" ".repeat(5 - percent.len())}", bone())
-        ink(mut v, DROP.repeat(full), blood())
-        v.span("\u{b7} ".repeat(10 - full), tui.Style { foreground: bone(), background: night(), dim: true })
+    v.rich(painted(c, tui.TextOptions { width: .Fill, align: .End })) { mut v =>
+        if room >= 32 || room < 25 { ink(c, mut v, "Volume ", c.soft) }
+        if room >= 25 {
+            ink(c, mut v, DROP.repeat(full), c.blood)
+            ink(c, mut v, "\u{b7} ".repeat(10 - full), c.soft)
+        }
+        ink(c, mut v, "${" ".repeat(5 - percent.len())}$percent", c.text)
     }
 }
 
@@ -288,108 +452,78 @@ pub fn sleep_text(at: u64, now: u64) -> str {
     if left < 60 { "Bleeding out in $left s" } else { "Bleeding out in ${(left + 59) / 60} min" }
 }
 
-priv fn ink(mut v: tui.View<Msg>, text: str, foreground: tui.Color) { v.span(text, tui.Style { foreground, background: night() }) }
+// ---- Around it ----
 
-/// Hangs asleep until the music starts, and then flaps its wings.
-priv fn bat(s: Screen, mut v: tui.View<Msg>, now: u64) {
-    v.rich(painted(tui.TextOptions { width: .Fill })) { mut v =>
-        if !(s.state is .Playing) {
-            ink(mut v, "\\/(-.-)\\/", purple())
-            ink(mut v, " z z z", lavender())
-            return
-        }
-        let up = (now / 250_000_000) % 2 == 0
-        wing(mut v, up)
-        ink(mut v, " ^(", purple())
-        ink(mut v, "o.o", lavender())
-        ink(mut v, ")^ ", purple())
-        wing(mut v, up)
-    }
-}
-
-priv fn wing(mut v: tui.View<Msg>, up: bool) {
-    ink(mut v, if up { "/" } else { "\\" }, purple())
-    ink(mut v, "|", green())
-    ink(mut v, if up { "\\" } else { "/" }, purple())
-}
-
-/// One row of the sound bars. Row 0 is the lowest. A peak lies on top of its bar
-/// and comes down slowly, so it needs a row above the highest bar.
-priv fn bars(s: Screen, mut v: tui.View<Msg>, row: u64, rows: u64, wide: bool) {
-    let steps = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
-    let has_peaks = rows >= 4
-    let most = (if has_peaks { rows - 1 } else { rows }) * 8
-    v.rich(painted(tui.TextOptions { width: .Fill })) { mut v =>
-        for i in 0..12u64 {
-            let height = s.levels[i].to_u64() * most / 100
-            let peak = s.peaks[i].to_u64() * most / 100
-            if has_peaks && peak > 0 && row == (peak + 7) / 8 {
-                ink(mut v, if wide { "▁▁ " } else { "▁ " }, yellow())
-                continue
-            }
-            let here = if height > row * 8 { std.num.min(height - row * 8, 8) } else { 0 }
-            ink(mut v, if wide { "${steps[here]}${steps[here]} " } else { "${steps[here]} " }, blood())
-        }
-    }
-}
-
-priv fn note(s: Screen) -> str {
+/// A message, or why the selected station can't play.
+priv fn note(s: Screen, width: u64) -> str {
     if !s.notice.is_empty() { return s.notice.clone() }
     let .Some(x) = s.selected() else { return "" }
     let why = s.trouble(x)
-    if why.is_empty() { "" } else { "${x.name}: $why" }
+    // The line with the track says it already.
+    if s.state is .Failed(_) && s.station is .Some(on) && on.url == x.url { return "" }
+    if why.is_empty() { return "" }
+    let long = "${x.name}: $why"
+    if long.str_width() + 2 <= width { long } else { "${x.name}: ${short_reason(why)}" }
 }
 
 priv fn keys(s: Screen, width: u16) -> str {
-    match s.mode {
-        .Search => if s.backs == 0 { "Enter keep  Esc clear" } else { "Backspace again to leave the search" },
-        .Add | .AddSource => "Enter add  Esc cancel",
-        .Help => "Any key goes back",
+    let list: Vec<str> = match s.mode {
+        .Search => if s.backs == 0 { ["Enter keep", "Esc clear"] } else { ["Backspace again to leave the search"] },
+        .Add | .AddSource => ["Enter add", "Esc cancel"],
+        .Help => ["Any key goes back"],
         .Browse => if s.tab is .Settings {
-            "Enter change  a add a source  d remove a source  ? help  q quit"
-        } else if width < 84 {
-            "Enter play  Space stop  +/- volume  / search  ? help"
-        } else if width < 124 {
-            "Enter play  Space stop  +/- volume  f favourite  / search  n nerd  ? help  q quit"
+            ["Enter change", "a add a source", "d remove a source", "Esc stations", "? help", "q quit"]
+        } else if s.tab is .About {
+            ["Esc stations", "Space pause", "+/- volume", "? help", "q quit"]
         } else {
-            "Enter play  Space stop  +/- volume  f favourite  / search  h quality  t sleep  r refresh  o output  n nerd  ? help  q quit"
+            // Those at the end go first when there is no room.
+            ["? help", "Enter play", "Space pause", "+/- volume", "/ search", "q quit", "f favourite", "n nerd", "t sleep", "h quality", "o output", "r refresh", "l light"]
         },
     }
+    let out = ""
+    for k in list {
+        let next = if out.is_empty() { k.clone() } else { "$out$PIPE$k" }
+        if next.str_width() + 2 > width.to_u64() { break }
+        out = next
+    }
+    out
 }
 
-priv fn add_box(s: Screen, mut v: tui.View<Msg>) {
-    v.overlay("add", tui.Overlay { width: .Percent(80), max_width: 70, border: .Rounded, border_color: blood(), background: night(), padding: tui.Insets.xy(1, 0) }) { mut v =>
-        line(mut v, if s.mode is .Add { "Address of a FLAC stream or an M3U playlist:" } else { "Address of an M3U playlist with FLAC stations:" })
-        line(mut v, "${s.address}_", tui.TextOptions { bold: true, cut: .Left })
+priv fn add_box(s: Screen, c: Ink, mut v: tui.View<Msg>) {
+    v.overlay("add", tui.Overlay { width: .Percent(80), max_width: 70, border: .Rounded, border_color: c.blood, background: c.paper, padding: tui.Insets.xy(1, 0) }) { mut v =>
+        line(c, mut v, if s.mode is .Add { "Address of a FLAC stream or an M3U playlist:" } else { "Address of an M3U playlist with FLAC stations:" })
+        line(c, mut v, "${s.address}_", tui.TextOptions { bold: true, cut: .Left })
     }
 }
 
-priv const KEYS: [str; 15] = [
-    "Enter     play the selected station",
-    "Space     stop, or play again",
+priv const KEYS: [str; 17] = [
+    "Enter     play the selected station, or click it",
+    "Space     pause, or play again",
     "+ and -   volume (left and right work too)",
     "f         add to your blood bank, or remove",
-    "Tab       next tab. 1 to 4 pick one.",
-    "/         search by name, quality or source",
+    "Tab       next tab. 1 to 5 pick one.",
+    "Esc       back to the stations",
+    "/         search by name, genre, quality or source",
     "h         show only 24-bit, or above 48 kHz",
     "r         refresh the stations",
     "o         choose where to play",
     "n         nerd mode",
+    "l         light or dark",
     "t         sleep timer: 15, 30, 60 minutes, off",
     "a         add your own stream or playlist",
     "d         remove a station you added",
-    "b         bars and bat on or off",
+    "b         sound wave on or off",
     "q         quit",
 ]
 
-priv fn help_box(s: Screen, mut v: tui.View<Msg>) {
-    v.overlay("help", tui.Overlay { width: .Percent(100), max_width: 80, border: .Rounded, border_color: blood(), background: night(), padding: tui.Insets.xy(1, 0) }) { mut v =>
+priv fn help_box(s: Screen, c: Ink, mut v: tui.View<Msg>) {
+    v.overlay("help", tui.Overlay { width: .Percent(100), max_width: 80, border: .Rounded, border_color: c.blood, background: c.paper, padding: tui.Insets.xy(1, 0) }) { mut v =>
         // First, because it may not all fit.
-        if s.format is .Some(f) && is_resampled(f, s.output_rate) {
-            line(mut v, "Why resampled to ${vamplifier.radio.khz(s.output_rate ?? 0)}?", tui.TextOptions { bold: true })
-            for h in resampled_help() { line(mut v, h) }
-            line(mut v, "")
+        if s.format is .Some(f) && is_resampled(f, s.output.rate) {
+            line(c, mut v, "Why resampled to ${vamplifier.radio.khz(s.output.rate ?? 0)}?", tui.TextOptions { bold: true })
+            for h in resampled_help() { line(c, mut v, h) }
+            line(c, mut v, "")
         }
-        for k in KEYS { line(mut v, k) }
+        for k in KEYS { line(c, mut v, k) }
     }
 }

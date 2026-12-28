@@ -116,11 +116,11 @@ priv fn run_short(order: Order, shelf: Shelf) -> u8
             0
         }
         .Version => {
-            say("Vamplifier $VERSION")
+            say("Vamplifier $VERSION${if BUILD.is_empty() { "" } else { " ($BUILD)" }}, written in Blood $BLOOD_VERSION")
             0
         }
         .List(words) => {
-            let found = all_stations(shelf).filter { s => s.found_by(words) }
+            let found = all_stations(shelf).filter { s => s.found_by(words, "") }
             if found.is_empty() { return complain(if words.is_empty() { "there are no stations" } else { "no station matches \"$words\"" }) }
             for line in station_lines(found) { say(line) }
             0
@@ -257,6 +257,8 @@ pub fn play(desk: Desk, watcher: std.sys.SignalWatcher, station: vamplifier.radi
         let _ = complain(why)
         Settings {}
     } }
+    let log = Log.open()
+    log.write(start_entry())
     say(station.name)
     desk.order(.Output(settings.output.clone()))
     desk.order(.Volume(volume ?? settings.volume))
@@ -276,6 +278,7 @@ pub fn play(desk: Desk, watcher: std.sys.SignalWatcher, station: vamplifier.radi
         let got = desk.inbox.recv_timeout(100_000_000)
         let .Ok(m) = got else { continue }
         let .Heard(u) = m else { continue }
+        if entry_of(station.name, u) is .Some(e) { log.write(e) }
         let line = ""
         match u {
             .State(s) => {
@@ -290,12 +293,12 @@ pub fn play(desk: Desk, watcher: std.sys.SignalWatcher, station: vamplifier.radi
                 }
             }
             .Format(f) => format = .Some(f),
-            .Output(name, rate) => {
-                output = vamplifier.radio.clean(name)
+            .Output(on) => {
+                output = vamplifier.radio.clean(on.name)
                 if playing && format is .Some(f) { line = playing_text(f, output) }
-                if !helped && format is .Some(f) && is_resampled(f, rate) {
+                if !helped && format is .Some(f) && is_resampled(f, on.rate) {
                     helped = true
-                    say(resampled_text(rate ?? 0))
+                    say(resampled_text(f, on))
                     for h in resampled_help() { say("  $h".trim_end()) }
                 }
             }
@@ -307,7 +310,7 @@ pub fn play(desk: Desk, watcher: std.sys.SignalWatcher, station: vamplifier.radi
                 if kept is .Err(e) { let _ = complain(e.why) }
             }
             .TooSlow => line = TOO_SLOW,
-            .Station(_) | .Sleep(_) | .Levels(_) | .Outputs(_) | .Link(_) | .Stats(_) => (),
+            .Station(_) | .Sleep(_) | .Levels(_) | .Outputs(_) | .Link(_) | .Stats(_) | .Problem(_) => (),
         }
         if !line.is_empty() && line != last {
             say(line)

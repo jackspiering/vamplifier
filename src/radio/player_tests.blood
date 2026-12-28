@@ -174,7 +174,9 @@ priv layer Speaker.Tape(tape: std.sync.Mutex<Tape>): Speaker needs { std.tasks.T
     fn finish() fails { SoundError } {}
     fn stop() { tape.with { mut t => t.stops += 1 } }
     fn release() { tape.with { mut t => t.released = true } }
-    fn playing_on() -> (str, Option<u32>) { (tape.with { mut t => if t.moved_to.is_empty() { t.choice.clone() } else { t.moved_to.clone() } }, .Some(48000)) }
+    fn playing_on() -> Playing {
+        Playing { name: tape.with { mut t => if t.moved_to.is_empty() { t.choice.clone() } else { t.moved_to.clone() } }, rate: .Some(48000), rates: [44100, 48000], bits: 24 }
+    }
 }
 
 priv layer Listener.Diary(diary: std.sync.Mutex<Vec<str>>): Listener {
@@ -191,7 +193,7 @@ priv layer Listener.Diary(diary: std.sync.Mutex<Vec<str>>): Listener {
                 .Asleep => "asleep",
             },
             .Format(f) => "format ${f.bits_per_sample}/${f.sample_rate}",
-            .Output(name, _) => "output $name",
+            .Output(on) => "output ${on.name}",
             .Track(t) => "track ${t.label()}",
             .Levels(_) => return,
             .TooSlow => "too slow",
@@ -199,6 +201,7 @@ priv layer Listener.Diary(diary: std.sync.Mutex<Vec<str>>): Listener {
             .Outputs(list) => "outputs ${std.text.join(list.map { o => o.id.clone() }, " ")}",
             .Link(l) => "link ${l.host} ${if l.in_ogg { "ogg" } else { "plain" }}",
             .Stats(s) => "stats ${s.received} ${s.decoded} ${s.speed}",
+            .Problem(p) => "problem ${p.area}: ${p.why}",
         }
         diary.with { mut d => d.push(line) }
     }
@@ -234,7 +237,7 @@ priv fn perform(scripts: Vec<Vec<Step>>, deck: std.sync.Mutex<Tape>, diary: std.
         let commands = std.sync.Channel.new<Command>(8)
         scope {
             let server = fork { broadcast(listener, scripts) }
-            let player = fork { provide { Speaker.Tape(deck) } { run(commands, 100) } }
+            let player = fork { provide { Speaker.Tape(deck), Handshake.Unheard } { run(commands, 100) } }
             let from: u64 = 0
             let _ = commands.send(.Play(test_station.clone()))
             for cue in cues {

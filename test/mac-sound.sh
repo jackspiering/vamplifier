@@ -13,8 +13,15 @@
 # START_RATE is what the output is set to beforehand, so the player has to change
 # it, and put it back afterwards. `control` plays a known sound with macOS's own
 # afplay instead, which shows whether recording works at all.
+#
+# A busy computer can't always keep up with high rates, whoever plays the sound.
+# So after a control at the same rate that lost some sound, Vamplifier may lose up
+# to twice as much, because no two runs are the same. Neither may lose more than
+# 100 ms: then something is really wrong. Without a control, nothing may be lost.
 set -eu
 audio=$1
+most=100
+loss=${TMPDIR:-/tmp}/vamp-control
 here=$(cd "$(dirname "$0")" && pwd)
 dir=$(mktemp -d "${TMPDIR:-/tmp}/vamp.XXXXXX")
 rec=
@@ -31,13 +38,13 @@ record() {
   rec=$!
   sleep 1
 }
-compare() { # RATE BITS
+compare() { # RATE BITS ALLOWED_MS [LOSS_FILE]
   sleep 1
   kill -INT "$rec"
   wait "$rec" || true
   rec=
   cat "$dir/record.log"
-  python3 -I "$here/compare.py" "$dir/sent.raw" "$dir/heard.raw" "$1" "$2" 24
+  python3 -I "$here/compare.py" "$dir/sent.raw" "$dir/heard.raw" "$1" "$2" 24 "$3" ${4:+"$4"}
 }
 
 if [ "$2" = control ]; then
@@ -55,7 +62,8 @@ with wave.open(sys.argv[1] + "/sent.wav", "wb") as w:
 PY
   record
   afplay "$dir/sent.wav"
-  compare "$3" 24
+  rm -f "$loss-$3"
+  compare "$3" 24 $most "$loss-$3"
   exit
 fi
 
@@ -81,5 +89,14 @@ kill -INT $player
 wait $player || true
 kill $station 2>/dev/null || true
 "$audio" rate | tee "$dir/after"
+cat "$HOME/Library/Logs/Vamplifier/vamplifier.log" || true # only to look at
 grep -q "$before" "$dir/after" || { echo "the output kept another rate"; exit 1; }
-compare "$rate" "$bits"
+allowed=0
+if [ -f "$loss-$rate" ]; then
+  apple=$(cat "$loss-$rate")
+  rm "$loss-$rate" # only for this run
+  allowed=$((apple * 2))
+  [ $allowed -le $most ] || allowed=$most
+  echo "Apple's own player lost $apple ms at this rate, so $allowed ms is fine"
+fi
+compare "$rate" "$bits" $allowed

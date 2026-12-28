@@ -10,6 +10,18 @@ pub fn Track.label(t: Track) -> str {
     if t.artist.is_empty() { t.title.clone() } else if t.title.is_empty() { t.artist.clone() } else { "${t.artist} - ${t.title}" }
 }
 
+/// Some stations send "Title,1995", and leave the comma when they have no year.
+priv fn tidy_title(text: str) -> str {
+    let t = clean(text)
+    let parts = t.split(",")
+    let last = parts[parts.len() - 1].trim()
+    let year = std.num.parse_u64(last) ?? 0
+    let is_year = year >= 1900 && year < 2100
+    // "Venus in Furs, 1967" has a space, and may well be how the track is called.
+    if parts.len() < 2 || !last.is_empty() && !(is_year && t.ends_with(",$last")) { return t }
+    t[..t.len() - last.len() - 1].trim()
+}
+
 /// Reads a Vorbis comment block.
 pub fn read_tags(d: [u8]) -> Track {
     let track = Track {}
@@ -23,7 +35,7 @@ pub fn read_tags(d: [u8]) -> Track {
         let text = std.text.from_utf8_lossy(raw)
         let .Some((key, value)) = cut(text, "=") else { continue }
         let k = key.upper()
-        if k == "ARTIST" { track.artist = clean(value) } else if k == "TITLE" { track.title = clean(value) }
+        if k == "ARTIST" { track.artist = clean(value) } else if k == "TITLE" { track.title = tidy_title(value) }
     }
     track
 }
@@ -39,7 +51,7 @@ pub fn read_icy(text: str) -> Option<Track> {
     } else {
         return .None
     }
-    let whole = clean(value)
+    let whole = tidy_title(value)
     if cut(whole, " - ") is .Some((a, t)) {
         return .Some(Track { artist: a.trim(), title: t.trim() })
     }

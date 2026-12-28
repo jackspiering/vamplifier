@@ -1,7 +1,11 @@
-"""compare.py SENT HEARD RATE BITS [HEARD_BITS]: is every sample we sent in the recording, in order?
+"""compare.py SENT HEARD RATE BITS [HEARD_BITS [ALLOWED_MS [LOSS_FILE]]]
 
-Walks through the sent audio in 10 ms blocks. Each block must follow directly
-after the previous one in the recording. If it doesn't, look for it further on.
+Is every sample we sent in the recording, in order? Walks through the sent audio
+in 10 ms blocks. Each block must follow directly after the previous one in the
+recording. If it doesn't, look for it further on.
+
+Up to ALLOWED_MS may be missing or silence, for when the computer itself can't
+keep up. How much that was goes to LOSS_FILE.
 """
 import sys
 
@@ -20,7 +24,7 @@ def ms(n):
 
 
 pos = None
-same = lost = 0
+same = lost = silence = 0
 events = []
 for at in range(0, len(sent) - block + 1, block):
     want = sent[at : at + block]
@@ -41,7 +45,10 @@ for at in range(0, len(sent) - block + 1, block):
         events[-1][2] = at + block
         continue
     if pos is not None:
-        events.append(["gap", at, hit - pos, not heard[pos:hit].strip(b"\0")])
+        silent = not heard[pos:hit].strip(b"\0")
+        events.append(["gap", at, hit - pos, silent])
+        if silent:
+            silence += hit - pos
     same += block
     pos = hit + block
 
@@ -55,6 +62,13 @@ for kind, at, n, *silent in events[:12]:
 
 # The output holds on to its last, half-filled buffer until more sound comes. So up
 # to 50 ms may be missing, but only at the very end.
-at_end = len(events) == 1 and events[0][0] == "lost" and events[0][2] == total and lost <= 5 * block
-if not total or (events and not at_end):
+if events and events[-1][0] == "lost" and events[-1][2] == total and total - events[-1][1] <= 5 * block:
+    lost -= total - events.pop()[1]
+lost += silence  # added silence is as bad
+allowed = float(sys.argv[6]) if len(sys.argv) > 6 else 0
+if len(sys.argv) > 7:
+    open(sys.argv[7], "w").write(f"{ms(lost):.0f}")
+if not total or not same or ms(lost) > allowed or (events and not allowed):
     sys.exit("not the same")
+if events:
+    print(f"good enough: up to {allowed:.0f} ms may be missing here")

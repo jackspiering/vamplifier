@@ -48,7 +48,10 @@ jobs:
         run: |
           clang -O2 -Wall -Wextra -framework CoreAudio -framework CoreFoundation test/mac-audio.c -o "$RUNNER_TEMP/mac-audio"
           mkdir -p "$RUNNER_TEMP/out"
+          # So the About tab can say which build this is.
+          sed -i.bak "s/^pub const BUILD: str = .*/pub const BUILD: str = \"$(git rev-parse --short HEAD), $(date -u +%F)\"/" src/app/build.blood
           blood build vamplifier.main --release -o "$RUNNER_TEMP/out/vamplifier"
+          "$RUNNER_TEMP/out/vamplifier" version | grep -F "$(git rev-parse --short HEAD)"
           ln -s vamplifier "$RUNNER_TEMP/out/vamp"
           cp LICENSE README.md "$RUNNER_TEMP/out/"
           otool -l "$RUNNER_TEMP/out/vamplifier" | grep -A4 LC_BUILD_VERSION
@@ -74,10 +77,13 @@ jobs:
         run: |
           t() { test/mac-sound.sh "$RUNNER_TEMP/mac-audio" "$@" || failed=1; echo; }
           vamp=$RUNNER_TEMP/out/vamp
-          t control 192000
           t "$vamp" 44100 16 8 48000
           t "$vamp" 48000 24 8 44100
+          # This computer can't always keep up with these, so first see how Apple's
+          # own player does.
+          t control 96000
           t "$vamp" 96000 24 8 48000
+          t control 192000
           t "$vamp" 192000 24 8 48000
           # The user chose an output that isn't the system's.
           "$RUNNER_TEMP/mac-audio" use "Null Audio Device" || "$RUNNER_TEMP/mac-audio" use "Apple Virtual Sound Device"

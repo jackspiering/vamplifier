@@ -17,29 +17,78 @@ pub struct Machine {
     priv at: u64 = 0
 }
 
-/// Measures again when a second has passed. Gives the latest numbers.
-pub fn Machine.measure(mut m: Machine, now: u64) -> Machine needs { Usage } {
-    if m.at != 0 && now - m.at < 1_000_000_000 { return m }
+/// Measures when a second has passed. True when there are new numbers.
+pub fn Machine.measure(mut m: Machine, now: u64) -> bool needs { Usage } {
+    if m.at != 0 && now - m.at < 1_000_000_000 { return false }
+    let first = m.at == 0
     let worked = Usage.worked()
-    if m.at != 0 && worked >= m.worked { m.work = (worked - m.worked).to_u64() * 1_000_000 / (now - m.at) }
+    if !first && worked >= m.worked { m.work = (worked - m.worked).to_u64() * 1_000_000 / (now - m.at) }
     m.memory = std.perf.rss_bytes() ?? 0
     m.worked = worked
     m.at = now
-    m
+    !first
+}
+
+/// A number that changes over time: the last few minutes, and what it was overall.
+pub struct Trail {
+    /// One for each second, the newest last.
+    pub recent: Vec<u64> = []
+    pub least: u64 = 0
+    pub most: u64 = 0
+    priv sum: u64 = 0
+    priv count: u64 = 0
+}
+
+/// No panel is wider than this.
+priv const LONGEST_TRAIL: u64 = 200
+
+pub fn Trail.add(mut t: Trail, x: u64) {
+    if t.recent.len() == LONGEST_TRAIL { t.recent = t.recent.view_of()[1..].to_vec() }
+    t.recent.push(x)
+    t.least = if t.count == 0 { x } else { std.num.min(t.least, x) }
+    t.most = std.num.max(t.most, x)
+    t.sum += x
+    t.count += 1
+}
+
+pub fn Trail.now(t: Trail) -> u64 { if t.recent.is_empty() { 0 } else { t.recent[t.recent.len() - 1] } }
+pub fn Trail.average(t: Trail) -> u64 { if t.count == 0 { 0 } else { t.sum / t.count } }
+
+/// Eighths of a cell, from empty to full.
+pub const STEPS: [str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
+
+/// Row `row` of a graph that is `rows` high, counted from the bottom. The newest
+/// value is at the right.
+pub fn Trail.graph(t: Trail, width: u64, row: u64, rows: u64) -> str {
+    let out = " ".repeat(width - std.num.min(width, t.recent.len()))
+    let skip = t.recent.len() - std.num.min(width, t.recent.len())
+    let top = std.num.max(t.most, 1)
+    for x in t.recent.view_of()[skip..] {
+        // Even the smallest value shows.
+        let height = std.num.max(x * rows * 8 / top, 1)
+        out.push(STEPS[if height > row * 8 { std.num.min(height - row * 8, 8) } else { 0 }])
+    }
+    out
 }
 
 /// Such as "1.12 Mbit/s".
 pub fn speed_text(bytes_per_second: u64) -> str {
     let kilobits = bytes_per_second * 8 / 1000
-    if kilobits < 1000 { "$kilobits kbit/s" } else { "${kilobits / 1000}.${two(kilobits % 1000 / 10)} Mbit/s" }
+    if kilobits < 1000 { "$kilobits kbit/s" } else { "${megabits(bytes_per_second)} Mbit/s" }
+}
+
+priv fn megabits(bytes_per_second: u64) -> str {
+    let kilobits = bytes_per_second * 8 / 1000
+    "${kilobits / 1000}.${two(kilobits % 1000 / 10)}"
 }
 
 /// Such as "84.2 MB".
 pub fn size_text(bytes: u64) -> str {
-    let tenths = bytes / 100_000
-    "${tenths / 10}.${tenths % 10} MB"
+    if bytes >= 10_000_000_000 { return "${tenths(bytes / 100_000_000)} GB" }
+    "${tenths(bytes / 100_000)} MB"
 }
 
+priv fn tenths(n: u64) -> str { "${n / 10}.${n % 10}" }
 priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 /// Such as "10:21" or "1:02:03".
@@ -49,59 +98,170 @@ pub fn time_text(seconds: u64) -> str {
     if hours == 0 { rest } else { "$hours:$rest" }
 }
 
-/// One line. Without a label it is empty space.
-pub struct Fact { pub label: str, pub value: str }
-
-priv fn fact(mut out: Vec<Fact>, label: str, value: str) { out.push(Fact { label: label.clone(), value: value.clone() }) }
-
-/// What the output does to the samples.
-priv fn care(s: Screen, f: flac.Format) -> str {
-    let .Some(rate) = s.output_rate else { return "the system doesn't say" }
-    let at = vamplifier.radio.khz(rate)
-    if rate != f.sample_rate { return "$at, resampled" }
-    if s.settings.volume == 100 && s.sleep_at.is_none() { "$at, bit-perfect" } else { at }
+/// "44.1, 48, 96 kHz".
+priv fn rates_text(rates: Vec<u32>) -> str {
+    let out: Vec<str> = []
+    for r in rates { out.push(vamplifier.radio.khz(r).replace(" kHz", "")) }
+    "${std.text.join(out, ", ")} kHz"
 }
 
-pub fn facts(s: Screen) -> Vec<Fact> {
-    let out: Vec<Fact> = []
-    let n = s.stats
-    if s.is_busy() {
-        fact(mut out, "Download", "${speed_text(n.speed)}")
-        fact(mut out, "Received", "${size_text(n.received)} in ${time_text(n.seconds)}")
-        fact(mut out, "Buffer", "${n.waiting / 1_000_000}.${n.waiting / 100_000 % 10} s of sound waiting")
-        fact(mut out, "", "")
-    }
-    if s.is_busy() && s.format is .Some(f) {
-        let raw = f.sample_rate.to_u64() * f.channels.to_u64() * f.bits_per_sample.to_u64() / 8
-        fact(mut out, "Sound", "${format_text(f)}, ${if f.channels == 1 { "mono" } else { "stereo" }}")
-        fact(mut out, "Unpacked", speed_text(raw))
-        if n.decoded > 0 { fact(mut out, "FLAC saves", "${100 - std.num.min(n.received * 100 / n.decoded, 100)}%") }
-        fact(mut out, "", "")
-    }
-    if s.is_busy() && s.link is .Some(l) {
-        fact(mut out, "Host", l.host)
-        if !l.server.is_empty() { fact(mut out, "Server", l.server) }
-        fact(mut out, "Encrypted", if l.encrypted { "yes" } else { "no" })
-        fact(mut out, "Container", if l.in_ogg { "Ogg" } else { "none, plain FLAC" })
-        fact(mut out, "Dropped", "${n.drops}x, ran dry ${n.gaps}x")
-        fact(mut out, "Damaged", "${n.damaged} blocks")
-        fact(mut out, "", "")
-    }
-    if s.is_busy() && s.format is .Some(f) && !s.output.is_empty() {
-        fact(mut out, "Output", s.output)
-        fact(mut out, "Runs at", care(s, f))
-        let v = s.settings.volume
-        if v == 100 {
-            fact(mut out, "Volume", "100%, 0 dB")
-        } else if v > 0 {
-            let tenths = (0.0 - 600.0 * (v.to_f64() / 100.0).log10() + 0.5).to_u64()
-            fact(mut out, "Volume", "$v%, -${tenths / 10}.${tenths % 10} dB")
+/// The best that an output supports, such as "24-bit / 96 kHz". "" when unknown.
+pub fn most_text(on: vamplifier.radio.Playing) -> str {
+    let bits = if on.bits == 0 { "" } else { "${on.bits}-bit" }
+    if on.rates.is_empty() { return bits }
+    let rate = vamplifier.radio.khz(on.rates[on.rates.len() - 1])
+    if bits.is_empty() { rate } else { "$bits / $rate" }
+}
+
+/// A line of the nerd panel.
+@derive(Eq, Show)
+pub enum Row {
+    Title(str)
+    /// Without a label, it goes on with the line above.
+    Fact(str, str)
+    /// A fact with its graph behind it.
+    Meter(str, str, str)
+    Graph(str)
+    /// The least, the average and the most.
+    Range(str)
+}
+
+/// How much fits: more room means higher graphs and some air. A tight panel has
+/// its graphs behind the numbers.
+@derive(Copy, Eq, Show)
+pub enum Room { Tight, Low, Normal, High }
+
+/// The value of a fact starts after this many cells.
+pub const LABELS: u64 = 12
+
+/// Room for a value with a graph behind it. The longest is "12.3% of one core".
+pub const VALUES: u64 = 18
+
+priv struct Page { rows: Vec<Row> = [], width: u64, room: Room }
+
+priv fn Page.title(mut p: Page, text: str) {
+    if p.room is .High && !p.rows.is_empty() { p.rows.push(.Fact("", "")) }
+    p.rows.push(.Title(text.clone()))
+}
+
+/// Adds a fact, on more than one line when it is long.
+priv fn Page.fact(mut p: Page, label: str, value: str) {
+    let room = std.num.max(p.width, LABELS + 10) - LABELS
+    let line = ""
+    let name = label.clone()
+    for w in value.split(" ") {
+        if !line.is_empty() && line.str_width() + 1 + w.str_width() > room {
+            p.rows.push(.Fact(name, line))
+            name = ""
+            line = w.clone()
         } else {
-            fact(mut out, "Volume", "0%, silence")
+            line = if line.is_empty() { w.clone() } else { "$line $w" }
         }
-        fact(mut out, "", "")
     }
-    if s.machine.memory > 0 { fact(mut out, "Memory", size_text(s.machine.memory)) }
-    fact(mut out, "Processor", "${s.machine.work / 10}.${s.machine.work % 10}% of one core")
-    out
+    p.rows.push(.Fact(name, line))
+}
+
+priv fn Page.graph(mut p: Page, t: Trail) {
+    let rows: u64 = match p.room { .Tight => 0, .Low => 1, .Normal => 2, .High => 3 }
+    for i in 0..rows { p.rows.push(.Graph(t.graph(p.width, rows - 1 - i, rows))) }
+}
+
+/// A trail with its graph, and below it the least, the average and the most.
+priv fn Page.trail(mut p: Page, label: str, now: str, t: Trail, show: (u64) -> str) {
+    let room = VALUES + LABELS
+    if p.room is .Tight && p.width > room {
+        p.rows.push(.Meter(label.clone(), now.clone(), t.graph(p.width - room, 0, 1)))
+    } else {
+        p.fact(label, now)
+        p.graph(t)
+    }
+    let out = ""
+    let column = p.width / 3
+    for (name, x) in [("min", t.least), ("avg", t.average()), ("max", t.most)] {
+        let one = "$name ${show(x)}"
+        out = "$out$one${" ".repeat(column - std.num.min(one.str_width(), column))}"
+    }
+    p.rows.push(.Range(out.trim_end()))
+}
+
+/// Everything in the nerd panel, for a panel that is `width` wide.
+pub fn nerd_rows(s: Screen, width: u64, room: Room) -> Vec<Row> {
+    let p = Page { width, room }
+    if s.is_busy() {
+        download_rows(s, mut p)
+        flac_rows(s, mut p)
+        connection_rows(s, mut p)
+        sound_rows(s, mut p)
+    }
+    p.title("Vamplifier")
+    p.trail("Memory", size_text(s.memory.now()), s.memory, { x => tenths(x / 100_000) })
+    p.trail("Processor", "${tenths(s.work.now())}% of one core", s.work, { x => tenths(x) })
+    p.rows
+}
+
+priv fn download_rows(s: Screen, mut p: Page) {
+    let n = s.stats
+    p.title("Download")
+    p.trail("Speed", speed_text(s.speeds.now()), s.speeds, { x => megabits(x) })
+    p.fact("Received", "${size_text(n.received)} in ${time_text(n.seconds)}")
+    p.fact("Buffer", "${tenths(n.waiting / 100_000)} s of sound waiting")
+}
+
+priv fn flac_rows(s: Screen, mut p: Page) {
+    let .Some(f) = s.format else { return }
+    let n = s.stats
+    p.title("FLAC")
+    let raw = f.sample_rate.to_u64() * f.channels.to_u64() * f.bits_per_sample.to_u64() / 8
+    p.fact("Without it", speed_text(raw))
+    if n.decoded == 0 { return }
+    let saved = n.decoded - std.num.min(n.received, n.decoded)
+    p.fact("Saved", "${size_text(saved)} of ${size_text(n.decoded)}, ${saved * 100 / n.decoded}%")
+    if !s.savings.recent.is_empty() { p.trail("Saves now", "${s.savings.now()}%", s.savings, { x => "$x%" }) }
+}
+
+priv fn connection_rows(s: Screen, mut p: Page) {
+    let n = s.stats
+    p.title("Connection")
+    if s.link is .Some(l) {
+        p.fact("Host", l.host)
+        if !l.server.is_empty() { p.fact("Server", l.server) }
+        p.fact("Encryption", if l.security.is_empty() { "none" } else { l.security.clone() })
+        p.fact("Container", if l.in_ogg { "Ogg" } else { "none, plain FLAC" })
+    }
+    p.fact("Connected", "${times(n.tries)}, lost ${times(n.drops)}")
+    p.fact("Ran dry", "${times(n.gaps)}, ${n.damaged} damaged blocks")
+    if s.problem is .Some(x) {
+        p.fact("Trouble", "${x.why}, ${ago_text(n.seconds - std.num.min(x.at, n.seconds))}")
+    } else {
+        p.fact("Trouble", "none")
+    }
+}
+
+priv fn times(n: u32) -> str { if n == 1 { "once" } else { "$n times" } }
+
+priv fn ago_text(seconds: u64) -> str { if seconds < 60 { "$seconds s ago" } else { "${seconds / 60} min ago" } }
+
+priv fn sound_rows(s: Screen, mut p: Page) {
+    let .Some(f) = s.format else { return }
+    p.title("Sound")
+    p.fact("Station", "${format_text(f)}, ${if f.channels == 1 { "mono" } else { "stereo" }}")
+    if s.output.name.is_empty() { return }
+    p.fact("Output", s.output.name)
+    let bent = s.settings.volume < 100 || s.sleep_at.is_some()
+    p.fact("Plays at", match s.output.rate {
+        .None => "the system doesn't say",
+        .Some(r) => "${vamplifier.radio.khz(r)}, ${if r != f.sample_rate { "resampled" } else if bent { "not resampled" } else { "bit-perfect" }}",
+    })
+    if is_resampled(f, s.output.rate) { p.fact("Because", resampled_story(f, s.output)) }
+    let most = most_text(s.output)
+    p.fact("At most", if most.is_empty() { "the system doesn't say" } else { most })
+    if s.output.rates.len() > 1 { p.fact("Supports", rates_text(s.output.rates)) }
+    let v = s.settings.volume
+    if v == 100 {
+        p.fact("Volume", "100%, 0 dB")
+    } else if v > 0 {
+        p.fact("Volume", "$v%, -${tenths((0.0 - 600.0 * (v.to_f64() / 100.0).log10() + 0.5).to_u64())} dB")
+    } else {
+        p.fact("Volume", "0%, silence")
+    }
 }

@@ -26,6 +26,7 @@ priv const DEVICE_ID: u32 = 0x75696420 // uid
 priv const HIDDEN: u32 = 0x6869646e // hidn
 priv const STREAMS: u32 = 0x73746d23 // stm#
 priv const FOR_OUTPUT: u32 = 0x6f757470 // outp
+priv const FORMATS: u32 = 0x70667461 // pfta
 priv const QUEUE_DEVICE: u32 = 0x61716364 // aqcd
 priv const UTF8: u32 = 0x0800_0100
 
@@ -155,6 +156,25 @@ pub fn Client.output_rate(c: Client) -> u32 needs { Audio } fails { Error } {
     number(v, 0).to_u32()
 }
 
+/// The usual rates that the device supports. Empty when macOS doesn't say.
+pub fn Client.rates(c: Client) -> Vec<u32> needs { Audio } {
+    let out: Vec<u32> = []
+    for rate in vamplifier.radio.RATES { if (try supports(c, rate)).ok() ?? false { out.push(rate) } }
+    out
+}
+
+/// The most bits per sample that the device takes. 0 when macOS doesn't say.
+pub fn Client.bits(c: Client) -> u8 needs { Audio } {
+    let most: u32 = 0
+    let streams = (try property(c.device, STREAMS, 256, FOR_OUTPUT)).ok() ?? []
+    for i in 0..streams.len() / 4 {
+        let formats = (try property(std.bytes.load_u32_le(streams, i * 4), FORMATS, 56 * 256)).ok() ?? []
+        // Each is a StreamFormat, whose bits are at 32, and a range of rates.
+        for n in 0..formats.len() / 56 { most = std.num.max(most, std.bytes.load_u32_le(formats, n * 56 + 32)) }
+    }
+    std.num.min(most, 64).to_u8()
+}
+
 priv fn supports(c: Client, rate: u32) -> bool needs { Audio } fails { Error } {
     let v = property(c.device, ALL_RATES, 1024)?
     let want = rate.to_f64()
@@ -263,14 +283,15 @@ priv fn aim(c: Client, choice: str) needs { Audio } fails { Error } {
     ok(status, "play on ${c.output}")?
 }
 
-/// Opens a stream for 24-bit samples and moves the device to their rate when it
-/// can. Other apps keep playing: macOS resamples those instead. `choice` is the
+/// Opens a stream for 24-bit samples and moves the device to their rate, or the
+/// closest that it has. Other apps keep playing: macOS resamples those instead. `choice` is the
 /// output that the user chose by now, which may be the one that was open already.
 pub fn Client.start(mut c: Client, rate: u32, channels: u8, choice: str)
     needs { Audio, Bell, std.sys.Clock } fails { Error } {
     let now = c.output_rate()?
-    if now != rate && supports(c, rate)? {
-        set_rate(c, rate)?
+    let best = vamplifier.radio.best_rate(rate, c.rates()) ?? now
+    if now != best {
+        set_rate(c, best)?
         if c.old_rate == 0 { c.old_rate = now }
     }
     c.frame = channels.to_u64() * 3

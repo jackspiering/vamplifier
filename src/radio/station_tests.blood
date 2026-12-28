@@ -36,8 +36,8 @@ test "labels" {
 
 test "search folds accents and case, and wants every word" {
     let s = Station { name: "Radio Fréquence Näive", url: "", source: "BitDial", quality: .Some(Quality { bits: 24, rate: 96000 }) }
-    for yes in ["frequence", "FRÉQ naive", "96khz", "96 kHz", "24-bit", "24bit radio", "bitdial", ""] { std.test.assert_eq(yes, s.found_by(yes), true) }
-    for no in ["frequence 16-bit", "mausoleum"] { std.test.assert_eq(no, s.found_by(no), false) }
+    for yes in ["frequence", "FRÉQ naive", "96khz", "96 kHz", "24-bit", "24bit radio", "bitdial", "frequence rock", ""] { std.test.assert_eq(yes, s.found_by(yes, "Pop, Rock"), true) }
+    for no in ["frequence 16-bit", "mausoleum"] { std.test.assert_eq(no, s.found_by(no, "Pop, Rock"), false) }
     // `vamp play bitdial` is about names only.
     assert s.matches("frequence") && !s.matches("bitdial")
 }
@@ -52,8 +52,19 @@ test "sources name themselves, and tell where stations came from" {
     assert !stations_of(bitdial(), "#EXTINF:-1,One\nhttp://10.0.0.2/one\n")[0].own
 }
 
-test "the part of an address that decides about encryption" {
-    assert locked_part("https://Example.org:8443/a/b?c") == "https://example.org:8443/"
-    assert locked_part("https://example.org") == "https://example.org/"
-    assert locked_part("http://example.org/") == ""
+test "an output runs at the station's rate, or the closest that costs the least" {
+    let air: Vec<u32> = [44100, 48000, 88200, 96000]
+    for (want, best) in [(44100u32, 44100u32), (96000, 96000), (192000, 96000), (176400, 88200), (32000, 96000)] {
+        std.test.assert_eq("$want", best_rate(want, air), .Some(best))
+    }
+    assert best_rate(44100, [48000, 88200, 96000]) == .Some(88200)
+    assert best_rate(44100, [48000]) == .Some(48000)
+    assert best_rate(48000, [8000, 16000, 44100]) == .Some(44100)
+    assert best_rate(44100, []) == .None
+}
+
+test "the server in an address" {
+    assert server_part("https://Example.org:8443/a/b?c") == "https://example.org:8443/"
+    assert server_part("https://example.org") == "https://example.org/"
+    assert server_part("http://example.org:8000/a") == "http://example.org:8000/"
 }
