@@ -18,8 +18,11 @@ All three share one playback core. The core fetches playlists, connects to stati
 
 ### Included
 
-- Browse BitDial's stations, search by name and filter by quality
+- Browse BitDial's stations, search by name, quality or source, and filter by quality
+- Several M3U playlists as sources, each of which can be turned off
 - Add your own FLAC M3U or stream address. Anything that isn't FLAC gets a friendly refusal.
+- Choose the sound output
+- Show how much bandwidth a station uses, and more numbers in nerd mode
 - Play, stop, volume, track info and automatic reconnect
 - Favourites and track history
 - A sleep timer that fades out
@@ -40,7 +43,9 @@ All three share one playback core. The core fetches playlists, connects to stati
 
 ### Look
 
-- Station list on the left, what's playing on the right. On a narrow terminal, the panel moves below the list.
+- Station list on top, and what's playing in a bar along the bottom, as in Spotify. Long names of stations and outputs then fit. In the first version, the bar was a panel on the right.
+- Tabs for stations, favourites, history and settings. Nerd mode takes the right side, or the list's place on a narrow terminal.
+- The volume in drops of blood
 - Plain labels, with the blood theme in status messages, empty screens and errors:
 
 | Moment | Text |
@@ -55,9 +60,10 @@ All three share one playback core. The core fetches playlists, connects to stati
 
 ### Defaults
 
-- Stations that can't play stay in the list and say why when selected.
+- Stations that can't play stay in the list and say why when selected. Vamplifier finds out beforehand which servers need encryption that Blood lacks: it opens a connection to each server once a week, without asking for sound. A server that doesn't answer isn't marked, and is asked again at the next start.
 - Plain HTTP stations are allowed.
-- If BitDial can't be reached, use the last downloaded playlist.
+- If a source can't be reached, use its last downloaded playlist.
+- If the chosen output isn't there, play on the system's output.
 - On start, the last station is selected but doesn't start playing.
 - Favourites, history and settings stay on the computer, in the standard folders for each system. History keeps the last 1,000 tracks.
 
@@ -147,11 +153,13 @@ Maxxima was only checked with `curl` and `openssl`, which showed that it accepts
 - **Sample rate:** Vamplifier switched the output to the station's rate each time and put the old rate back afterwards. macOS reports the real rate, so showing resampling works.
 - **For v1:** put the old rate back after Ctrl-C too, and handle the output changing while a station plays, for example when headphones are plugged in.
 - **Requirements:** macOS 15 or newer on Apple Silicon.
+- **On a real Mac:** version 0.9.0 played stations at 44.1 and 96 kHz on the speakers of a MacBook Air with macOS 27.2.1. The speakers don't support 192 kHz, so macOS played that station at 48 kHz.
 
 ## Still to prove
 
 - [x] Sound output from Blood on macOS
-- [ ] macOS sound output on a real Mac's speakers
+- [x] macOS sound output on a real Mac's speakers
+- [ ] Choosing another output on macOS
 - [x] Playing for three minutes and through nine changes of format, on Linux
 - [ ] The same on macOS
 - [x] Sound output from Blood on Linux, through PipeWire's PulseAudio socket

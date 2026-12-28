@@ -4,7 +4,8 @@ namespace vamplifier.app
 priv const HELP: str = "Vamplifier, a hi-fi internet radio player. It only drinks FLAC.
 
   vamp                      open the player
-  vamp list [words]         list the stations, or those with these words in their names
+  vamp list [words]         list the stations, or those with these words in their
+                            name, quality or source
   vamp play <station>       play a station until you press Ctrl-C
       --volume <0-100>      100 leaves the sound untouched
       --sleep <minutes>     fade out and stop after this long
@@ -119,7 +120,7 @@ priv fn run_short(order: Order, shelf: Shelf) -> u8
             0
         }
         .List(words) => {
-            let found = all_stations(shelf).filter { s => s.matches(words) }
+            let found = all_stations(shelf).filter { s => s.found_by(words) }
             if found.is_empty() { return complain(if words.is_empty() { "there are no stations" } else { "no station matches \"$words\"" }) }
             for line in station_lines(found) { say(line) }
             0
@@ -144,27 +145,34 @@ pub fn station_lines(list: Vec<vamplifier.radio.Station>) -> Vec<str> {
     out
 }
 
-/// Your own stations first, then BitDial's.
+/// Your own stations first, then those of each source.
 priv fn all_stations(shelf: Shelf) -> Vec<vamplifier.radio.Station>
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, http.Tls, http.HostLookup } {
     let out = shelf.own_stations() catch { ShelfError { why } => {
         let _ = complain(why)
         []
     } }
-    let fresh = try vamplifier.radio.fetch_playlist(vamplifier.radio.BITDIAL)
-    let list = match fresh {
-        .Ok(text) => {
-            let _ = try shelf.keep_playlist(text)
-            vamplifier.radio.parse_m3u(text)
+    let settings = shelf.settings() catch { ShelfError { why } => {
+        let _ = complain(why)
+        Settings {}
+    } }
+    for source in settings.sources {
+        if !source.on { continue }
+        let fresh = try vamplifier.radio.fetch_playlist(source)
+        let list = match fresh {
+            .Ok(text) => {
+                let _ = try shelf.keep_playlist(source.url, text)
+                vamplifier.radio.stations_of(source, text)
+            }
+            .Err(_) => {
+                let old = shelf.playlist(source)
+                let _ = complain("${no_answer(source.name)}, ${if old.is_empty() { "and there is no earlier list" } else { "so this is the last list we got" }}")
+                old
+            }
         }
-        .Err(_) => {
-            let old = shelf.playlist()
-            let _ = complain(if old.is_empty() { "$NO_BITDIAL, and there is no earlier list" } else { "$NO_BITDIAL, so this is the last list we got" })
-            old
+        for s in list {
+            if !out.any({ x => x.url == s.url }) { out.push(s.clone()) }
         }
-    }
-    for s in list {
-        if !out.any({ x => x.url == s.url }) { out.push(s.clone()) }
     }
     out
 }
@@ -250,6 +258,7 @@ pub fn play(desk: Desk, watcher: std.sys.SignalWatcher, station: vamplifier.radi
         Settings {}
     } }
     say(station.name)
+    desk.order(.Output(settings.output.clone()))
     desk.order(.Volume(volume ?? settings.volume))
     if sleep > 0 { desk.order(.Sleep(sleep)) }
     desk.order(.Play(station.clone()))
@@ -259,7 +268,11 @@ pub fn play(desk: Desk, watcher: std.sys.SignalWatcher, station: vamplifier.radi
     let helped = false
     let last = ""
     loop {
-        if ((try std.sys.Signals.try_recv(watcher)).ok() ?? .None).is_some() { return 0 }
+        if ((try std.sys.Signals.try_recv(watcher)).ok() ?? .None).is_some() {
+            // The terminal shows "^C" without going to the next line.
+            if std.sys.Stdio.is_tty(1) { say("") }
+            return 0
+        }
         let got = desk.inbox.recv_timeout(100_000_000)
         let .Ok(m) = got else { continue }
         let .Heard(u) = m else { continue }
@@ -294,7 +307,7 @@ pub fn play(desk: Desk, watcher: std.sys.SignalWatcher, station: vamplifier.radi
                 if kept is .Err(e) { let _ = complain(e.why) }
             }
             .TooSlow => line = TOO_SLOW,
-            .Station(_) | .Sleep(_) | .Levels(_) => (),
+            .Station(_) | .Sleep(_) | .Levels(_) | .Outputs(_) | .Link(_) | .Stats(_) => (),
         }
         if !line.is_empty() && line != last {
             say(line)

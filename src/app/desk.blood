@@ -4,14 +4,20 @@ namespace vamplifier.app
 
 pub enum Msg {
     Heard(vamplifier.radio.Update)
-    /// BitDial's playlist as text, or why there is none.
-    Listed(Result<str, str>)
+    /// A source's playlist as text, or why there is none. Starts with its address.
+    Listed(str, Result<str, str>)
+    /// Whether a server needs encryption that Blood lacks.
+    Checked(str, bool)
+    /// That was the last server to check.
+    ChecksDone
     /// What plays at an address the user gave, or why it can't play.
     Found(Result<Vec<vamplifier.radio.Station>, str>)
     /// A click on a row, counted from the top of the list.
     Row(u64)
     /// A click on a tab.
     Show(Tab)
+    /// A click on "Refresh".
+    Refresh
     /// The system asks us to stop.
     Quit
 }

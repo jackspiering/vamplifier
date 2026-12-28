@@ -13,10 +13,11 @@ priv const CMD_DELETE_PLAYBACK: u32 = 4
 priv const CMD_AUTH: u32 = 8
 priv const CMD_SET_CLIENT_NAME: u32 = 9
 priv const CMD_DRAIN: u32 = 12
-priv const CMD_GET_SINK_INFO: u32 = 21
+priv const CMD_LIST_SINKS: u32 = 22
 priv const CMD_REQUEST: u32 = 61
 priv const CMD_UNDERFLOW: u32 = 63
 priv const CMD_KILLED: u32 = 64
+priv const CMD_MOVED: u32 = 78
 /// The server gets this long to answer or to ask for more sound.
 priv const PATIENCE_NS: u64 = 2_000_000_000
 /// How much sound the server holds. Volume changes are heard after this long.
@@ -36,8 +37,14 @@ pub linear struct Client {
     pub underflows: u64
     pub killed: bool
     pub sink: str
+    /// The name people know the output by. "" after the server moved the sound,
+    /// until someone asks.
+    priv output: str
     pub latency_us: u64
 }
+
+/// An output. `name` is for the server, `label` for people.
+pub struct Sink { pub name: str, pub label: str }
 
 priv struct Packet { channel: u32, body: Vec<u8> }
 
@@ -155,6 +162,11 @@ priv fn notice(mut c: Client, command: u32, mut r: std.bytes.Reader) fails { Err
         c.underflows += 1
     } else if command == CMD_KILLED {
         c.killed = true
+    } else if command == CMD_MOVED {
+        let _ = get_u32(mut r)? // the stream
+        let _ = get_u32(mut r)?
+        c.sink = get_str(mut r)?
+        c.output = ""
     }
 }
 
@@ -199,7 +211,7 @@ pub fn Client.open(path: str, cookie: [u8], name: str) -> Client
     let watched = try std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 1 }, readable)
     let c = Client {
         fd: move fd, poller, events: [], rx: std.bytes.Bytes.new(), next_tag: 1, channel: NONE, frame: 1,
-        credit: 0, underflows: 0, killed: false, sink: "", latency_us: 0,
+        credit: 0, underflows: 0, killed: false, sink: "", output: "", latency_us: 0,
     }
     if watched is .Err(e) {
         let why = "$e"
@@ -229,12 +241,72 @@ priv fn sign_in(mut c: Client, cookie: [u8], name: str) needs { std.sys.Net, std
     let _ = call(mut c, CMD_SET_CLIENT_NAME, who)?
 }
 
+priv fn skip(mut r: std.bytes.Reader, n: u64) fails { Error } {
+    let .Some(_) = r.skip(n) else { fail bad() }
+}
+
+/// Lists the outputs.
+pub fn Client.sinks(mut c: Client) -> Vec<Sink> needs { std.sys.Net, std.sys.Poll } fails { Error } {
+    let body = call(mut c, CMD_LIST_SINKS, "")?
+    let r = std.bytes.Reader.new(body)
+    let out: Vec<Sink> = []
+    while r.remaining() > 0 {
+        let _ = get_u32(mut r)?
+        let name = get_str(mut r)?
+        let label = get_str(mut r)?
+        let _ = get_spec(mut r)?
+        want(mut r, 'm')?
+        let .Some(places) = r.u8() else { fail bad() }
+        skip(mut r, places.to_u64())?
+        let _ = get_u32(mut r)? // owner
+        want(mut r, 'v')?
+        let .Some(volumes) = r.u8() else { fail bad() }
+        skip(mut r, volumes.to_u64() * 4 + 1)? // and whether it's muted
+        let _ = get_u32(mut r)?
+        let _ = get_str(mut r)? // what records it
+        skip(mut r, 9)? // latency
+        let _ = get_str(mut r)? // driver
+        let _ = get_u32(mut r)? // flags
+        want(mut r, 'P')?
+        loop {
+            let .Some(tag) = r.u8() else { fail bad() }
+            if tag == 'N' { break }
+            if tag != 't' { fail bad() }
+            while true {
+                let .Some(b) = r.u8() else { fail bad() }
+                if b == 0 { break }
+            }
+            let _ = get_u32(mut r)?
+            want(mut r, 'x')?
+            let .Some(size) = r.u32_be() else { fail bad() }
+            skip(mut r, size.to_u64())?
+        }
+        skip(mut r, 9)? // latency we could ask for
+        out.push(Sink { name, label })
+    }
+    out
+}
+
+priv fn label(sinks: Vec<Sink>, name: str) -> str {
+    for s in sinks { if s.name == name && !s.label.is_empty() { return s.label.clone() } }
+    name.clone()
+}
+
+/// The name of the output that plays now, for people.
+pub fn Client.output_name(mut c: Client) -> str needs { std.sys.Net, std.sys.Poll } fails { Error } {
+    if c.output.is_empty() { c.output = label(c.sinks()?, c.sink) }
+    c.output.clone()
+}
+
 /// PulseAudio's number for packed 24-bit little-endian samples.
 priv const S24LE: u8 = 9
 
-/// Opens a stream for 24-bit samples at the audio's own rate.
-pub fn Client.start(mut c: Client, rate: u32, channels: u8, title: str)
+/// Opens a stream for 24-bit samples at the audio's own rate. Plays on the output
+/// `choice` when it's there, and on the default one otherwise.
+pub fn Client.start(mut c: Client, rate: u32, channels: u8, title: str, choice: str)
     needs { std.sys.Net, std.sys.Poll } fails { Error } {
+    let sinks = (try c.sinks()).ok() ?? []
+    let there = sinks.any { s => s.name == choice }
     let frame = channels.to_u32() * 3
     let target = rate / 1000 * BUFFER_MS * frame
     let b = std.bytes.Bytes.new()
@@ -251,7 +323,7 @@ pub fn Client.start(mut c: Client, rate: u32, channels: u8, title: str)
         b.push_byte(2)
     }
     put_u32(mut b, NONE) // any output
-    b.push_byte('N') // no output name: use the default
+    if there { put_str(mut b, choice) } else { b.push_byte('N') } // none: use the default
     put_u32(mut b, NONE) // largest buffer the server allows
     put_bool(mut b, false) // start right away
     put_u32(mut b, target)
@@ -281,6 +353,7 @@ pub fn Client.start(mut c: Client, rate: u32, channels: u8, title: str)
     let .Some(_) = r.skip(n.to_u64()) else { fail bad() }
     let _ = get_u32(mut r)?
     c.sink = get_str(mut r)?
+    c.output = label(sinks, c.sink)
     let .Some(_) = r.skip(1) else { fail bad() }
     want(mut r, 'U')?
     let .Some(latency) = r.u64_be() else { fail bad() }

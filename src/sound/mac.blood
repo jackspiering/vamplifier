@@ -21,6 +21,13 @@ priv const ALL_RATES: u32 = 0x6e737223 // nsr#
 priv const GLOBAL: u32 = 0x676c6f62 // glob
 priv const IS_RUNNING: u32 = 0x6171726e // aqrn
 priv const LINEAR_PCM: u32 = 0x6c70636d // lpcm
+priv const DEVICES: u32 = 0x64657623 // dev#
+priv const DEVICE_ID: u32 = 0x75696420 // uid
+priv const HIDDEN: u32 = 0x6869646e // hidn
+priv const STREAMS: u32 = 0x73746d23 // stm#
+priv const FOR_OUTPUT: u32 = 0x6f757470 // outp
+priv const QUEUE_DEVICE: u32 = 0x61716364 // aqcd
+priv const UTF8: u32 = 0x0800_0100
 
 @repr(C) @derive(Copy)
 priv struct StreamFormat {
@@ -80,6 +87,12 @@ pub shareable extern service Audio {
     @target(os: "macos")
     priv fn queue_property(queue: u64, id: u32, mut value: u32, mut size: u32) -> i32 = "AudioQueueGetProperty"
     @target(os: "macos")
+    priv fn set_queue_property(queue: u64, id: u32, @ptr value: [u8], size: u32) -> i32 = "AudioQueueSetProperty"
+    @target(os: "macos")
+    priv fn text(from: u64, @ptr mut to: [u8], room: i64, encoding: u32) -> bool = "CFStringGetCString"
+    @target(os: "macos")
+    priv fn let_go(object: u64) = "CFRelease"
+    @target(os: "macos")
     priv fn get(object: u32, p: Property, extra_size: u32, extra: u64, mut size: u32, @ptr mut value: [u8]) -> i32 = "AudioObjectGetPropertyData"
     @target(os: "macos")
     priv fn set(object: u32, p: Property, extra_size: u32, extra: u64, size: u32, @ptr value: [u8]) -> i32 = "AudioObjectSetPropertyData"
@@ -115,16 +128,19 @@ pub linear struct Client {
     pub output: str
 }
 
+/// An output that macOS can play on.
+pub struct Device { priv number: u32, pub id: str, pub name: str }
+
 priv fn ok(status: i32, what: str) fails { Error } {
     if status != 0 { fail Error { why: "macOS couldn't $what (code $status)" } }
 }
 
 // --- The output device ---
 
-priv fn property(object: u32, selector: u32, room: u64) -> Vec<u8> needs { Audio } fails { Error } {
+priv fn property(object: u32, selector: u32, room: u64, scope: u32 = GLOBAL) -> Vec<u8> needs { Audio } fails { Error } {
     let value: Vec<u8> = Vec.filled(room, 0)
     let size = room.to_u32()
-    let p = Property { selector, scope: GLOBAL, element: 0 }
+    let p = Property { selector, scope, element: 0 }
     ok(Audio.get(object, p, 0, 0, mut size, mut value), "read an audio setting")?
     value.truncate(size.to_u64())
     value
@@ -171,30 +187,86 @@ priv fn default_output() -> u32 needs { Audio } fails { Error } {
     std.bytes.load_u32_le(id, 0)
 }
 
-/// Whether the user has chosen another output since `open`, for example by
-/// plugging in headphones.
-pub fn Client.moved(c: Client) -> bool needs { Audio } {
-    let now = try default_output()
+/// The text before the first zero.
+priv fn c_text(b: [u8]) -> str {
+    let end: u64 = 0
+    while end < b.len() && b[end] != 0 { end += 1 }
+    std.text.from_utf8_lossy(b[..end])
+}
+
+priv fn device_name(device: u32) -> str needs { Audio } { c_text((try property(device, DEVICE_NAME, 256)).ok() ?? []) }
+
+/// The name macOS keeps for a device, also after it was unplugged. "" when it has none.
+priv fn device_id(device: u32) -> str needs { Audio } {
+    let held = (try property(device, DEVICE_ID, 8)).ok() ?? []
+    if held.len() < 8 { return "" }
+    let text = std.bytes.load_u64_le(held, 0)
+    if text == 0 { return "" }
+    let room: Vec<u8> = Vec.filled(512, 0)
+    let good = Audio.text(text, mut room, 512, UTF8)
+    Audio.let_go(text)
+    if good { c_text(room) } else { "" }
+}
+
+/// All outputs, without the ones macOS hides.
+pub fn devices() -> Vec<Device> needs { Audio } {
+    let out: Vec<Device> = []
+    let all = (try property(SYSTEM, DEVICES, 1024)).ok() ?? []
+    for i in 0..all.len() / 4 {
+        let number = std.bytes.load_u32_le(all, i * 4)
+        let streams = (try property(number, STREAMS, 256, FOR_OUTPUT)).ok() ?? []
+        if streams.is_empty() { continue } // a microphone
+        let hidden = (try property(number, HIDDEN, 4)).ok() ?? []
+        if hidden.len() == 4 && hidden[0] != 0 { continue }
+        let id = device_id(number)
+        if !id.is_empty() { out.push(Device { number, id, name: device_name(number) }) }
+    }
+    out
+}
+
+/// The device to play on: the one the user chose while it's there, or else the
+/// one the system uses.
+priv fn wanted(choice: str) -> u32 needs { Audio } fails { Error } {
+    if !choice.is_empty() {
+        for d in devices() { if d.id == choice { return d.number } }
+    }
+    let device = default_output()?
+    if device == 0 { fail Error { why: "this Mac has no sound output" } }
+    device
+}
+
+/// Whether the sound should go elsewhere since `open`, for example because the
+/// user plugged in headphones.
+pub fn Client.moved(c: Client, choice: str) -> bool needs { Audio } {
+    // Usually the chosen output is still there, and that is quick to see.
+    if !choice.is_empty() && device_id(c.device) == choice { return false }
+    let now = try wanted(choice)
     if now is .Ok(d) { d != c.device } else { true }
 }
 
-/// Finds the default output.
-pub fn Client.open() -> Client needs { Audio, Bell } fails { Error } {
-    let device = default_output()?
-    if device == 0 { fail Error { why: "this Mac has no sound output" } }
-    let name = (try property(device, DEVICE_NAME, 256)).ok() ?? []
-    let end: u64 = 0
-    while end < name.len() && name[end] != 0 { end += 1 }
+/// Finds the output with the ID `choice`, or else the default output.
+pub fn Client.open(choice: str) -> Client needs { Audio, Bell } fails { Error } {
+    let device = wanted(choice)?
     Client {
         device, bell: Bell.new(0), queue: 0, old_rate: 0, buffers: [], next: 0, busy: 0, size: 0, frame: 1,
-        part: std.bytes.Bytes.new(), running: false, ran_dry: 0,
-        output: std.text.from_utf8_lossy(name.view_of()[..end]),
+        part: std.bytes.Bytes.new(), running: false, ran_dry: 0, output: device_name(device),
     }
 }
 
+/// Ties the stream to the output that the user chose. Without this, it plays on
+/// the default output and macOS moves it along when that changes.
+priv fn aim(c: Client, choice: str) needs { Audio } fails { Error } {
+    if choice.is_empty() || device_id(c.device) != choice { return }
+    let id = property(c.device, DEVICE_ID, 8)?
+    let status = Audio.set_queue_property(c.queue, QUEUE_DEVICE, id, 8)
+    Audio.let_go(std.bytes.load_u64_le(id, 0))
+    ok(status, "play on ${c.output}")?
+}
+
 /// Opens a stream for 24-bit samples and moves the device to their rate when it
-/// can. Other apps keep playing: macOS resamples those instead.
-pub fn Client.start(mut c: Client, rate: u32, channels: u8)
+/// can. Other apps keep playing: macOS resamples those instead. `choice` is the
+/// output that the user chose by now, which may be the one that was open already.
+pub fn Client.start(mut c: Client, rate: u32, channels: u8, choice: str)
     needs { Audio, Bell, std.sys.Clock } fails { Error } {
     let now = c.output_rate()?
     if now != rate && supports(c, rate)? {
@@ -211,6 +283,7 @@ pub fn Client.start(mut c: Client, rate: u32, channels: u8)
     let queue: u64 = 0
     ok(Audio.open(f, Audio.done(), c.bell, 0, 0, 0, mut queue), "open a stream for $rate Hz")?
     c.queue = queue
+    aim(c, choice)?
     c.part.clear()
     c.busy = 0
     c.buffers.clear()

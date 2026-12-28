@@ -1,5 +1,5 @@
 /// What Vamplifier remembers: settings, favourites, your own stations, the tracks
-/// you heard and BitDial's last playlist. All of it stays on this computer.
+/// you heard and the last playlist of each source. All of it stays on this computer.
 namespace vamplifier.app
 
 pub struct Shelf {
@@ -16,7 +16,27 @@ pub struct Settings {
     /// The address of the last station.
     pub last: str = ""
     pub animate: bool = true
+    pub nerd: bool = false
+    /// Whether to find out which stations need encryption that Blood lacks.
+    pub check: bool = true
+    /// The output to play on. Empty follows the system's own choice.
+    pub output: str = ""
+    /// What that output is called, for when it isn't there.
+    pub output_name: str = ""
+    pub sources: Vec<vamplifier.radio.Source> = [vamplifier.radio.bitdial()]
 }
+
+/// Which servers need encryption that Blood lacks, by address. True means they do.
+@derive(std.Json)
+pub struct Checks {
+    /// Another version may bring another Blood, so its results don't count.
+    pub version: str
+    pub at: i64
+    pub servers: Map<str, bool>
+}
+
+/// After this long, ask the servers again.
+priv const CHECKS_LAST_S: i64 = 7 * 24 * 60 * 60
 
 @derive(Eq, Show, std.Json)
 pub struct Played {
@@ -119,19 +139,43 @@ pub fn Shelf.remember(s: Shelf, move p: Played) -> Vec<Played> needs { std.sys.F
     list
 }
 
-// ---- BitDial's playlist ----
+// ---- Playlists ----
 
-pub fn Shelf.playlist(s: Shelf) -> Vec<vamplifier.radio.Station> needs { std.sys.Fs } {
-    let r = try std.sys.Fs.read_regular_bounded("${s.cache_dir}/playlist.m3u", LARGEST_FILE)
+priv fn playlist_file(url: str) -> str {
+    if url == vamplifier.radio.BITDIAL { return "playlist.m3u" }
+    "playlist-${std.hash.xxh64(std.bytes.of_str(url), 0)}.m3u"
+}
+
+/// The last playlist we got from a source.
+pub fn Shelf.playlist(s: Shelf, source: vamplifier.radio.Source) -> Vec<vamplifier.radio.Station> needs { std.sys.Fs } {
+    let r = try std.sys.Fs.read_regular_bounded("${s.cache_dir}/${playlist_file(source.url)}", LARGEST_FILE)
     match r {
-        .Ok(b) => vamplifier.radio.parse_m3u(std.text.from_utf8_lossy(b)),
+        .Ok(b) => vamplifier.radio.stations_of(source, std.text.from_utf8_lossy(b)),
         .Err(_) => [],
     }
 }
 
 /// Keeps a playlist. The caller has checked that it holds stations.
-pub fn Shelf.keep_playlist(s: Shelf, text: str) needs { std.sys.Fs } fails { ShelfError } {
-    put(s.cache_dir, "playlist.m3u", std.bytes.of_str(text))?
+pub fn Shelf.keep_playlist(s: Shelf, url: str, text: str) needs { std.sys.Fs } fails { ShelfError } {
+    put(s.cache_dir, playlist_file(url), std.bytes.of_str(text))?
+}
+
+// ---- Servers out of reach ----
+
+/// The checks that still count. Losing them is no problem: they are done again.
+pub fn Shelf.checks(s: Shelf, now: i64) -> Checks needs { std.sys.Fs } {
+    let fresh = Checks { version: VERSION, at: now, servers: Map.new<str, bool>() }
+    let r = try std.sys.Fs.read_regular_bounded("${s.cache_dir}/checks.json", LARGEST_FILE)
+    let .Ok(b) = r else { return fresh }
+    let old = try std.json.decode<Checks>(std.text.from_utf8_lossy(b))
+    match move old {
+        .Ok(c) => if c.version == VERSION && now >= c.at && now - c.at < CHECKS_LAST_S { c } else { fresh },
+        .Err(_) => fresh,
+    }
+}
+
+pub fn Shelf.keep_checks(s: Shelf, checks: Checks) needs { std.sys.Fs } fails { ShelfError } {
+    write(s.cache_dir, "checks.json", checks)?
 }
 
 // ---- Files ----

@@ -15,22 +15,27 @@ priv fn pulse_player(slot: std.sync.Mutex<PulseSlot>, address: PulseAddress, des
 /// Runs the screen, or plays one station, on this thread.
 priv fn front(session: vamplifier.app.Session, watcher: std.sys.SignalWatcher, desk: vamplifier.app.Desk, wake: terminal.WakeChannel) -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Net, std.sys.Poll, http.Tls, http.HostLookup,
-        std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.Tasks } {
+        std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.Tasks, vamplifier.app.Usage } {
     if session is .Play { station, volume, sleep } { return vamplifier.app.play(desk, watcher, station, volume, sleep) }
-    let jobs = std.sync.Channel.new<vamplifier.app.Job>(0)
+    let errands = vamplifier.app.Errands.new()
     let code: u8 = 0
     scope {
-        let errands = fork { vamplifier.app.run_errands(jobs, desk) }
-        code = vamplifier.app.show_screen(desk, watcher, wake, jobs)
-        std.sync.Channel.close(jobs)
-        std.tasks.Task.cancel(move errands)
+        let runner = fork { vamplifier.app.run_errands(errands, desk) }
+        let checkers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        for _ in 0..vamplifier.app.CHECKERS { checkers.push(fork { vamplifier.app.run_checks(errands, desk) }) }
+        code = vamplifier.app.show_screen(desk, watcher, wake, errands)
+        // The music should end now, and an errand may take a few seconds more.
+        desk.order(.Quit)
+        errands.close()
+        std.tasks.Task.cancel(move runner)
+        for c in move checkers { std.tasks.Task.cancel(move c) }
     }
-    std.sync.Channel.release(jobs)
+    vamplifier.app.Errands.release(move errands)
     code
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.PoolTasks, http.DnsLookup, http.tls.Live } {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.PoolTasks, http.DnsLookup, http.tls.Live, vamplifier.app.Usage } {
         let order = vamplifier.app.read_order(std.os.args()) catch { vamplifier.app.BadOrder { why } => {
             std.sys.Stdio.eprintln("vamp: $why. Try \"vamp help\".")
             return 2

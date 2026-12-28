@@ -6,10 +6,21 @@ pub enum Piece {
     /// Samples as the decoder gives them, and how many milliseconds they last.
     Pcm(Vec<u8>)
     Track(Track)
+    Link(Link)
     /// The connection is gone. Another attempt follows.
     Down(str)
     /// Trying again is no use.
     Refused(str)
+}
+
+/// Where a station's sound comes from.
+@derive(Eq, Show)
+pub struct Link {
+    pub host: str
+    pub encrypted: bool
+    /// What the server calls itself, or "".
+    pub server: str
+    pub in_ogg: bool
 }
 
 /// What the download and the player share.
@@ -17,13 +28,29 @@ pub struct Queue {
     pub pieces: std.sync.Channel<Piece>
     /// Microseconds of sound waiting to be played.
     pub waiting: std.sync.Atomic<u64>
+    /// Bytes that arrived, and the bytes of sound that came out of them.
+    pub received: std.sync.Atomic<u64>
+    pub decoded: std.sync.Atomic<u64>
+    /// Blocks of sound that arrived damaged.
+    pub damaged: std.sync.Atomic<u64>
+}
+
+pub fn Queue.new() -> Queue {
+    Queue {
+        pieces: std.sync.Channel.new<Piece>(0), waiting: std.sync.Atomic.new(0), received: std.sync.Atomic.new(0),
+        decoded: std.sync.Atomic.new(0), damaged: std.sync.Atomic.new(0),
+    }
 }
 
 pub struct Failure {
     pub why: str
     /// True when trying again is no use.
     pub lasting: bool = false
+    /// True when it is about encryption that Blood lacks.
+    pub locked: bool = false
 }
+
+pub const LOCKED: str = "this station needs a kind of encryption that Blood doesn't support yet"
 
 /// Stop reading ahead with this much sound waiting. Stations then wait for us.
 priv const FULL_US: u64 = 20_000_000
@@ -36,7 +63,7 @@ pub fn explain(e: http.ClientError) -> Failure {
     match e {
         .Request { kind, .. } => match kind {
             .Tls { kind: tls, detail } => if detail.contains("code: 40") || detail.contains("code: 70") {
-                Failure { why: "this station needs a kind of encryption that Blood doesn't support yet", lasting: true }
+                Failure { why: LOCKED, lasting: true, locked: true }
             } else if tls is .Expired {
                 Failure { why: "the station's security certificate has expired" }
             } else {
@@ -141,6 +168,7 @@ priv fn listen(mut stream: http.HttpStream, q: Queue, mut played: bool)
             fail Failure { why: if f.why == "the station doesn't answer" { "the station went silent" } else { f.why } }
         } }
         let .Some(chunk) = got else { fail Failure { why: "the station ended the stream" } }
+        let _ = q.received.fetch_add(chunk.len(), .Relaxed)
         sound.clear()
         if icy.feed(chunk, mut sound) is .Some(t) {
             if q.pieces.send(.Track(t)).is_err() { return }
@@ -158,7 +186,11 @@ priv fn listen(mut stream: http.HttpStream, q: Queue, mut played: bool)
                     if f.sample_rate == 0 { fail Failure { why: "the station sends FLAC that can't be read" } }
                     decoder = .Some(made)
                     format = .Some(f)
-                    if q.pieces.send(.Format(f)).is_err() { return }
+                    let link = Link {
+                        host: address_host(stream.url()), encrypted: stream.is_tls(), in_ogg: unpacker.is_ogg(),
+                        server: clean(stream.header("server") ?? ""),
+                    }
+                    if q.pieces.send(.Link(link)).is_err() || q.pieces.send(.Format(f)).is_err() { return }
                 }
                 .Track(t) => {
                     if !t.is_empty() && q.pieces.send(.Track(t.clone())).is_err() { return }
@@ -170,6 +202,7 @@ priv fn listen(mut stream: http.HttpStream, q: Queue, mut played: bool)
                     let .Ok(frame) = r else {
                         // One damaged frame is a click. Many mean we lost our place.
                         bad += 1
+                        let _ = q.damaged.fetch_add(1, .Relaxed)
                         if bad > 20 { fail Failure { why: "the sound arrives damaged" } }
                         continue
                     }
@@ -177,6 +210,7 @@ priv fn listen(mut stream: http.HttpStream, q: Queue, mut played: bool)
                     let .Some(f) = format else { continue }
                     let us = duration_us(frame.pcm_le.len(), f)
                     let _ = q.waiting.fetch_add(us, .AcqRel)
+                    let _ = q.decoded.fetch_add(frame.pcm_le.len(), .Relaxed)
                     played = true
                     if q.pieces.send(.Pcm(frame.pcm_le)).is_err() { return }
                 }

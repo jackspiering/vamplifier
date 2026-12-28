@@ -22,6 +22,9 @@ pub struct Unpacker {
     priv frames: Vec<Vec<u8>> = []
 }
 
+/// Whether the station packs its FLAC in Ogg. Known once there is an item.
+pub fn Unpacker.is_ogg(u: Unpacker) -> bool { u.packing is .Ogg }
+
 pub struct NotFlac { pub what: str }
 
 /// How far to look for the start of an Ogg page before giving up.

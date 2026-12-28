@@ -132,19 +132,26 @@ priv struct Tape {
     speed: u64 = 0
     /// When all sound so far has been played, on the `Clock.now` scale.
     due: u64 = 0
+    choice: str = ""
+    /// Where the system moves the sound while it plays.
+    moved_to: str = ""
 }
+
+priv fn Tape.choose(mut t: Tape, id: str) { t.choice = id.clone() }
 
 /// Sound the fake speaker holds. Like a real one it keeps its pace, even when a
 /// sleep takes longer than asked.
 priv const HELD_NS: u64 = 50_000_000
 
 priv layer Speaker.Tape(tape: std.sync.Mutex<Tape>): Speaker needs { std.tasks.Tasks, std.sys.Clock } {
+    fn outputs() -> Vec<Output> { [Output { id: "tape", name: "Tape" }, Output { id: "wax", name: "Wax" }] }
+    fn choose(id: str) { tape.with { mut t => t.choose(id) } }
     fn start(rate: u32, channels: u8) -> str fails { SoundError } {
         tape.with { mut t =>
             t.starts.push("$rate/$channels at ${t.pcm.len()}")
             t.rate = rate.to_u64() * channels.to_u64() * 3
+            if t.choice.is_empty() { "Tape" } else { t.choice.clone() }
         }
-        "Tape"
     }
     fn write(pcm: [u8]) fails { SoundError } {
         let data = pcm.to_vec()
@@ -167,7 +174,7 @@ priv layer Speaker.Tape(tape: std.sync.Mutex<Tape>): Speaker needs { std.tasks.T
     fn finish() fails { SoundError } {}
     fn stop() { tape.with { mut t => t.stops += 1 } }
     fn release() { tape.with { mut t => t.released = true } }
-    fn output_rate() -> Option<u32> { .Some(48000) }
+    fn playing_on() -> (str, Option<u32>) { (tape.with { mut t => if t.moved_to.is_empty() { t.choice.clone() } else { t.moved_to.clone() } }, .Some(48000)) }
 }
 
 priv layer Listener.Diary(diary: std.sync.Mutex<Vec<str>>): Listener {
@@ -189,6 +196,9 @@ priv layer Listener.Diary(diary: std.sync.Mutex<Vec<str>>): Listener {
             .Levels(_) => return,
             .TooSlow => "too slow",
             .Sleep(_) => "sleep",
+            .Outputs(list) => "outputs ${std.text.join(list.map { o => o.id.clone() }, " ")}",
+            .Link(l) => "link ${l.host} ${if l.in_ogg { "ogg" } else { "plain" }}",
+            .Stats(s) => "stats ${s.received} ${s.decoded} ${s.speed}",
         }
         diary.with { mut d => d.push(line) }
     }
@@ -432,4 +442,61 @@ test "the sleep timer fades the last 30 seconds" {
         p.sleep_at = .Some(now)
         assert target(p) == 0.0
     }
+}
+
+test "choosing another output moves the sound there, and nothing gets lost" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let a = music(CD, 2500, 1)
+        let o = session([[ok_head("Server: Icecast\r\n"), .Send(song(CD, a, 7, "A", "B")?), .Wait(5000)]], Tape { speed: 4 }, [
+            Cue { when: "playing", act: .Outputs },
+            Cue { when: "outputs tape wax", act: .Output("wax") },
+        ], "buffering")?
+        assert o.has("link 127.0.0.1 ogg")
+        assert o.has("output Tape")
+        assert o.has("output wax")
+        assert o.tape.starts.len() == 2
+        assert o.tape.stops > 0
+        assert !o.has("reviving") && !o.has("failed")
+        assert o.tape.pcm.view_of().eq(wide(a, 16))
+    }
+}
+
+test "when the system moves the sound, the new output's name shows" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let song = song(CD, music(CD, 3000, 1), 7, "A", "B")?
+        let o = session([[ok_head(""), .Send(song), .Wait(5000)]], Tape { speed: 1, moved_to: "attic" }, [], "output attic")?
+        assert o.has("output Tape") && o.has("output attic")
+        assert o.tape.starts.len() == 1
+    }
+}
+
+test "the speed is an average, and falls to nothing when nothing comes in" {
+    provide { std.sys.Clock.Test } {
+        let diary = std.sync.Mutex.new<Vec<str>>([])
+        count_seconds(diary)
+        assert std.sync.Mutex.into_inner(move diary).len() == 15
+    }
+}
+
+priv fn count_seconds(diary: std.sync.Mutex<Vec<str>>) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    let q = Queue.new()
+    provide { Listener.Diary(diary) } {
+        let d = Deck { started: std.sys.Clock.now(), stats_at: std.sys.Clock.now() + SECOND }
+        // In bursts: nothing, 200 kB, nothing, 200 kB...
+        for i in 1..11u64 {
+            std.sys.Clock.Test.advance(std.time.seconds(1))
+            if i % 2 == 0 { let _ = q.received.fetch_add(200_000, .Relaxed) }
+            count(mut d, q)
+            // Asked again too soon, it says nothing new.
+            count(mut d, q)
+        }
+        assert d.stats.speed >= 80_000 && d.stats.speed <= 120_000
+        assert d.stats.received == 1_000_000 && d.stats.seconds == 10
+        for _ in 0..5u32 {
+            std.sys.Clock.Test.advance(std.time.seconds(1))
+            count(mut d, q)
+        }
+        assert d.stats.speed == 0
+    }
+    std.sync.Channel.release(q.pieces)
 }

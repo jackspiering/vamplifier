@@ -1,0 +1,107 @@
+/// Nerd mode: numbers about the station, the sound and Vamplifier itself.
+namespace vamplifier.app
+
+pub shareable extern service Usage {
+    /// The processor time this program used, in microseconds.
+    priv fn worked() -> i64 = "clock"
+}
+
+/// What Vamplifier takes from the computer.
+@derive(Copy, Eq, Show)
+pub struct Machine {
+    /// In bytes. 0 when unknown.
+    pub memory: u64 = 0
+    /// In tenths of a percent of one processor core.
+    pub work: u64 = 0
+    priv worked: i64 = 0
+    priv at: u64 = 0
+}
+
+/// Measures again when a second has passed. Gives the latest numbers.
+pub fn Machine.measure(mut m: Machine, now: u64) -> Machine needs { Usage } {
+    if m.at != 0 && now - m.at < 1_000_000_000 { return m }
+    let worked = Usage.worked()
+    if m.at != 0 && worked >= m.worked { m.work = (worked - m.worked).to_u64() * 1_000_000 / (now - m.at) }
+    m.memory = std.perf.rss_bytes() ?? 0
+    m.worked = worked
+    m.at = now
+    m
+}
+
+/// Such as "1.12 Mbit/s".
+pub fn speed_text(bytes_per_second: u64) -> str {
+    let kilobits = bytes_per_second * 8 / 1000
+    if kilobits < 1000 { "$kilobits kbit/s" } else { "${kilobits / 1000}.${two(kilobits % 1000 / 10)} Mbit/s" }
+}
+
+/// Such as "84.2 MB".
+pub fn size_text(bytes: u64) -> str {
+    let tenths = bytes / 100_000
+    "${tenths / 10}.${tenths % 10} MB"
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Such as "10:21" or "1:02:03".
+pub fn time_text(seconds: u64) -> str {
+    let hours = seconds / 3600
+    let rest = "${two(seconds / 60 % 60)}:${two(seconds % 60)}"
+    if hours == 0 { rest } else { "$hours:$rest" }
+}
+
+/// One line. Without a label it is empty space.
+pub struct Fact { pub label: str, pub value: str }
+
+priv fn fact(mut out: Vec<Fact>, label: str, value: str) { out.push(Fact { label: label.clone(), value: value.clone() }) }
+
+/// What the output does to the samples.
+priv fn care(s: Screen, f: flac.Format) -> str {
+    let .Some(rate) = s.output_rate else { return "the system doesn't say" }
+    let at = vamplifier.radio.khz(rate)
+    if rate != f.sample_rate { return "$at, resampled" }
+    if s.settings.volume == 100 && s.sleep_at.is_none() { "$at, bit-perfect" } else { at }
+}
+
+pub fn facts(s: Screen) -> Vec<Fact> {
+    let out: Vec<Fact> = []
+    let n = s.stats
+    if s.is_busy() {
+        fact(mut out, "Download", "${speed_text(n.speed)}")
+        fact(mut out, "Received", "${size_text(n.received)} in ${time_text(n.seconds)}")
+        fact(mut out, "Buffer", "${n.waiting / 1_000_000}.${n.waiting / 100_000 % 10} s of sound waiting")
+        fact(mut out, "", "")
+    }
+    if s.is_busy() && s.format is .Some(f) {
+        let raw = f.sample_rate.to_u64() * f.channels.to_u64() * f.bits_per_sample.to_u64() / 8
+        fact(mut out, "Sound", "${format_text(f)}, ${if f.channels == 1 { "mono" } else { "stereo" }}")
+        fact(mut out, "Unpacked", speed_text(raw))
+        if n.decoded > 0 { fact(mut out, "FLAC saves", "${100 - std.num.min(n.received * 100 / n.decoded, 100)}%") }
+        fact(mut out, "", "")
+    }
+    if s.is_busy() && s.link is .Some(l) {
+        fact(mut out, "Host", l.host)
+        if !l.server.is_empty() { fact(mut out, "Server", l.server) }
+        fact(mut out, "Encrypted", if l.encrypted { "yes" } else { "no" })
+        fact(mut out, "Container", if l.in_ogg { "Ogg" } else { "none, plain FLAC" })
+        fact(mut out, "Dropped", "${n.drops}x, ran dry ${n.gaps}x")
+        fact(mut out, "Damaged", "${n.damaged} blocks")
+        fact(mut out, "", "")
+    }
+    if s.is_busy() && s.format is .Some(f) && !s.output.is_empty() {
+        fact(mut out, "Output", s.output)
+        fact(mut out, "Runs at", care(s, f))
+        let v = s.settings.volume
+        if v == 100 {
+            fact(mut out, "Volume", "100%, 0 dB")
+        } else if v > 0 {
+            let tenths = (0.0 - 600.0 * (v.to_f64() / 100.0).log10() + 0.5).to_u64()
+            fact(mut out, "Volume", "$v%, -${tenths / 10}.${tenths % 10} dB")
+        } else {
+            fact(mut out, "Volume", "0%, silence")
+        }
+        fact(mut out, "", "")
+    }
+    if s.machine.memory > 0 { fact(mut out, "Memory", size_text(s.machine.memory)) }
+    fact(mut out, "Processor", "${s.machine.work / 10}.${s.machine.work % 10}% of one core")
+    out
+}

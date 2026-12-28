@@ -3,7 +3,20 @@ namespace vamplifier.radio
 
 pub struct SoundError { pub why: str }
 
+/// Something that can play sound, such as headphones.
+@derive(Eq, Show)
+pub struct Output {
+    /// What the system calls it. Stays the same between sessions.
+    pub id: str
+    pub name: str
+}
+
 pub service Speaker {
+    /// The outputs to choose from.
+    fn outputs() -> Vec<Output>
+    /// Picks the output for the next `start`. "" follows the system's own choice,
+    /// and so does an output that isn't there.
+    fn choose(id: str)
     /// Gets ready for 24-bit samples at `rate`, and moves the output to that rate
     /// if it can. Returns the output's name.
     fn start(rate: u32, channels: u8) -> str fails { SoundError }
@@ -15,7 +28,7 @@ pub service Speaker {
     fn stop()
     /// Lets go of the output and undoes what `start` changed about it.
     fn release()
-    /// The rate the output really runs at, when that is known. A rate other than
-    /// the station's means the system resamples.
-    fn output_rate() -> Option<u32>
+    /// The name of the output that plays now, or "", and the rate it really runs at
+    /// when that is known. A rate other than the station's means the system resamples.
+    fn playing_on() -> (str, Option<u32>)
 }

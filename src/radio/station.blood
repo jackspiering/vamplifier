@@ -12,6 +12,8 @@ pub struct Station {
     pub quality: Option<Quality> = .None
     /// Added by the user. Only these may lead to a computer on the local network.
     pub own: bool = false
+    /// The name of the playlist it came from. Empty when the user added it.
+    pub source: str = ""
 }
 
 /// Such as "24-bit / 44.1 kHz".
@@ -38,6 +40,39 @@ pub fn clean(text: str) -> str {
         i += 1
     }
     std.text.from_utf8_lossy(out).trim()
+}
+
+/// Small letters without accents, so "frequence" finds "Fréquence".
+pub fn fold(text: str) -> str {
+    let out = ""
+    for c in text.lower().chars() {
+        if c < 128 {
+            out.push(std.text.from_scalar(c))
+            continue
+        }
+        // Accents that are characters of their own.
+        if c >= 0x300 && c < 0x370 { continue }
+        let own = std.text.from_scalar(c)
+        let letter = own.clone()
+        for (bare, accented) in [
+            ("a", "àáâãäåāăą"), ("c", "çćč"), ("d", "ďđ"), ("e", "èéêëēėęě"), ("g", "ğģ"), ("i", "ìíîïīįı"), ("l", "łļľ"),
+            ("n", "ñńņň"), ("o", "òóôõöøōő"), ("r", "řŕ"), ("s", "śšşș"), ("ss", "ß"), ("t", "ťţț"), ("u", "ùúûüūůűų"),
+            ("y", "ýÿ"), ("z", "źżž"), ("ae", "æ"), ("oe", "œ"),
+        ] {
+            if accented.contains(own) {
+                letter = bare.clone()
+                break
+            }
+        }
+        out.push(letter)
+    }
+    out
+}
+
+/// Whether `text` holds every word of `search`, whatever the case and accents.
+pub fn holds(text: str, search: str) -> bool {
+    let folded = fold(text)
+    fold(search).split(" ").all { w => folded.contains(w) }
 }
 
 /// Splits at the first `by`.

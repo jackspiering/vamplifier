@@ -13,10 +13,10 @@ priv fn heard(title: str) -> Played {
 test "an empty shelf has sensible defaults" {
     provide { std.sys.MemFs } {
         let s = shelf("/home")
-        assert s.settings()? == Settings { volume: 100, last: "", animate: true }
+        assert s.settings()? == Settings {}
         assert s.favourites()?.is_empty()
         assert s.history()?.is_empty()
-        assert s.playlist().is_empty()
+        assert s.playlist(vamplifier.radio.bitdial()).is_empty()
     }
 }
 
@@ -32,8 +32,14 @@ test "what goes on the shelf comes back" {
         assert s.add_stations([radio("x"), radio("y")])?.len() == 2
         assert s.add_stations([radio("y"), radio("z")])?.len() == 3
         assert s.remove_station(radio("y").url)? == [radio("x"), radio("z")]
-        s.keep_playlist("#EXTM3U\n#EXTINF:-1,Crypt FM [FLAC 24-bit / 96 kHz]\nhttps://example.org/crypt\n")?
-        assert s.playlist().len() == 1
+        s.keep_playlist(vamplifier.radio.BITDIAL, "#EXTM3U\n#EXTINF:-1,Crypt FM [FLAC 24-bit / 96 kHz]\nhttps://example.org/crypt\n")?
+        let mine = vamplifier.radio.Source { name: "Mine", url: "http://10.0.0.2/a.m3u" }
+        s.keep_playlist(mine.url, "http://10.0.0.2/one\nhttp://10.0.0.2/two\n")?
+        assert s.playlist(vamplifier.radio.bitdial()).len() == 1
+        let got = s.playlist(mine)
+        assert got.len() == 2 && got[0].source == "Mine"
+        // Only a source of your own may lead into your own network.
+        assert got[0].own && !s.playlist(vamplifier.radio.bitdial())[0].own
     }
 }
 
@@ -70,7 +76,32 @@ test "a setting from a later version, or a missing one, is no problem" {
         let s = shelf("/home")
         std.sys.Fs.make_dir_all("/home/settings")?
         std.sys.Fs.write("/home/settings/settings.json", std.bytes.of_str("{\"volume\": 200, \"moon\": \"full\"}"))?
-        assert s.settings()? == Settings { volume: 100, last: "", animate: true }
+        assert s.settings()? == Settings {}
+    }
+}
+
+test "a settings file of an older version keeps working" {
+    provide { std.sys.MemFs } {
+        let s = shelf("/home")
+        std.sys.Fs.make_dir_all(s.settings_dir)?
+        std.sys.Fs.write("${s.settings_dir}/settings.json", std.bytes.of_str("{\"volume\": 40, \"last\": \"http://a/\", \"animate\": false}"))?
+        assert s.settings()? == Settings { volume: 40, last: "http://a/", animate: false }
+        assert s.settings()?.sources == [vamplifier.radio.bitdial()]
+    }
+}
+
+test "checks of servers count for a week, and for one version" {
+    provide { std.sys.MemFs } {
+        let s = shelf("/home")
+        let then: i64 = 1_798_000_000
+        let servers = Map.new<str, bool>()
+        let _ = servers.insert("https://a/", true)
+        s.keep_checks(Checks { version: VERSION, at: then, servers: servers.clone() })?
+        assert s.checks(then + 60).servers.get("https://a/")?
+        assert s.checks(then + 60).at == then
+        assert !s.checks(then + 8 * 24 * 3600).servers.contains("https://a/")
+        s.keep_checks(Checks { version: "0.1", at: then, servers })?
+        assert !s.checks(then + 60).servers.contains("https://a/")
     }
 }
 

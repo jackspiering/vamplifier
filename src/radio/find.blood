@@ -10,12 +10,12 @@ priv const LOOK_AT: u64 = 256 * 1024
 priv const PATIENCE_NS: u64 = 20_000_000_000
 
 /// Downloads a playlist as text. Fails if there are no stations in it.
-pub fn fetch_playlist(url: str) -> str
+pub fn fetch_playlist(source: Source) -> str
     needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { Failure } {
-    let stream = open_station(Station { name: "", url: url.clone() })?
+    let stream = open_station(Station { name: "", url: source.url.clone(), own: source.url != BITDIAL })?
     let r = try read_text(mut stream, "", LARGEST_PLAYLIST)
     http.HttpStream.close(move stream)
-    let .Ok(text) = r else { fail Failure { why: "the playlist can't be downloaded" } }
+    let .Ok(text) = r else { fail Failure { why: "there is no playlist at that address, or it breaks off" } }
     if parse_m3u(text).is_empty() { fail Failure { why: "there are no stations in the playlist" } }
     text.clone()
 }
@@ -96,6 +96,9 @@ pub fn is_playlist(url: str) -> bool {
     low.ends_with(".m3u") || low.ends_with(".m3u8")
 }
 
+/// "radio.example.org" for "https://radio.example.org:8000/rock".
+pub fn address_host(url: str) -> str { address_name(url).split("/")[0].split(":")[0].clone() }
+
 /// "radio.example.org/rock" for "https://radio.example.org:8000/rock?x=1".
 pub fn address_name(url: str) -> str {
     let rest = if cut(url, "://") is .Some((_, r)) { r.clone() } else { url.clone() }
@@ -105,8 +108,78 @@ pub fn address_name(url: str) -> str {
     if path.is_empty() { name } else { "$name/$path" }
 }
 
-/// Stations whose names hold every word of `search`, whatever the case.
-pub fn Station.matches(s: Station, search: str) -> bool {
-    let name = s.name.lower()
-    search.lower().split(" ").all { w => name.contains(w) }
+/// Whether the name holds every word of `search`.
+pub fn Station.matches(s: Station, search: str) -> bool { holds(s.name, search) }
+
+/// Like `matches`, but the words may also be about the quality or the source:
+/// "paradise 44.1", "192khz", "bitdial 24-bit".
+pub fn Station.found_by(s: Station, search: str) -> bool {
+    let quality = ""
+    if s.quality is .Some(q) { quality = "${q.label()} ${q.bits}bit ${khz(q.rate).replace(" ", "")}" }
+    holds("${s.name} ${s.source} $quality", search)
+}
+
+// ---- Playlists as sources ----
+
+/// A playlist that Vamplifier shows and refreshes.
+@derive(Eq, Show, std.Json)
+pub struct Source {
+    pub name: str
+    pub url: str
+    pub on: bool = true
+}
+
+pub fn bitdial() -> Source { Source { name: "BitDial", url: BITDIAL } }
+
+/// A name for a new source: what the playlist calls itself, or its address.
+pub fn playlist_name(text: str, url: str) -> str {
+    for line in text.split("\n") {
+        if line.starts_with("#PLAYLIST:") {
+            let name = clean(line[10..])
+            if !name.is_empty() { return name }
+        }
+    }
+    address_name(url)
+}
+
+/// A playlist's stations, marked with where they came from.
+pub fn stations_of(source: Source, text: str) -> Vec<Station> {
+    let out = parse_m3u(text)
+    for s in mut out {
+        s.source = source.name.clone()
+        // The user chose this source, so it may be on the local network.
+        s.own = source.url != BITDIAL
+    }
+    out
+}
+
+// ---- Stations out of reach ----
+
+/// The part of an address that decides about encryption, or "" without any.
+pub fn locked_part(url: str) -> str {
+    if !url.lower().starts_with("https://") { return "" }
+    let rest = url[8..].clone()
+    let host = rest.split("/")[0].lower()
+    "https://$host/"
+}
+
+/// Whether a server needs encryption that Blood lacks. Asks for no sound.
+/// `None` when the server can't be reached at all.
+pub fn is_locked(address: str) -> Option<bool>
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } {
+    let limits = http.ClientTimeout { connect_ms: 5_000, headers_ms: 3_000, total_ms: 8_000, idle_ms: 3_000 }
+    let made = try http.HttpStream.open(http.ClientRequest.head(address).with_timeout(limits), http.StreamConfig {})
+    match move made {
+        .Ok(stream) => {
+            http.HttpStream.close(move stream)
+            .Some(false)
+        }
+        .Err(e) => match e {
+            .Request { kind: .Tls { .. }, .. } => .Some(explain(e).locked),
+            .Request { kind: .Dns { .. }, .. } | .Request { kind: .Connect { .. }, .. } | .Request { kind: .PrivateAddress { .. }, .. } => .None,
+            .Request { kind: .Timeout { .. }, .. } => .None,
+            // It got as far as talking to us.
+            _ => .Some(false),
+        },
+    }
 }

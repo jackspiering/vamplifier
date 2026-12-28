@@ -2,21 +2,48 @@
 namespace vamplifier.app
 
 pub enum Job {
-    /// Download BitDial's list.
-    List
+    /// Download a source's playlist.
+    List(vamplifier.radio.Source)
     /// Find out what plays at an address.
     Look(str)
 }
 
-/// Does what may take long, so the screen never waits for it. Runs in a task.
-pub fn run_errands(jobs: std.sync.Channel<Job>, desk: Desk)
+/// What the screen leaves to tasks, so it never waits for the network.
+pub struct Errands {
+    pub jobs: std.sync.Channel<Job>
+    /// Servers to check.
+    pub checks: std.sync.Channel<str>
+    /// How many of them are left.
+    pub unchecked: std.sync.Atomic<u64>
+    /// Set when the user leaves.
+    pub over: std.sync.Atomic<bool>
+}
+
+pub fn Errands.new() -> Errands {
+    Errands { jobs: std.sync.Channel.new(0), checks: std.sync.Channel.new(0), unchecked: std.sync.Atomic.new(0), over: std.sync.Atomic.new(false) }
+}
+
+/// Lets the tasks end.
+pub fn Errands.close(e: Errands) {
+    e.over.store(true, .Release)
+    std.sync.Channel.close(e.jobs)
+    std.sync.Channel.close(e.checks)
+}
+
+pub fn Errands.release(move e: Errands) {
+    std.sync.Channel.release(e.jobs)
+    std.sync.Channel.release(e.checks)
+}
+
+/// Fetches playlists and looks at addresses. Runs in a task.
+pub fn run_errands(e: Errands, desk: Desk)
     needs { std.sys.Clock, std.sys.Net, std.sys.Poll, http.Tls, http.HostLookup, terminal.TermWakeSys } {
     loop {
-        let .Ok(job) = (try jobs.recv()) else { return }
+        let .Ok(job) = (try e.jobs.recv()) else { return }
         match job {
-            .List => {
-                let r = try vamplifier.radio.fetch_playlist(vamplifier.radio.BITDIAL)
-                desk.post(.Listed(match r {
+            .List(source) => {
+                let r = try vamplifier.radio.fetch_playlist(source)
+                desk.post(.Listed(source.url.clone(), match r {
                     .Ok(text) => .Ok(text.clone()),
                     .Err(f) => .Err(f.why.clone()),
                 }))
@@ -29,6 +56,20 @@ pub fn run_errands(jobs: std.sync.Channel<Job>, desk: Desk)
                 }))
             }
         }
+    }
+}
+
+/// How many tasks ask servers at the same time.
+pub const CHECKERS: u64 = 8
+
+/// Asks servers which encryption they need. Runs in several tasks.
+pub fn run_checks(e: Errands, desk: Desk)
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll, http.Tls, http.HostLookup, terminal.TermWakeSys } {
+    loop {
+        let .Ok(server) = (try e.checks.recv()) else { return }
+        if e.over.load(.Acquire) { return }
+        if vamplifier.radio.is_locked(server) is .Some(locked) { desk.post(.Checked(server, locked)) }
+        if e.unchecked.fetch_sub(1, .AcqRel) == 1 { desk.post(.ChecksDone) }
     }
 }
 
@@ -57,7 +98,12 @@ priv fn load(shelf: Shelf) -> Screen needs { std.sys.Fs, std.sys.Clock } {
         notice = why.clone()
         []
     } }
-    let s = Screen.new(settings, own, shelf.playlist(), favourites)
+    let playlists: Vec<Playlist> = []
+    for source in settings.sources { playlists.push(Playlist { url: source.url.clone(), stations: shelf.playlist(source) }) }
+    let s = Screen.new(settings, own, playlists, favourites)
+    let checks = shelf.checks(unix_now())
+    s.checks_at = checks.at
+    s.checks = checks.servers
     let times = clocks(history)
     s.set_history(history, times)
     s.notice = notice
@@ -65,27 +111,38 @@ priv fn load(shelf: Shelf) -> Screen needs { std.sys.Fs, std.sys.Clock } {
 }
 
 /// Carries out what the screen asks for. True when it's time to go.
-priv fn perform(mut s: Screen, shelf: Shelf, desk: Desk, jobs: std.sync.Channel<Job>, acts: Vec<Act>) -> bool
+priv fn perform(mut s: Screen, shelf: Shelf, desk: Desk, errands: Errands, acts: Vec<Act>) -> bool
     needs { std.sys.Fs, std.sys.Clock } {
     let quit = false
     for a in acts {
-        let done = try perform_one(mut s, shelf, desk, jobs, a)
+        let done = try perform_one(mut s, shelf, desk, errands, a)
         if done is .Err(e) { s.notice = e.why.clone() }
         if a is .Quit { quit = true }
     }
     quit
 }
 
-priv fn perform_one(mut s: Screen, shelf: Shelf, desk: Desk, jobs: std.sync.Channel<Job>, a: Act)
+priv fn perform_one(mut s: Screen, shelf: Shelf, desk: Desk, errands: Errands, a: Act)
     needs { std.sys.Fs, std.sys.Clock } fails { ShelfError } {
     match a {
         .Play(x) => desk.order(.Play(x.clone())),
         .Stop => desk.order(.Stop),
         .Volume(v) => desk.order(.Volume(v)),
         .Sleep(m) => desk.order(.Sleep(m)),
-        .Look(what) => { let _ = jobs.send(.Look(what.clone())) }
+        .Output(id) => desk.order(.Output(id.clone())),
+        .Outputs => desk.order(.Outputs),
+        .Look(what) => { let _ = errands.jobs.send(.Look(what.clone())) }
+        .Fetch(sources) => for x in sources { let _ = errands.jobs.send(.List(x.clone())) },
+        .Check(servers) => {
+            let _ = errands.unchecked.fetch_add(servers.len(), .AcqRel)
+            for x in servers { let _ = errands.checks.send(x.clone()) }
+        }
+        .KeepChecks => {
+            if s.checks_at == 0 { s.checks_at = unix_now() }
+            shelf.keep_checks(Checks { version: VERSION, at: s.checks_at, servers: s.checks.clone() })?
+        }
         .SaveSettings | .Quit => shelf.save_settings(s.settings)?,
-        .KeepPlaylist(text) => shelf.keep_playlist(text)?,
+        .KeepPlaylist(url, text) => shelf.keep_playlist(url, text)?,
         .ToggleFavourite(x) => s.set_favourites(shelf.toggle_favourite(x)?),
         .Remember(p) => {
             let list = shelf.remember(p.clone())?
@@ -101,16 +158,19 @@ priv fn perform_one(mut s: Screen, shelf: Shelf, desk: Desk, jobs: std.sync.Chan
 }
 
 /// Shows the screen until the user leaves. Returns the program's exit code.
-pub fn show_screen(desk: Desk, watcher: std.sys.SignalWatcher, wake: terminal.WakeChannel, jobs: std.sync.Channel<Job>)
-    -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys } {
+pub fn show_screen(desk: Desk, watcher: std.sys.SignalWatcher, wake: terminal.WakeChannel, errands: Errands)
+    -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, Usage } {
     if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) {
         std.sys.Stdio.eprintln("vamp: the player needs a terminal. Try \"vamp help\" for the commands.")
         return 2
     }
     let shelf = Shelf.open()
     let state = load(shelf)
+    desk.order(.Output(state.settings.output.clone()))
     desk.order(.Volume(state.settings.volume))
-    let _ = jobs.send(.List)
+    let first = state.fetch_all()
+    let _ = perform(mut state, shelf, desk, errands, first)
+    let machine = Machine {}
     // Every tick draws, which keeps the sleep timer right and notices signals.
     let config = tui.RunConfig { title: "Vamplifier", tick_ms: 1000 }
     let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
@@ -118,17 +178,19 @@ pub fn show_screen(desk: Desk, watcher: std.sys.SignalWatcher, wake: terminal.Wa
         mut rt, mut state, config, wake, desk.inbox,
         { mut s, mut v => {
             if ((try std.sys.Signals.try_recv(watcher)).ok() ?? .None).is_some() { desk.post(.Quit) }
-            draw(mut s, mut v, std.sys.Clock.now())
+            let now = std.sys.Clock.now()
+            if s.settings.nerd { s.machine = machine.measure(now) }
+            draw(mut s, mut v, now)
         } },
         { mut s, move m => {
             let is_beat = m is .Heard(.Levels(_))
             if is_beat && !s.settings.animate { return tui.Action.None }
             let acts = s.hear(m, unix_now())
-            if perform(mut s, shelf, desk, jobs, acts) { tui.Action.Quit } else { tui.Action.Redraw }
+            if perform(mut s, shelf, desk, errands, acts) { tui.Action.Quit } else { tui.Action.Redraw }
         } },
         { mut s, ev, rx => {
             let acts = s.key(ev, rx)
-            if perform(mut s, shelf, desk, jobs, acts) { tui.Action.Quit } else { tui.Action.Redraw }
+            if perform(mut s, shelf, desk, errands, acts) { tui.Action.Quit } else { tui.Action.Redraw }
         } },
     )
     if status == 0 { 0 } else { 1 }
