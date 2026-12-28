@@ -1,6 +1,6 @@
 # Vamplifier design
 
-Agreed on 28 December 2026. Only the streaming experiment in [`spike/`](../spike/) exists so far.
+Agreed on 28 December 2026. Only the experiments in [`spike/`](../spike/) exist so far.
 
 ## Purpose
 
@@ -89,7 +89,7 @@ Checked on 28 December 2026, when BitDial listed 70 stations.
 
 ### Streaming experiment
 
-`spike/` streams a station with Blood 0.0.25, unpacks it and decodes it. It has no sound output. Run from this Linux server:
+`spike/` streams a station with Blood 0.0.25, unpacks it and decodes it. Run from this Linux server:
 
 | Result | Stations |
 |---|---|
@@ -106,10 +106,35 @@ Maxxima was only checked with `curl` and `openssl`, which showed that it accepts
 - **Dropped connections:** several SECTOR streams and one Radio Club 80 stream were cut off after audio arrived slower than real time, while many stations were being tested at once. Tested again with only those two running, SECTOR 90s and Radio Club 80 Retro both kept up for 90 seconds. v1 still needs a generous buffer and a quick reconnect.
 - **Blocked names:** Blood refuses to connect if any of a name's addresses is private, even when another one works. That is what stopped GGRN.
 
+### Linux sound experiment
+
+`spike/sound.blood` plays a station through PipeWire with sound output written entirely in Blood. It uses the PulseAudio protocol, which PipeWire also speaks. `spike/test-linux-sound.sh` plays a station into a virtual output, records what comes out and compares it with the decoded samples. Run with PipeWire 1.4 on this Linux server, which has no speakers:
+
+| Station's audio | PipeWire's allowed rates | Samples that came out unchanged |
+|---|---|---|
+| 24-bit / 48 kHz | default (48 kHz only) | 100% |
+| 16-bit / 44.1 kHz | default (48 kHz only) | 0%, because it was resampled |
+| 16-bit / 44.1 kHz | all common rates | 100% |
+| 24-bit / 96 kHz | all common rates | 100% |
+| 24-bit / 192 kHz | all common rates | 100% |
+
+- **Test length:** each run compared 12 to 15 seconds at 100% volume.
+- **The setting users need:** put this in `~/.config/pipewire/pipewire.conf.d/rates.conf` and restart PipeWire. Whether a sound card then really runs at these rates also depends on the card.
+
+  ```
+  context.properties = { default.clock.allowed-rates = [ 44100 48000 88200 96000 176400 192000 ] }
+  ```
+
+- **Other apps:** with that setting, Vamplifier switched PipeWire to 44.1 kHz by itself. When another app was already playing at 48 kHz, PipeWire stayed at 48 kHz and resampled Vamplifier.
+- **Start buffer:** without one, playback had gaps. Collecting 2 seconds of audio before playing removed them in these runs. Playback then started 1 to 2.6 seconds after connecting.
+- **Slow stations:** EBSsystems sent about 80 KB per second during this test, against 270 KB in the four-minute run earlier that day, which is what its audio needs. No start buffer can hide that, so v1 has to show that the station is too slow.
+- **Showing resampling:** through the PulseAudio protocol, PipeWire always reported 48 kHz for the virtual output, even while it ran at another rate. PipeWire's own `pw-top` did show the real rate. Whether a real sound card is reported correctly still has to be checked.
+
 ## Still to prove
 
 - [ ] Sound output from Blood on macOS
-- [ ] Sound output from Blood on Linux, through PipeWire's PulseAudio socket
+- [x] Sound output from Blood on Linux, through PipeWire's PulseAudio socket
+- [ ] The same on a real sound card, including whether PipeWire reports its sample rate correctly
 - [x] Unpacking a live Ogg stream, including track changes
 - [x] Redirects and servers that reply with HTTP/1.0
 - [x] Plain FLAC streams

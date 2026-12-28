@@ -1,7 +1,7 @@
 /// spike URL SECONDS [OUT.wav]: streams a station, decodes it and reports what happened.
 namespace spike
 
-priv struct Stop { why: str }
+pub struct Stop { pub why: str }
 
 priv struct Session {
     /// Holds one decoder, or none before the first usable stream header.
@@ -57,7 +57,7 @@ priv fn decode(mut s: Session, frame: [u8]) {
 }
 
 /// Artist and title from a Vorbis comment block body, or an empty text.
-priv fn track_info(d: [u8]) -> str {
+pub fn track_info(d: [u8]) -> str {
     let r = std.bytes.Reader.new(d)
     let .Some(vendor) = r.u32_le() else { return "" }
     let .Some(_) = r.skip(vendor.to_u64()) else { return "" }
@@ -98,14 +98,15 @@ priv fn wav_file(f: flac.Format, pcm: [u8]) -> Vec<u8> {
 
 priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
 
-priv fn listen(url: str, seconds: u64, wav: Option<str>)
-    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.sys.Stdio, std.sys.Fs }
+/// Opens a station, following up to five redirects.
+pub fn connect(url: str) -> http.HttpStream from {}
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.sys.Stdio }
     fails { Stop } {
     let config = http.StreamConfig { allow_http: true }
     let target = url.clone()
     let hops: u64 = 0
     let t0 = std.sys.Clock.now()
-    while true {
+    loop {
         let req = http.ClientRequest.get(target).with_timeout(http.ClientTimeout.streaming())
         let stream = http.HttpStream.open(req, config) catch { e => fail Stop { why: "$e" } }
         if stream.is_redirect() && hops < 5 {
@@ -120,16 +121,23 @@ priv fn listen(url: str, seconds: u64, wav: Option<str>)
         }
         let kind = stream.header("content-type") ?? "?"
         let ms = (std.sys.Clock.now() - t0) / 1_000_000
-        say("connected in $ms ms: status ${stream.status()}, HTTP/1.${stream.minor()}, $kind, tls ${stream.is_tls()}")
+        let status = stream.status()
+        say("connected in $ms ms: status $status, HTTP/1.${stream.minor()}, $kind, tls ${stream.is_tls()}")
         if !stream.is_ok() {
             http.HttpStream.close(move stream)
-            return
+            fail Stop { why: "the station answered with status $status" }
         }
-        let ended = play(mut stream, seconds, wav)
-        http.HttpStream.close(move stream)
-        if ended is .Err(e) { fail Stop { why: "$e" } }
-        return
+        return move stream
     }
+}
+
+priv fn listen(url: str, seconds: u64, wav: Option<str>)
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.sys.Stdio, std.sys.Fs }
+    fails { Stop } {
+    let stream = connect(url)?
+    let ended = play(mut stream, seconds, wav)
+    http.HttpStream.close(move stream)
+    if ended is .Err(e) { fail Stop { why: "$e" } }
 }
 
 priv fn play(mut stream: http.HttpStream, seconds: u64, wav: Option<str>) -> Result<(), http.ClientError>
