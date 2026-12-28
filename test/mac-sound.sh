@@ -16,8 +16,8 @@
 #
 # A busy computer can't always keep up with high rates, whoever plays the sound.
 # So after a control at the same rate that lost some sound, Vamplifier may lose up
-# to twice as much, because no two runs are the same. The same goes for a run in
-# which macOS itself reports an overload: no sound was ever lost without one. Nobody
+# to twice as much, because no two runs are the same. Above
+# 48 kHz, a run in which macOS itself reports an overload may lose sound too. Nobody
 # may lose more than 100 ms: then something is really wrong. Otherwise, nothing may
 # be lost.
 set -eu
@@ -47,7 +47,7 @@ compare() { # RATE BITS ALLOWED_MS [LOSS_FILE]
   rec=
   cat "$dir/record.log"
   may=$3
-  if grep -q 'reported [1-9][0-9]* overloads' "$dir/record.log"; then
+  if [ "$1" -gt 48000 ] && grep -q 'reported [1-9][0-9]* overloads' "$dir/record.log"; then
     may=$most
     echo "macOS couldn't keep up, so up to $may ms is fine"
   fi
