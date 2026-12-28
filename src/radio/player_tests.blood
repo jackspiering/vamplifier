@@ -130,9 +130,15 @@ priv struct Tape {
     /// The rate being played, and how many times faster than real time.
     rate: u64 = 0
     speed: u64 = 0
+    /// When all sound so far has been played, on the `Clock.now` scale.
+    due: u64 = 0
 }
 
-priv layer Speaker.Tape(tape: std.sync.Mutex<Tape>): Speaker needs { std.tasks.Tasks } {
+/// Sound the fake speaker holds. Like a real one it keeps its pace, even when a
+/// sleep takes longer than asked.
+priv const HELD_NS: u64 = 50_000_000
+
+priv layer Speaker.Tape(tape: std.sync.Mutex<Tape>): Speaker needs { std.tasks.Tasks, std.sys.Clock } {
     fn start(rate: u32, channels: u8) -> str fails { SoundError } {
         tape.with { mut t =>
             t.starts.push("$rate/$channels at ${t.pcm.len()}")
@@ -142,17 +148,21 @@ priv layer Speaker.Tape(tape: std.sync.Mutex<Tape>): Speaker needs { std.tasks.T
     }
     fn write(pcm: [u8]) fails { SoundError } {
         let data = pcm.to_vec()
+        let now = std.sys.Clock.now()
         let (fine, wait) = tape.with { mut t =>
             if t.broken > 0 {
                 t.broken -= 1
                 (false, 0u64)
             } else {
                 t.pcm.push_bytes(data)
-                (true, if t.speed == 0 { 0u64 } else { data.len() * 1_000_000 / t.rate / t.speed })
+                if t.speed > 0 {
+                    t.due = std.num.max(t.due, now - HELD_NS) + data.len() * SECOND / t.rate / t.speed
+                }
+                (true, if t.due > now { t.due - now } else { 0u64 })
             }
         }
         if !fine { fail SoundError { why: "unplugged" } }
-        if wait > 0 { let _ = try std.tasks.sleep(std.time.millis((wait / 1000).to_i64())) }
+        if wait > 0 { let _ = try std.tasks.sleep(std.time.millis((wait / 1_000_000).to_i64())) }
     }
     fn finish() fails { SoundError } {}
     fn stop() { tape.with { mut t => t.stops += 1 } }
