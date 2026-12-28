@@ -16,8 +16,10 @@
 #
 # A busy computer can't always keep up with high rates, whoever plays the sound.
 # So after a control at the same rate that lost some sound, Vamplifier may lose up
-# to twice as much, because no two runs are the same. Neither may lose more than
-# 100 ms: then something is really wrong. Without a control, nothing may be lost.
+# to twice as much, because no two runs are the same. The same goes for a run in
+# which macOS itself reports an overload: no sound was ever lost without one. Nobody
+# may lose more than 100 ms: then something is really wrong. Otherwise, nothing may
+# be lost.
 set -eu
 audio=$1
 most=100
@@ -44,7 +46,12 @@ compare() { # RATE BITS ALLOWED_MS [LOSS_FILE]
   wait "$rec" || true
   rec=
   cat "$dir/record.log"
-  python3 -I "$here/compare.py" "$dir/sent.raw" "$dir/heard.raw" "$1" "$2" 24 "$3" ${4:+"$4"}
+  may=$3
+  if grep -q 'reported [1-9][0-9]* overloads' "$dir/record.log"; then
+    may=$most
+    echo "macOS couldn't keep up, so up to $may ms is fine"
+  fi
+  python3 -I "$here/compare.py" "$dir/sent.raw" "$dir/heard.raw" "$1" "$2" 24 "$may" ${4:+"$4"}
 }
 
 if [ "$2" = control ]; then
