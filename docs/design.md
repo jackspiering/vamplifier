@@ -130,11 +130,30 @@ Maxxima was only checked with `curl` and `openssl`, which showed that it accepts
 - **Slow stations:** EBSsystems sent about 80 KB per second during this test, against 270 KB in the four-minute run earlier that day, which is what its audio needs. No start buffer can hide that, so v1 has to show that the station is too slow.
 - **Showing resampling:** through the PulseAudio protocol, PipeWire always reported 48 kHz for the virtual output, even while it ran at another rate. PipeWire's own `pw-top` did show the real rate. Whether a real sound card is reported correctly still has to be checked.
 
+### macOS sound experiment
+
+`spike/mac_sound.blood` plays a station on a Mac's default output, also written entirely in Blood. It calls Apple's Audio Queue Services and links no C code of its own. The GitHub workflow `mac.yml` builds it, plays stations into a virtual output ([BlackHole](https://github.com/ExistentialAudio/BlackHole)), records what comes out and compares it with the decoded samples. Run on GitHub's macOS 15 machine:
+
+| Station's audio | Output's rate before | Samples that came out unchanged |
+|---|---|---|
+| 16-bit / 44.1 kHz | 48 kHz | 100% in both runs |
+| 24-bit / 48 kHz | 44.1 kHz | 100% in both runs |
+| 24-bit / 96 kHz | 48 kHz | 99.6%, then 100% |
+| 24-bit / 192 kHz | 48 kHz | 98.9%, then 100% |
+| 16-bit / 44.1 kHz | 48 kHz, switching turned off | 0%, because it was resampled |
+
+- **Test length:** each run compared 8 to 10 seconds at 100% volume.
+- **Glitches:** the first run had five gaps of 11 to 30 ms at the two high rates. The second run, with the same player, had none. macOS reported an overload while its own `afplay` played at 192 kHz, so the virtual machine is the likely cause, but that isn't proven.
+- **Sample rate:** Vamplifier switched the output to the station's rate each time and put the old rate back afterwards. macOS reports the real rate, so showing resampling works.
+- **For v1:** put the old rate back after Ctrl-C too, and handle the output changing while a station plays, for example when headphones are plugged in.
+- **Requirements:** macOS 15 or newer on Apple Silicon.
+
 ## Still to prove
 
-- [ ] Sound output from Blood on macOS
+- [x] Sound output from Blood on macOS
+- [ ] macOS sound output on a real Mac's speakers
 - [x] Sound output from Blood on Linux, through PipeWire's PulseAudio socket
-- [ ] The same on a real sound card, including whether PipeWire reports its sample rate correctly
+- [ ] Linux sound output on a real sound card, including whether PipeWire reports its sample rate correctly
 - [x] Unpacking a live Ogg stream, including track changes
 - [x] Redirects and servers that reply with HTTP/1.0
 - [x] Plain FLAC streams
