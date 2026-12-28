@@ -258,7 +258,7 @@ pub fn play(desk: Desk, watcher: std.sys.SignalWatcher, station: vamplifier.radi
         Settings {}
     } }
     let log = Log.open()
-    log.write(start_entry())
+    let _ = log.write(start_entry())
     say(station.name)
     desk.order(.Output(settings.output.clone()))
     desk.order(.Volume(volume ?? settings.volume))
@@ -278,7 +278,7 @@ pub fn play(desk: Desk, watcher: std.sys.SignalWatcher, station: vamplifier.radi
         let got = desk.inbox.recv_timeout(100_000_000)
         let .Ok(m) = got else { continue }
         let .Heard(u) = m else { continue }
-        if entry_of(station.name, u) is .Some(e) { log.write(e) }
+        if entry_of(station.name, u) is .Some(e) { let _ = log.write(e) }
         let line = ""
         match u {
             .State(s) => {

@@ -69,12 +69,12 @@ priv fn Screen.remove_source(mut s: Screen) -> Vec<Act> {
     let .Some(.Source(i)) = s.option_here() else { return [] }
     let source = s.settings.sources[i].clone()
     if source.url == vamplifier.radio.BITDIAL {
-        s.notice = "BitDial stays, but Enter turns it off."
+        s.tell("BitDial stays, but Enter turns it off.")
         return []
     }
     s.settings.sources = s.settings.sources.filter { x => x.url != source.url }
     s.merge()
-    s.notice = "Removed ${source.name}"
+    s.tell("Removed ${source.name}")
     [.SaveSettings]
 }
 

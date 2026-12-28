@@ -32,10 +32,24 @@ pub fn info(area: str, text: str) -> Entry { Entry { level: .Info, area: area.cl
 pub fn warning(area: str, text: str) -> Entry { Entry { level: .Warn, area: area.clone(), text: text.clone() } }
 pub fn failure(area: str, text: str) -> Entry { Entry { level: .Error, area: area.clone(), text: text.clone() } }
 
-/// Adds a line. When that fails there is nobody left to tell, so it's silent.
-pub fn Log.write(l: Log, e: Entry) needs { std.sys.Fs, std.sys.Clock } {
+/// Adds a line, and returns it. When that fails there is nobody left to tell, so
+/// it's silent.
+pub fn Log.write(l: Log, e: Entry) -> str needs { std.sys.Fs, std.sys.Clock } {
     let line = entry_line(e, local_time(unix_now(), "%F %H:%M:%S"))
     let _ = try add_line(l, line)
+    line
+}
+
+/// The last `most` lines, or as many as there are.
+pub fn Log.tail(l: Log, most: u64) -> Vec<str> needs { std.sys.Fs } {
+    let b = (try std.sys.Fs.read_regular_bounded(l.path(), LARGEST_LOG * 2)).ok() ?? std.bytes.Bytes.new()
+    last_lines(std.text.from_utf8_lossy(b), most)
+}
+
+pub fn last_lines(text: str, most: u64) -> Vec<str> {
+    let lines = text.split("\n").filter { x => !x.is_empty() }
+    let from = lines.len() - std.num.min(lines.len(), most)
+    lines.view_of()[from..].to_vec()
 }
 
 priv fn add_line(l: Log, line: str) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -50,10 +64,21 @@ priv fn add_line(l: Log, line: str) needs { std.sys.Fs } fails { std.sys.IoError
 }
 
 /// Such as "2026-12-28 22:10:31  WARN   station  Crypt FM: the connection broke".
-/// The issue template describes this, so change both together.
+/// The issue template describes this, and `split_line` reads it, so change them
+/// together.
 pub fn entry_line(e: Entry, time: str) -> str {
     let level = match e.level { .Info => "INFO ", .Warn => "WARN ", .Error => "ERROR" }
     "$time  $level  ${e.area}${" ".repeat(9 - std.num.min(e.area.len(), 8))}${hide_secrets(vamplifier.radio.clean(e.text))}"
+}
+
+/// A line of the log in its parts: when, what kind, the area, and what happened.
+/// Lines that Vamplifier didn't write itself only have the last part.
+pub fn split_line(line: str) -> (str, str, str, str) {
+    let b = std.bytes.of_str(line)
+    // The first 37 bytes hold the time, with a "-" and a ":", the level and the area.
+    // Someone may have edited the file, so don't cut through a character.
+    if b.len() < 37 || b[4] != 45 || b[13] != 58 || b.view_of()[..37].to_vec().any({ x => x >= 128 }) { return ("", "", "", line.clone()) }
+    (line[..19].clone(), line[21..26].trim(), line[28..37].trim(), line[37..].clone())
 }
 
 /// Takes passwords and everything after "?" out of the addresses in a text.
@@ -88,7 +113,7 @@ pub fn entry_of(station: str, u: vamplifier.radio.Update) -> Option<Entry> {
             // The first report has only a name.
             let .Some(rate) = on.rate else { return .None }
             let most = most_text(on)
-            .Some(info("output", "${on.name}: ${vamplifier.radio.khz(rate)}${if most.is_empty() { "" } else { ", at most $most" }}"))
+            .Some(info("output", "${on.name}: ${vamplifier.radio.khz(rate)}${if most.is_empty() { "" } else { ", supports up to $most" }}"))
         }
         _ => .None,
     }

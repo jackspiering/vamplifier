@@ -22,4 +22,6 @@ Lavender and yellow are almost invisible on white, so never put them directly on
 | Highlights and warnings | Yellow | Purple |
 | Blood in the shade, such as the reflection of the wave | `#7A1528` | `#8F1A2C` |
 
+The graphs in the nerd stats go from purple for a low value, through blood red, to yellow for a high one. On Bone they end with blood red.
+
 Text on blood red is Bone in both. The two greys are mixes of Night and Bone.

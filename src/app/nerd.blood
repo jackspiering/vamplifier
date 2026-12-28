@@ -57,19 +57,43 @@ pub fn Trail.average(t: Trail) -> u64 { if t.count == 0 { 0 } else { t.sum / t.c
 /// Eighths of a cell, from empty to full.
 pub const STEPS: [str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
 
-/// Row `row` of a graph that is `rows` high, counted from the bottom. The newest
-/// value is at the right.
-pub fn Trail.graph(t: Trail, width: u64, row: u64, rows: u64) -> str {
-    let out = " ".repeat(width - std.num.min(width, t.recent.len()))
-    let skip = t.recent.len() - std.num.min(width, t.recent.len())
-    let top = std.num.max(t.most, 1)
-    for x in t.recent.view_of()[skip..] {
-        // Even the smallest value shows.
-        let height = std.num.max(x * rows * 8 / top, 1)
-        out.push(STEPS[if height > row * 8 { std.num.min(height - row * 8, 8) } else { 0 }])
+/// A graph of the last seconds: how high each bar is, in percent of `top`. The
+/// newest is at the right. Bars from before the start are empty.
+pub fn Trail.bars(t: Trail, count: u64, top: u64) -> Vec<Option<u8>> {
+    let out: Vec<Option<u8>> = []
+    let len = t.recent.len()
+    // The newest bar may still get another value. Those before it are complete, and
+    // never change again.
+    let newest = if len == 0 { 0 } else { (t.count - 1) % EACH + 1 }
+    let have = (len - newest + EACH - 1) / EACH + std.num.min(newest, 1)
+    for _ in have..std.num.max(count, have) { out.push(.None) }
+    for i in have - std.num.min(have, count)..have {
+        let after = have - 1 - i
+        let end = if after == 0 { len } else { len - newest - (after - 1) * EACH }
+        let most = if after == 0 { newest } else { EACH }
+        let sum: u64 = 0
+        let n: u64 = 0
+        for x in t.recent.view_of()[end - std.num.min(end, most)..end] {
+            sum += x
+            n += 1
+        }
+        out.push(.Some(heat_of(sum / std.num.max(n, 1), top)))
     }
     out
 }
+
+/// One bar stands for this many seconds.
+priv const EACH: u64 = 2
+
+/// The highest value that a graph of `count` bars shows.
+priv fn Trail.highest(t: Trail, count: u64) -> u64 {
+    let most: u64 = 0
+    for x in t.recent.view_of()[t.recent.len() - std.num.min(t.recent.len(), count * EACH)..] { most = std.num.max(most, x) }
+    most
+}
+
+/// Where a value is between nothing and `top`, from 0 to 100.
+priv fn heat_of(x: u64, top: u64) -> u8 { std.num.min(x * 100 / std.num.max(top, 1), 100).to_u8() }
 
 /// Such as "1.12 Mbit/s".
 pub fn speed_text(bytes_per_second: u64) -> str {
@@ -91,18 +115,20 @@ pub fn size_text(bytes: u64) -> str {
 priv fn tenths(n: u64) -> str { "${n / 10}.${n % 10}" }
 priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
-/// Such as "10:21" or "1:02:03".
+/// Such as "11 seconds", "10 min 21 s" or "1 h 2 min".
 pub fn time_text(seconds: u64) -> str {
-    let hours = seconds / 3600
-    let rest = "${two(seconds / 60 % 60)}:${two(seconds % 60)}"
-    if hours == 0 { rest } else { "$hours:$rest" }
+    if seconds < 60 { return if seconds == 1 { "1 second" } else { "$seconds seconds" } }
+    if seconds < 3600 { "${seconds / 60} min ${seconds % 60} s" } else { "${seconds / 3600} h ${seconds / 60 % 60} min" }
 }
 
-/// "44.1, 48, 96 kHz".
+/// "44.1, 48 and 96 kHz".
 priv fn rates_text(rates: Vec<u32>) -> str {
     let out: Vec<str> = []
     for r in rates { out.push(vamplifier.radio.khz(r).replace(" kHz", "")) }
-    "${std.text.join(out, ", ")} kHz"
+    let last = out[out.len() - 1].clone()
+    if out.len() == 1 { return "$last kHz" }
+    out.truncate(out.len() - 1)
+    "${std.text.join(out, ", ")} and $last kHz"
 }
 
 /// The best that an output supports, such as "24-bit / 96 kHz". "" when unknown.
@@ -113,155 +139,252 @@ pub fn most_text(on: vamplifier.radio.Playing) -> str {
     if bits.is_empty() { rate } else { "$bits / $rate" }
 }
 
-/// A line of the nerd panel.
+/// A line of the nerd stats.
 @derive(Eq, Show)
 pub enum Row {
-    Title(str)
+    Blank
+    Hint(str)
+    /// A section, and what it is about.
+    Title(str, str)
     /// Without a label, it goes on with the line above.
     Fact(str, str)
-    /// A fact with its graph behind it.
-    Meter(str, str, str)
-    Graph(str)
-    /// The least, the average and the most.
-    Range(str)
+    /// A fact that has a graph, and where it is between nothing and the top.
+    Now(str, str, u8)
+    /// The same, with the graph behind it.
+    Meter(str, str, u8, Vec<Option<u8>>)
+    /// One row of a graph, counted from the bottom, and how many rows it has.
+    Graph(Vec<Option<u8>>, u64, u64)
+    /// The lowest, the average and the highest value.
+    Range(Vec<Mark>)
 }
 
-/// How much fits: more room means higher graphs and some air. A tight panel has
-/// its graphs behind the numbers.
+/// A value below a graph. `heat` says which colour it has in the graph.
+@derive(Eq, Show)
+pub struct Mark { pub label: str, pub value: str, pub heat: u8 }
+
+/// How the stats fill their space: the height of each graph, and where there are
+/// empty lines. Without height, graphs go behind the numbers.
 @derive(Copy, Eq, Show)
-pub enum Room { Tight, Low, Normal, High }
+pub struct Fit { pub graph: u64, pub air: Air }
+
+@derive(Copy, Eq, Show)
+pub enum Air { None, Sections, Graphs }
+
+/// From roomy to tight.
+priv const FITS: [Fit; 9] = [
+    Fit { graph: 6, air: .Graphs }, Fit { graph: 5, air: .Graphs }, Fit { graph: 4, air: .Graphs }, Fit { graph: 3, air: .Graphs },
+    Fit { graph: 3, air: .Sections }, Fit { graph: 2, air: .Sections }, Fit { graph: 1, air: .Sections }, Fit { graph: 1, air: .None }, Fit { graph: 0, air: .None },
+]
 
 /// The value of a fact starts after this many cells.
-pub const LABELS: u64 = 12
+pub const LABELS: u64 = 18
 
 /// Room for a value with a graph behind it. The longest is "12.3% of one core".
-pub const VALUES: u64 = 18
+pub const VALUES: u64 = 19
 
-priv struct Page { rows: Vec<Row> = [], width: u64, room: Room }
+priv struct Page { rows: Vec<Row> = [], width: u64, fit: Fit }
 
-priv fn Page.title(mut p: Page, text: str) {
-    if p.room is .High && !p.rows.is_empty() { p.rows.push(.Fact("", "")) }
-    p.rows.push(.Title(text.clone()))
+priv fn Page.title(mut p: Page, text: str, about: str) {
+    if !(p.fit.air is .None) && !p.rows.is_empty() && !(p.rows[p.rows.len() - 1] is .Blank) { p.rows.push(.Blank) }
+    p.rows.push(.Title(text.clone(), about.clone()))
 }
 
 /// Adds a fact, on more than one line when it is long.
 priv fn Page.fact(mut p: Page, label: str, value: str) {
     let room = std.num.max(p.width, LABELS + 10) - LABELS
-    let line = ""
-    let name = label.clone()
-    for w in value.split(" ") {
-        if !line.is_empty() && line.str_width() + 1 + w.str_width() > room {
-            p.rows.push(.Fact(name, line))
-            name = ""
-            line = w.clone()
-        } else {
-            line = if line.is_empty() { w.clone() } else { "$line $w" }
-        }
-    }
-    p.rows.push(.Fact(name, line))
+    let lines = wrap_words(value, room)
+    for i in 0..lines.len() { p.rows.push(.Fact(if i == 0 { label.clone() } else { "" }, lines[i].clone())) }
 }
 
-priv fn Page.graph(mut p: Page, t: Trail) {
-    let rows: u64 = match p.room { .Tight => 0, .Low => 1, .Normal => 2, .High => 3 }
-    for i in 0..rows { p.rows.push(.Graph(t.graph(p.width, rows - 1 - i, rows))) }
-}
-
-/// A trail with its graph, and below it the least, the average and the most.
-priv fn Page.trail(mut p: Page, label: str, now: str, t: Trail, show: (u64) -> str) {
-    let room = VALUES + LABELS
-    if p.room is .Tight && p.width > room {
-        p.rows.push(.Meter(label.clone(), now.clone(), t.graph(p.width - room, 0, 1)))
+/// A trail with its graph, and below that its lowest, average and highest value.
+/// The graph goes up to `least_top`, or higher when the last minute did.
+priv fn Page.trail(mut p: Page, label: str, now: str, t: Trail, least_top: u64, show: (u64) -> str) {
+    let tight = p.fit.graph == 0
+    let count = (if tight { p.width - std.num.min(p.width, VALUES + LABELS) } else { p.width } + 1) / 2
+    let top = std.num.max(least_top, t.highest(count) * 11 / 10)
+    let bars = t.bars(count, top)
+    let heat = heat_of(t.now(), top)
+    if tight {
+        p.rows.push(.Meter(label.clone(), now.clone(), heat, bars))
     } else {
-        p.fact(label, now)
-        p.graph(t)
+        p.rows.push(.Now(label.clone(), now.clone(), heat))
+        for i in 0..p.fit.graph { p.rows.push(.Graph(bars.clone(), p.fit.graph - 1 - i, p.fit.graph)) }
     }
-    let out = ""
-    let column = p.width / 3
-    for (name, x) in [("min", t.least), ("avg", t.average()), ("max", t.most)] {
-        let one = "$name ${show(x)}"
-        out = "$out$one${" ".repeat(column - std.num.min(one.str_width(), column))}"
-    }
-    p.rows.push(.Range(out.trim_end()))
+    let marks: Vec<Mark> = []
+    let short = p.width < 60
+    let names: [str; 3] = if short { ["low", "avg", "high"] } else { ["lowest", "average", "highest"] }
+    let values: [u64; 3] = [t.least, t.average(), t.most]
+    for n in 0..3 { marks.push(Mark { label: names[n].clone(), value: show(values[n]), heat: heat_of(values[n], top) }) }
+    p.rows.push(.Range(marks))
+    if p.fit.air is .Graphs { p.rows.push(.Blank) }
 }
 
-/// Everything in the nerd panel, for a panel that is `width` wide.
-pub fn nerd_rows(s: Screen, width: u64, room: Room) -> Vec<Row> {
-    let p = Page { width, room }
+/// Everything in the nerd stats, for a panel that is `width` wide.
+pub fn nerd_rows(s: Screen, width: u64, fit: Fit) -> Vec<Row> {
+    let p = Page { width, fit }
     if s.is_busy() {
         download_rows(s, mut p)
         flac_rows(s, mut p)
         connection_rows(s, mut p)
         sound_rows(s, mut p)
+    } else {
+        p.rows.push(.Hint("Play a station to see its numbers here."))
     }
-    p.title("Vamplifier")
-    p.trail("Memory", size_text(s.memory.now()), s.memory, { x => tenths(x / 100_000) })
-    p.trail("Processor", "${tenths(s.work.now())}% of one core", s.work, { x => tenths(x) })
+    p.title("Vamplifier", "what this app uses")
+    p.trail("Memory", size_text(s.memory.now()), s.memory, 100_000_000, { x => size_text(x) })
+    p.trail("Processor", "${tenths(s.work.now())}% of one core", s.work, 250, { x => "${tenths(x)}%" })
+    p.fact("Animation", if s.fps == 0 { "nothing moves" } else { "${s.fps} frames per second" })
     p.rows
 }
 
 priv fn download_rows(s: Screen, mut p: Page) {
     let n = s.stats
-    p.title("Download")
-    p.trail("Speed", speed_text(s.speeds.now()), s.speeds, { x => megabits(x) })
-    p.fact("Received", "${size_text(n.received)} in ${time_text(n.seconds)}")
-    p.fact("Buffer", "${tenths(n.waiting / 100_000)} s of sound waiting")
+    p.title("Download", "what the station sends you")
+    p.trail("Speed now", speed_text(s.speeds.now()), s.speeds, 1, { x => speed_text(x) })
+    p.fact("Downloaded", "${size_text(n.received)} in ${time_text(n.seconds)}")
+    p.fact("Buffer", "${tenths(n.waiting / 100_000)} seconds of music, ready to play")
 }
 
 priv fn flac_rows(s: Screen, mut p: Page) {
     let .Some(f) = s.format else { return }
     let n = s.stats
-    p.title("FLAC")
+    p.title("FLAC", "the same music in less data")
     let raw = f.sample_rate.to_u64() * f.channels.to_u64() * f.bits_per_sample.to_u64() / 8
-    p.fact("Without it", speed_text(raw))
+    p.fact("Without FLAC", speed_text(raw))
     if n.decoded == 0 { return }
+    if !s.savings.recent.is_empty() { p.trail("Saves now", "${s.savings.now()}% of the data", s.savings, 100, { x => "$x%" }) }
     let saved = n.decoded - std.num.min(n.received, n.decoded)
-    p.fact("Saved", "${size_text(saved)} of ${size_text(n.decoded)}, ${saved * 100 / n.decoded}%")
-    if !s.savings.recent.is_empty() { p.trail("Saves now", "${s.savings.now()}%", s.savings, { x => "$x%" }) }
+    p.fact("Saved so far", "${size_text(saved)} of ${size_text(n.decoded)} (${saved * 100 / n.decoded}%)")
 }
 
 priv fn connection_rows(s: Screen, mut p: Page) {
     let n = s.stats
-    p.title("Connection")
+    p.title("Connection", "between you and the station")
     if s.link is .Some(l) {
-        p.fact("Host", l.host)
-        if !l.server.is_empty() { p.fact("Server", l.server) }
+        p.fact("Server", l.host)
+        if !l.server.is_empty() { p.fact("Server software", l.server) }
         p.fact("Encryption", if l.security.is_empty() { "none" } else { l.security.clone() })
-        p.fact("Container", if l.in_ogg { "Ogg" } else { "none, plain FLAC" })
+        p.fact("Stream type", if l.in_ogg { "FLAC in an Ogg container" } else { "plain FLAC" })
     }
-    p.fact("Connected", "${times(n.tries)}, lost ${times(n.drops)}")
-    p.fact("Ran dry", "${times(n.gaps)}, ${n.damaged} damaged blocks")
+    p.fact("Had to reconnect", how_often(n.drops))
+    p.fact("Buffer ran empty", how_often(n.gaps))
+    p.fact("Damaged sound", if n.damaged == 0 { "none" } else if n.damaged == 1 { "1 block" } else { "${n.damaged} blocks" })
     if s.problem is .Some(x) {
-        p.fact("Trouble", "${x.why}, ${ago_text(n.seconds - std.num.min(x.at, n.seconds))}")
+        p.fact("Last problem", "${x.why}, ${time_text(n.seconds - std.num.min(x.at, n.seconds))} ago")
     } else {
-        p.fact("Trouble", "none")
+        p.fact("Last problem", "none")
     }
 }
 
-priv fn times(n: u32) -> str { if n == 1 { "once" } else { "$n times" } }
-
-priv fn ago_text(seconds: u64) -> str { if seconds < 60 { "$seconds s ago" } else { "${seconds / 60} min ago" } }
+priv fn how_often(n: u32) -> str { if n == 0 { "never" } else if n == 1 { "once" } else { "$n times" } }
 
 priv fn sound_rows(s: Screen, mut p: Page) {
     let .Some(f) = s.format else { return }
-    p.title("Sound")
-    p.fact("Station", "${format_text(f)}, ${if f.channels == 1 { "mono" } else { "stereo" }}")
+    p.title("Sound", "from the station to your ears")
+    p.fact("Station sends", "${format_text(f)}, ${if f.channels == 1 { "mono" } else { "stereo" }}")
     if s.output.name.is_empty() { return }
     p.fact("Output", s.output.name)
     let bent = s.settings.volume < 100 || s.sleep_at.is_some()
     p.fact("Plays at", match s.output.rate {
         .None => "the system doesn't say",
-        .Some(r) => "${vamplifier.radio.khz(r)}, ${if r != f.sample_rate { "resampled" } else if bent { "not resampled" } else { "bit-perfect" }}",
+        .Some(r) => "${vamplifier.radio.khz(r)}, ${if r != f.sample_rate { "resampled" } else if s.output.bits > 0 && s.output.bits < f.bits_per_sample { "reduced to ${s.output.bits}-bit" } else if bent { "not resampled" } else { "bit-perfect" }}",
     })
-    if is_resampled(f, s.output.rate) { p.fact("Because", resampled_story(f, s.output)) }
+    if is_resampled(f, s.output.rate) { p.fact("Why resampled", resampled_story(f, s.output)) }
     let most = most_text(s.output)
-    p.fact("At most", if most.is_empty() { "the system doesn't say" } else { most })
-    if s.output.rates.len() > 1 { p.fact("Supports", rates_text(s.output.rates)) }
+    p.fact("Output's maximum", if most.is_empty() { "the system doesn't say" } else { most })
+    if s.output.rates.len() > 1 { p.fact("Output supports", rates_text(s.output.rates)) }
     let v = s.settings.volume
     if v == 100 {
-        p.fact("Volume", "100%, 0 dB")
+        p.fact("Volume", "100%, doesn't change the sound")
     } else if v > 0 {
         p.fact("Volume", "$v%, -${tenths((0.0 - 600.0 * (v.to_f64() / 100.0).log10() + 0.5).to_u64())} dB")
     } else {
         p.fact("Volume", "0%, silence")
+    }
+}
+
+// ---- Drawing ----
+
+/// The colour of a value: purple when it is low, then red, and yellow when it is
+/// high. On paper that is light, yellow is hard to see, so it ends with red.
+priv fn heat(c: Ink, x: u8) -> tui.Color {
+    if c.light { return c.purple.tint(c.blood, (x.to_u32() * 255 / 100).to_u8()) }
+    if x < 50 { c.purple.tint(c.blood, (x.to_u32() * 255 / 50).to_u8()) } else { c.blood.tint(c.accent, ((x.to_u32() - 50) * 255 / 50).to_u8()) }
+}
+
+/// Row `row` of a graph of `rows` high: thin bars, like the sound wave.
+priv fn graph(c: Ink, mut v: tui.View<Msg>, bars: Vec<Option<u8>>, row: u64, rows: u64) {
+    v.rich(tui.TextOptions { width: .Fill, foreground: c.soft, background: c.paper }) { mut v =>
+        for i in 0..bars.len() {
+            let after = if i + 1 < bars.len() { " " } else { "" }
+            let .Some(x) = bars[i] else {
+                // Nothing to show yet, so only the ground it will stand on.
+                ink(c, mut v, "${if row == 0 { "\u{2581}" } else { " " }}$after", c.paper.tint(c.soft, 70))
+                continue
+            }
+            // Even the smallest value shows.
+            let height = std.num.max(x.to_u64() * rows * 8 / 100, 1)
+            let n = if height > row * 8 { std.num.min(height - row * 8, 8) } else { 0 }
+            ink(c, mut v, "${STEPS[n]}$after", heat(c, ((row * 8 + n) * 100 / (rows * 8)).to_u8()))
+        }
+    }
+}
+
+priv fn nerd(mut s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, rows: u64) {
+    v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
+        line(c, mut v, "NERD STATS", tui.TextOptions { bold: true })
+        cell(c, mut v, "n closes this", 13, soft(c))
+    }
+    let room = rows - std.num.min(rows, 1)
+    let all: Vec<Row> = []
+    let roomy = false
+    for fit in FITS {
+        all = nerd_rows(s, width, fit)
+        roomy = !(fit.air is .None) && all.len() < room
+        if all.len() <= room { break }
+    }
+    if roomy { line(c, mut v, "") }
+    let over = all.len() > room && room > 1
+    let shown = if over { room - 1 } else { room }
+    s.nerd_skip = std.num.min(s.nerd_skip, all.len() - std.num.min(shown, all.len()))
+    for i in s.nerd_skip..std.num.min(s.nerd_skip + shown, all.len()) { nerd_row(c, mut v, all[i], width) }
+    if !over { return }
+    let below = all.len() - s.nerd_skip - shown
+    let how = if s.nerd_from == 0 { "the arrow keys scroll" } else { "scroll with the mouse" }
+    line(c, mut v, if below > 0 { "\u{2193} $below more, $how" } else { "\u{2191} $how" }, tui.TextOptions { foreground: c.accent })
+}
+
+priv fn nerd_row(c: Ink, mut v: tui.View<Msg>, r: Row, width: u64) {
+    match r {
+        .Blank => line(c, mut v, ""),
+        .Hint(text) => line(c, mut v, text, soft(c)),
+        .Title(text, about) => v.rich(painted(c, tui.TextOptions { width: .Fill })) { mut v =>
+            v.span("$text ", tui.Style { foreground: c.blood, background: c.paper, bold: true })
+            let used = text.str_width() + about.str_width() + 2
+            ink(c, mut v, "\u{2500}".repeat(width - std.num.min(width, used)), c.paper.tint(c.soft, 110))
+            ink(c, mut v, " $about", c.soft)
+        },
+        .Fact(label, value) => v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
+            cell(c, mut v, label, LABELS.to_u16(), soft(c))
+            line(c, mut v, value)
+        },
+        .Now(label, value, x) => v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
+            cell(c, mut v, label, LABELS.to_u16(), soft(c))
+            line(c, mut v, value, tui.TextOptions { foreground: heat(c, x), bold: true })
+        },
+        .Meter(label, value, x, bars) => v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
+            cell(c, mut v, label, LABELS.to_u16(), soft(c))
+            cell(c, mut v, value, VALUES.to_u16(), tui.TextOptions { foreground: heat(c, x), bold: true })
+            graph(c, mut v, bars, 0, 1)
+        },
+        .Graph(bars, row, rows) => graph(c, mut v, bars, row, rows),
+        .Range(marks) => v.rich(painted(c, tui.TextOptions { width: .Fill })) { mut v =>
+            for m in marks {
+                ink(c, mut v, "${m.label} ", c.soft)
+                ink(c, mut v, m.value, heat(c, m.heat))
+                let used = m.label.str_width() + 1 + m.value.str_width()
+                ink(c, mut v, " ".repeat(std.num.max(width / 3, used + 1) - used), c.soft)
+            }
+        },
     }
 }

@@ -30,15 +30,15 @@ vamp history
 | `Space`, or a click on the button | Pause, and play again |
 | `+`, `-` | Volume |
 | `/` | Search by name, genre, quality or source |
-| `n` | Nerd mode: download, what FLAC saves, connection and encryption, what your output supports, memory and processor |
+| `n` | Nerd stats: download, what FLAC saves, connection and encryption, what your output supports, memory and processor |
 | `l`, or a click on the sun or moon | Light or dark |
 | `o` | Choose the sound output |
 | `r` | Fetch the stations again |
 | `4` | Settings: sources of stations, sound output and options |
-| `5` | About: your version and build, and where the log is |
+| `5` | About: your version and build, and a live log with `g` |
 | `Esc` | Back to the stations |
 
-A station with a red `x` can't be played, and Vamplifier says why. Some servers ask for a kind of encryption that Blood doesn't support yet.
+A crossed-out lock marks a station that can't play yet: its server asks for a kind of encryption that Vamplifier doesn't support. That waits for Blood. A red `x` marks a station that didn't work when you tried it. Select a station to see why, above the keys.
 
 ## Sound
 
@@ -71,7 +71,7 @@ Nothing leaves your computer except these requests:
 
 ## When something goes wrong
 
-Vamplifier writes problems with stations, sound outputs and files to `vamplifier.log`. It has at most 2 MB of them, and no track titles. [Open an issue](https://github.com/jackspiering/vamplifier/issues/new/choose) and paste the last part.
+Vamplifier writes problems with stations, sound outputs and files to `vamplifier.log`. It has at most 2 MB of them, and no track titles. To see what happens as it happens, press `5` and then `g`. [Open an issue](https://github.com/jackspiering/vamplifier/issues/new/choose) and paste the last part.
 
 ## Build
 

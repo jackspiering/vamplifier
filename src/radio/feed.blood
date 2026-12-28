@@ -58,7 +58,7 @@ pub struct Failure {
     pub locked: bool = false
 }
 
-pub const LOCKED: str = "this station needs a kind of encryption that Blood doesn't support yet"
+pub const LOCKED: str = "this station needs a kind of encryption that Vamplifier doesn't support yet"
 
 /// Stop reading ahead with this much sound waiting. Stations then wait for us.
 priv const FULL_US: u64 = 20_000_000

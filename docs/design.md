@@ -22,8 +22,8 @@ All three share one playback core. The core fetches playlists, connects to stati
 - Several M3U playlists as sources, each of which can be turned off
 - Add your own FLAC M3U or stream address. Anything that isn't FLAC gets a friendly refusal.
 - Choose the sound output
-- Nerd mode: numbers and graphs about the download, FLAC, the connection, the sound and Vamplifier itself
-- A log of what goes wrong, and an issue template that asks for it
+- Nerd stats: numbers and graphs about the download, FLAC, the connection, the sound and Vamplifier itself
+- A log of what goes wrong, a live view of it, and an issue template that asks for it
 - A light look, next to the dark one
 - Play, pause, volume, track info and automatic reconnect
 - Favourites and track history
@@ -46,9 +46,12 @@ All three share one playback core. The core fetches playlists, connects to stati
 ### Look
 
 - Station list on top, and what's playing in a bar along the bottom, as in Spotify. Long names of stations and outputs then fit.
-- The bar has a button to pause in the middle, the volume on the right, and the track, the format and the output below that. A third line is for what you should know, such as why the sound is resampled.
-- The list has a title above each column. Its last column says why a station can't play. On a narrow terminal, the reason takes the genre's place.
-- Tabs for stations, favourites, history, settings and about. Escape goes back to the stations. Nerd mode takes the right side, or the list's place on a narrow terminal.
+- The bar has three rows of three blocks. On the left are the station with its genre, and the track. A long track goes on in the third row, if possible after the artist. The button is in the middle. On the right is a small table: volume, quality and output. The bar never changes height, so the list doesn't jump.
+- The line above the keys is for messages, which go away after 3 to 8 seconds. Without a message it has what you should know: the sleep timer, why the selected station can't play, and why the sound is resampled.
+- The list has a title above each column. A mark before the name says what plays, what is a favourite and what can't play. The reason only shows for the selected station.
+- Tabs for stations, favourites, history, settings and about. Escape goes back to the stations. The nerd stats take the right side, or the list's place on a narrow terminal.
+- The nerd stats use whole words and give every number its unit. One bar in a graph stands for two seconds, and its colour for the value: purple is low, red is in between and yellow is high. The live log is a page of the About tab.
+- 120 frames per second while something moves, and one per second when nothing does. The wave gets new levels 20 times per second and glides between them. On the Linux test machine, that took about 5% of one core with the stats open.
 - The volume in drops of blood
 - Plain labels, with the blood theme in status messages, empty screens and errors:
 
@@ -61,7 +64,7 @@ All three share one playback core. The core fetches playlists, connects to stati
 | No favourites | Your blood bank is empty |
 
 - A sound wave above the bar that follows the music: thin red bars with their reflection, and the low tones in the middle. It is a flat line when nothing plays. One key turns it off.
-- Two surprises: one behind a search, and one in the About tab
+- Two surprises: one behind a search, and one in the About tab. The coffin opens a little further with each of three knocks, without a wait.
 
 ### Defaults
 
@@ -162,14 +165,15 @@ Maxxima was only checked with `curl` and `openssl`, which showed that it accepts
 - **Sample rate:** Vamplifier switched the output to the station's rate each time and put the old rate back afterwards. macOS reports the real rate, so showing resampling works.
 - **For v1:** put the old rate back after Ctrl-C too, and handle the output changing while a station plays, for example when headphones are plugged in.
 - **Requirements:** macOS 15 or newer on Apple Silicon.
-- **On a real Mac:** version 0.9.0 played stations at 44.1 and 96 kHz on the speakers of a MacBook Air with macOS 27.2.1. The speakers don't support 192 kHz, so macOS played that station at 48 kHz.
+- **On a real Mac:** version 0.9.0 played stations at 44.1 and 96 kHz on the speakers of a MacBook Air with macOS 27.2.1. The speakers don't support 192 kHz, so macOS played that station at 48 kHz. With 0.11.0 they said that they support 44.1, 48, 88.2 and 96 kHz at 32 bits, and played a 96 kHz station without resampling.
 
 ## Still to prove
 
 - [x] Sound output from Blood on macOS
 - [x] macOS sound output on a real Mac's speakers
 - [ ] Choosing another output on macOS
-- [ ] What a Mac's output and a real Linux sound card say that they support
+- [x] What a Mac's output says that it supports
+- [ ] What a real Linux sound card says that it supports
 - [x] Playing for three minutes and through nine changes of format, on Linux
 - [ ] The same on macOS
 - [x] Sound output from Blood on Linux, through PipeWire's PulseAudio socket

@@ -13,26 +13,26 @@ pub fn Screen.fetch_all(mut s: Screen) -> Vec<Act> {
 pub fn Screen.ask_again(mut s: Screen) -> Vec<Act> {
     if s.waiting > 0 { return [] }
     if !s.settings.sources.any({ x => x.on }) {
-        s.notice = "All sources are off. Turn one on in Settings."
+        s.tell("All sources are off. Turn one on in Settings.")
         return []
     }
     s.before = .Some(s.listed.map { x => x.url.clone() })
-    s.notice = "Fetching fresh blood..."
+    s.tell_busy("Fetching fresh blood...")
     s.fetch_all()
 }
 
 pub fn Screen.taste_source(mut s: Screen, url: str) -> Vec<Act> {
     if s.settings.sources.any({ x => x.url == url }) {
-        s.notice = "That source is there already."
+        s.tell("That source is there already.")
         return []
     }
     if !s.tasting.is_empty() {
-        s.notice = "One at a time. Still tasting ${s.tasting}..."
+        s.tell_busy("One at a time. Still tasting ${s.tasting}...")
         return []
     }
     s.tasting = url.clone()
     s.waiting += 1
-    s.notice = "Tasting $url..."
+    s.tell_busy("Tasting $url...")
     [.Fetch([vamplifier.radio.Source { name: vamplifier.radio.address_host(url), url: url.clone() }])]
 }
 
@@ -51,7 +51,7 @@ pub fn Screen.hear_source(mut s: Screen, url: str, r: Result<str, str>, now: i64
             for source in s.settings.sources {
                 if source.url != url { continue }
                 let stations = vamplifier.radio.stations_of(source, text)
-                if fresh { s.notice = "Added ${source.name} with ${count_text(stations.len())}" }
+                if fresh { s.tell("Added ${source.name} with ${count_text(stations.len())}") }
                 s.playlists = s.playlists.filter { p => p.url != url }.map { p => Playlist { url: p.url.clone(), stations: p.stations.clone() } }
                 s.playlists.push(Playlist { url: url.clone(), stations })
             }
@@ -59,7 +59,7 @@ pub fn Screen.hear_source(mut s: Screen, url: str, r: Result<str, str>, now: i64
             s.merge()
         }
         .Err(why) => {
-            if fresh { s.notice = "Can't add that: $why" }
+            if fresh { s.tell("Can't add that: $why") }
             for source in s.settings.sources { if source.url == url { s.silent.push(source.name.clone()) } }
         }
     }
@@ -76,7 +76,7 @@ pub fn Screen.hear_source(mut s: Screen, url: str, r: Result<str, str>, now: i64
 priv fn Screen.sum_up(mut s: Screen) {
     if !s.silent.is_empty() {
         let who = no_answer(std.text.join(s.silent, ", "))
-        s.notice = if s.listed.is_empty() { "$who. Press a to add a station yourself." } else { "$who, so this is the last list we got." }
+        s.tell(if s.listed.is_empty() { "$who. Press a to add a station yourself." } else { "$who, so this is the last list we got." })
         return
     }
     let .Some(before) = s.before else { return }
@@ -84,7 +84,7 @@ priv fn Screen.sum_up(mut s: Screen) {
     let added = now.filter({ x => !before.contains(x) }).len()
     let gone = before.filter({ x => !now.contains(x) }).len()
     let change = if added + gone == 0 { "nothing changed" } else { "$added new, $gone gone" }
-    s.notice = "Refreshed: ${count_text(now.len())}, $change."
+    s.tell("Refreshed: ${count_text(now.len())}, $change.")
 }
 
 /// Asks stations what they play, and which encryption they need. `again` also asks

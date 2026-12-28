@@ -55,7 +55,10 @@ priv const SMALL_DOWN: [str; 1] = [
 
 /// How long the vampire takes to fly away, and the time between two frames.
 pub const FLIGHT: u32 = 72
-pub const FRAME_MS: i64 = 80
+
+/// How many frames of the vampire or the coffin fit between two moments.
+pub fn frame_since(at: u64, now: u64) -> u32 { ((now - std.num.min(at, now)) / (FRAME_MS * 1_000_000)).to_u32() }
+pub const FRAME_MS: u64 = 80
 
 @derive(Copy, Eq)
 priv enum Paint { Air, Blood, Drip, Cape, Face, Fang }

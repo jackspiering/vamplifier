@@ -1,7 +1,7 @@
 /// The texts that both the commands and the screen show.
 namespace vamplifier.app
 
-pub const VERSION: str = "0.11.0"
+pub const VERSION: str = "0.12.0"
 
 pub fn status_text(s: vamplifier.radio.State) -> str {
     match s {
@@ -56,8 +56,7 @@ pub fn resampled_text(f: flac.Format, on: vamplifier.radio.Playing) -> str {
 }
 
 priv fn resampled_reason(f: flac.Format, on: vamplifier.radio.Playing) -> str {
-    let system = if std.os.target() is .MacOs { "macOS" } else { "PipeWire" }
-    let kept = "$system keeps the output at ${vamplifier.radio.khz(on.rate ?? 0)}"
+    let kept = "your system keeps the output at that rate"
     if on.rates.is_empty() || on.rates.contains(f.sample_rate) { return kept }
     let most = on.rates[on.rates.len() - 1]
     if most < f.sample_rate { "this output can't play more than ${vamplifier.radio.khz(most)}" } else { "this output can't play ${vamplifier.radio.khz(f.sample_rate)}" }
@@ -90,7 +89,7 @@ pub fn format_text(f: flac.Format) -> str {
 /// How to let PipeWire follow the station. macOS needs no such setting.
 pub fn resampled_help() -> Vec<str> {
     if std.os.target() is .MacOs {
-        return ["Your sound output doesn't support the station's sample rate, so macOS", "converts the sound to a rate that it does support."]
+        return ["Your sound output doesn't run at the station's sample rate, so macOS", "converts the sound to the rate that it does run at."]
     }
     [
         "PipeWire uses 48 kHz for everything unless you allow more. Put this in",

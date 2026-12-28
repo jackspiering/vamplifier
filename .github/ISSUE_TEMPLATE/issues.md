@@ -23,10 +23,12 @@ Vamplifier writes down what goes wrong:
 - macOS: `~/Library/Logs/Vamplifier/vamplifier.log`
 - Linux: `~/.local/state/vamplifier/vamplifier.log`
 
+In the player, `5` and then `g` shows the end of it.
+
 Paste the last `start` line, which has your version and system, and everything after it:
 
 ```
-2026-12-28 22:10:31  INFO   start    Vamplifier 0.11.0 (83f21fc, 2026-12-28), Blood 0.0.25, macOS 27.2.1, terminal ghostty 1.3.1
+2026-12-28 22:10:31  INFO   start    Vamplifier 0.12.0 (83f21fc, 2026-12-28), Blood 0.0.25, macOS 27.2.1, terminal ghostty 1.3.1
 2026-12-28 22:10:38  WARN   station  Crypt FM: the station doesn't answer [Timeout]
 2026-12-28 22:11:02  ERROR  station  Crypt FM: gave up, because the station doesn't answer
 ```

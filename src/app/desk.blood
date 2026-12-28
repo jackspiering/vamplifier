@@ -18,6 +18,8 @@ pub enum Msg {
     Toggle
     /// A click on the coffin.
     Knock
+    /// A click on the button that shows or hides the log.
+    ShowLog
     /// Time for the next frame of an animation.
     Beat
     /// A click on a tab.
