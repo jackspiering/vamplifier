@@ -143,7 +143,7 @@ Maxxima was only checked with `curl` and `openssl`, which showed that it accepts
 | 16-bit / 44.1 kHz | 48 kHz, switching turned off | 0%, because it was resampled |
 
 - **Test length:** each run compared 8 to 10 seconds at 100% volume.
-- **Glitches:** the first run had five gaps of 11 to 30 ms at the two high rates. The second run, with the same player, had none. macOS reported an overload while its own `afplay` played at 192 kHz, so the virtual machine is the likely cause, but that isn't proven.
+- **Glitches:** the first run had five gaps of 11 to 30 ms at the two high rates. The second run, with the same player, had none. In those gaps the sound was missing, not late, and the player never ran out of audio. macOS also reported an overload while its own `afplay` played at 192 kHz. That points to the virtual machine or the recorder, but it isn't proven.
 - **Sample rate:** Vamplifier switched the output to the station's rate each time and put the old rate back afterwards. macOS reports the real rate, so showing resampling works.
 - **For v1:** put the old rate back after Ctrl-C too, and handle the output changing while a station plays, for example when headphones are plugged in.
 - **Requirements:** macOS 15 or newer on Apple Silicon.
@@ -152,6 +152,7 @@ Maxxima was only checked with `curl` and `openssl`, which showed that it accepts
 
 - [x] Sound output from Blood on macOS
 - [ ] macOS sound output on a real Mac's speakers
+- [ ] Playing for longer than 15 seconds and through a change of format, on both systems
 - [x] Sound output from Blood on Linux, through PipeWire's PulseAudio socket
 - [ ] Linux sound output on a real sound card, including whether PipeWire reports its sample rate correctly
 - [x] Unpacking a live Ogg stream, including track changes
