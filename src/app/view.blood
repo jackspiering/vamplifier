@@ -1,18 +1,22 @@
 /// Draws the full-screen player.
 namespace vamplifier.app
 
-priv const RED: u32 = 0xe0283a
-priv const DARK: u32 = 0x5c0f18
 /// Narrower than this, the panel moves below the list.
 pub const WIDE: u16 = 84
 priv const PANEL: u16 = 38
 priv const PANEL_ROWS: u16 = 11
-priv const BAR_ROWS: u64 = 5
+/// The top one is for the peaks.
+priv const BAR_ROWS: u64 = 6
 
-priv fn red() -> tui.Color { tui.Color.hex(RED) }
+/// Bone on Night, unless the options say something else.
+priv fn painted(o: tui.TextOptions) -> tui.TextOptions {
+    let foreground = if o.foreground.is_default() { bone() } else { o.foreground }
+    let background = if o.background.is_default() { night() } else { o.background }
+    tui.TextOptions { foreground, background, ..o }
+}
 
 priv fn line(mut v: tui.View<Msg>, text: str, options: tui.TextOptions = tui.TextOptions {}) {
-    v.text_untrusted(text, tui.TextOptions { width: .Fill, ..options })
+    v.text_untrusted(text, painted(tui.TextOptions { width: .Fill, ..options }))
 }
 
 /// `now` is on the scale of `Clock.now`, for the sleep timer and the bat.
@@ -23,7 +27,7 @@ pub fn draw(mut s: Screen, mut v: tui.View<Msg>, now: u64) {
     let rows = if v.height() > around { (v.height() - around).to_u64() } else { 1 }
     s.rows = rows
     s.cursor.clamp(s.shown.len(), rows)
-    v.col(tui.Box { width: .Fill, height: .Fill, padding: tui.Insets.x(1) }) { mut v =>
+    v.col(tui.Box { width: .Fill, height: .Fill, padding: tui.Insets.x(1), background: night() }) { mut v =>
         header(s, mut v)
         if wide {
             v.row(tui.Box { width: .Fill, height: .Fixed(rows.to_u16()), gap: 3 }) { mut v =>
@@ -37,7 +41,7 @@ pub fn draw(mut s: Screen, mut v: tui.View<Msg>, now: u64) {
                 panel(s, mut v, now, PANEL_ROWS.to_u64() - 1)
             }
         }
-        line(mut v, note(s), tui.TextOptions { foreground: red() })
+        line(mut v, note(s), tui.TextOptions { foreground: yellow() })
         line(mut v, keys(s, v.width()), tui.TextOptions { dim: true })
     }
     if s.mode is .Add { add_box(s, mut v) }
@@ -46,7 +50,7 @@ pub fn draw(mut s: Screen, mut v: tui.View<Msg>, now: u64) {
 
 priv fn header(s: Screen, mut v: tui.View<Msg>) {
     v.row(tui.Box { width: .Fill, height: .Fixed(1), gap: 2 }) { mut v =>
-        v.text("VAMPLIFIER", tui.TextOptions { foreground: red(), bold: true })
+        v.text("VAMPLIFIER", painted(tui.TextOptions { foreground: blood(), bold: true }))
         tab(s, mut v, .Stations, "Stations")
         tab(s, mut v, .Favourites, "Favourites")
         tab(s, mut v, .History, "History")
@@ -58,7 +62,7 @@ priv fn header(s: Screen, mut v: tui.View<Msg>) {
 }
 
 priv fn tab(s: Screen, mut v: tui.View<Msg>, t: Tab, label: str) {
-    v.box_keyed(label, tui.Box { height: .Fixed(1) }) { mut v => v.text(label, tui.TextOptions { underline: s.tab == t, dim: s.tab != t }) }
+    v.box_keyed(label, tui.Box { height: .Fixed(1) }) { mut v => v.text(label, painted(tui.TextOptions { underline: s.tab == t, dim: s.tab != t })) }
     v.on_click(.Show(t))
 }
 
@@ -81,9 +85,8 @@ priv fn list(s: Screen, mut v: tui.View<Msg>, rows: u64) {
     for i in first..end {
         let at = s.shown[i]
         let here = i == s.cursor.selected
-        let background = if here { tui.Color.hex(DARK) } else { tui.Color.default() }
-        let foreground = if here { tui.Color.hex(0xffffff) } else { tui.Color.default() }
-        let look = tui.TextOptions { background, foreground }
+        let background = if here { blood() } else { night() }
+        let look = tui.TextOptions { background, foreground: bone() }
         v.indexed(i) { mut v =>
             v.row_keyed("row", tui.Box { width: .Fill, height: .Fixed(1), background, gap: 1 }) { mut v =>
                 if s.tab is .History {
@@ -94,7 +97,8 @@ priv fn list(s: Screen, mut v: tui.View<Msg>, rows: u64) {
                     let x = stations[at]
                     let on = s.station is .Some(p) && p.url == x.url && s.is_busy()
                     let mark = if on { ">" } else if s.dead.contains(x.url) { "x" } else if s.is_favourite(x) { "*" } else { " " }
-                    v.text(mark, tui.TextOptions { foreground: if here { foreground } else { red() }, background })
+                    let ink = if here { bone() } else if on { green() } else { blood() }
+                    v.text(mark, tui.TextOptions { foreground: ink, background, bold: true })
                     line(mut v, x.name, tui.TextOptions { bold: on, dim: !on && !here && s.dead.contains(x.url), ..look })
                     if x.quality is .Some(q) { v.text(q.label(), tui.TextOptions { dim: !here, ..look }) }
                 }
@@ -110,28 +114,28 @@ priv fn panel(s: Screen, mut v: tui.View<Msg>, now: u64, rows: u64) {
     let name = if s.station is .Some(x) { x.name.clone() } else { "Nothing on" }
     line(mut v, name, tui.TextOptions { bold: true })
     let quiet = s.state is .Playing || s.state is .Idle
-    line(mut v, "${status_text(s.state)}${pad(status_reason(s.state))}", tui.TextOptions { foreground: if quiet { tui.Color.default() } else { red() } })
+    line(mut v, "${status_text(s.state)}${pad(status_reason(s.state))}", tui.TextOptions { foreground: if quiet { bone() } else { blood() } })
     line(mut v, s.track.artist)
     line(mut v, s.track.title)
     line(mut v, sound_text(s), tui.TextOptions { dim: true })
     line(mut v, volume_text(s))
     if s.format is .Some(f) && is_resampled(f, s.output_rate) {
-        line(mut v, "${resampled_text(s.output_rate ?? 0)} (? tells why)", tui.TextOptions { foreground: red() })
+        line(mut v, "${resampled_text(s.output_rate ?? 0)} (? tells why)", tui.TextOptions { foreground: yellow() })
         used += 1
     }
     if s.sleep_at is .Some(at) {
-        line(mut v, sleep_text(at, now), tui.TextOptions { foreground: red() })
+        line(mut v, sleep_text(at, now), tui.TextOptions { foreground: blood() })
         used += 1
     }
     if s.slow {
-        line(mut v, "Too little blood: the station is slow", tui.TextOptions { foreground: red() })
+        line(mut v, "Too little blood: the station is slow", tui.TextOptions { foreground: yellow() })
         used += 1
     }
     if !s.settings.animate || rows < used + 2 { return }
     line(mut v, "")
-    line(mut v, bat(s, now), tui.TextOptions { dim: !(s.state is .Playing) })
+    bat(s, mut v, now)
     let left = std.num.min(rows - used - 2, BAR_ROWS)
-    for i in 0..left { line(mut v, bars(s.levels, left - 1 - i, left), tui.TextOptions { foreground: red() }) }
+    for i in 0..left { bars(s, mut v, left - 1 - i, left) }
 }
 
 priv fn pad(why: str) -> str { if why.is_empty() { "" } else { " $why" } }
@@ -153,22 +157,49 @@ pub fn sleep_text(at: u64, now: u64) -> str {
     if left < 60 { "Bleeding out in $left s" } else { "Bleeding out in ${(left + 59) / 60} min" }
 }
 
-/// Hangs asleep until the music starts.
-priv fn bat(s: Screen, now: u64) -> str {
-    if !(s.state is .Playing) { return "\\/(-.-)\\/ z z z" }
-    if (now / 250_000_000) % 2 == 0 { "/|\\ ^(o.o)^ /|\\" } else { "\\|/ ^(o.o)^ \\|/" }
+priv fn ink(mut v: tui.View<Msg>, text: str, foreground: tui.Color) { v.span(text, tui.Style { foreground, background: night() }) }
+
+/// Hangs asleep until the music starts, and then flaps its wings.
+priv fn bat(s: Screen, mut v: tui.View<Msg>, now: u64) {
+    v.rich(painted(tui.TextOptions { width: .Fill })) { mut v =>
+        if !(s.state is .Playing) {
+            ink(mut v, "\\/(-.-)\\/", purple())
+            ink(mut v, " z z z", lavender())
+            return
+        }
+        let up = (now / 250_000_000) % 2 == 0
+        wing(mut v, up)
+        ink(mut v, " ^(", purple())
+        ink(mut v, "o.o", lavender())
+        ink(mut v, ")^ ", purple())
+        wing(mut v, up)
+    }
 }
 
-/// One row of the sound bars. Row 0 is the lowest.
-priv fn bars(levels: [u8; 12], row: u64, rows: u64) -> str {
+priv fn wing(mut v: tui.View<Msg>, up: bool) {
+    ink(mut v, if up { "/" } else { "\\" }, purple())
+    ink(mut v, "|", green())
+    ink(mut v, if up { "\\" } else { "/" }, purple())
+}
+
+/// One row of the sound bars. Row 0 is the lowest. A peak lies on top of its bar
+/// and comes down slowly, so it needs a row above the highest bar.
+priv fn bars(s: Screen, mut v: tui.View<Msg>, row: u64, rows: u64) {
     let steps = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
-    let out = ""
-    for l in levels {
-        let height = l.to_u64() * rows * 8 / 100
-        let here = if height > row * 8 { std.num.min(height - row * 8, 8) } else { 0 }
-        out = "$out${steps[here]}${steps[here]} "
+    let has_peaks = rows >= 4
+    let most = (if has_peaks { rows - 1 } else { rows }) * 8
+    v.rich(painted(tui.TextOptions { width: .Fill })) { mut v =>
+        for i in 0..12u64 {
+            let height = s.levels[i].to_u64() * most / 100
+            let peak = s.peaks[i].to_u64() * most / 100
+            if has_peaks && peak > 0 && row == (peak + 7) / 8 {
+                ink(mut v, "▁▁ ", yellow())
+                continue
+            }
+            let here = if height > row * 8 { std.num.min(height - row * 8, 8) } else { 0 }
+            ink(mut v, "${steps[here]}${steps[here]} ", blood())
+        }
     }
-    out
 }
 
 priv fn note(s: Screen) -> str {
@@ -188,7 +219,7 @@ priv fn keys(s: Screen, width: u16) -> str {
 }
 
 priv fn add_box(s: Screen, mut v: tui.View<Msg>) {
-    v.overlay("add", tui.Overlay { width: .Percent(80), max_width: 70, border: .Rounded, border_color: red(), padding: tui.Insets.xy(1, 0) }) { mut v =>
+    v.overlay("add", tui.Overlay { width: .Percent(80), max_width: 70, border: .Rounded, border_color: blood(), background: night(), padding: tui.Insets.xy(1, 0) }) { mut v =>
         line(mut v, "Address of a FLAC stream or an M3U playlist:")
         line(mut v, "${s.address}_", tui.TextOptions { bold: true, cut: .Left })
     }
@@ -210,7 +241,7 @@ priv const KEYS: [str; 12] = [
 ]
 
 priv fn help_box(s: Screen, mut v: tui.View<Msg>) {
-    v.overlay("help", tui.Overlay { width: .Percent(90), max_width: 80, border: .Rounded, border_color: red(), padding: tui.Insets.xy(1, 0) }) { mut v =>
+    v.overlay("help", tui.Overlay { width: .Percent(90), max_width: 80, border: .Rounded, border_color: blood(), background: night(), padding: tui.Insets.xy(1, 0) }) { mut v =>
         for k in KEYS { line(mut v, k) }
         if s.format is .Some(f) && is_resampled(f, s.output_rate) {
             line(mut v, "")

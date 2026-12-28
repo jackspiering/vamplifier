@@ -187,6 +187,35 @@ test "wide: the list and the panel side by side" {
     assert !text.contains("Resampled")
 }
 
+test "a peak stays above its bar and comes down slowly" {
+    let s = fresh()
+    playing(mut s)
+    let _ = hear(mut s, .Levels([100; 12]))
+    for _ in 0..10u32 { let _ = hear(mut s, .Levels([0; 12])) }
+    assert s.levels[0] == 30
+    assert s.peaks[0] == 80
+    // Five rows for the bars: the peak lies on top of the fourth, with air below it.
+    let lines = look(mut s, 100, 24).split("\n")
+    let at: u64 = 0
+    while at + 5 < lines.len() && !lines[at].contains("▁▁ ▁▁") { at += 1 }
+    assert !lines[at + 1].contains("█")
+    assert lines[at + 4].contains("██ ██")
+    let _ = hear(mut s, .State(.Idle))
+    assert s.peaks == [0; 12]
+}
+
+test "the whole screen has the Night background, for yellow and lavender" {
+    let s = fresh()
+    playing(mut s)
+    let app = tui.TestApp.new<Msg>(100, 24)
+    let _ = app.draw({ mut v => draw(mut s, mut v, 0) })
+    let ansi = app.ansi_str()
+    assert ansi.contains("48;2;20;11;16")
+    assert ansi.contains("38;2;246;239;230")
+    // No cell falls back to the terminal's own background.
+    assert !ansi.contains("\x1b[49m") && !ansi.contains(";49m") && !ansi.contains(";49;")
+}
+
 test "narrow: the panel below the list" {
     let s = fresh()
     playing(mut s)

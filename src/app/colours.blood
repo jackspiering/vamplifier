@@ -1,0 +1,11 @@
+/// Vamplifier's colours, as docs/colours.md describes them. The player always
+/// paints a Night background, because yellow and lavender need a dark one.
+namespace vamplifier.app
+
+pub fn blood() -> tui.Color { tui.Color.hex(0xdc1f3a) }
+pub fn purple() -> tui.Color { tui.Color.hex(0x9355c8) }
+pub fn lavender() -> tui.Color { tui.Color.hex(0xd4abe9) }
+pub fn green() -> tui.Color { tui.Color.hex(0x289a4e) }
+pub fn yellow() -> tui.Color { tui.Color.hex(0xfbdf3e) }
+pub fn night() -> tui.Color { tui.Color.hex(0x140b10) }
+pub fn bone() -> tui.Color { tui.Color.hex(0xf6efe6) }

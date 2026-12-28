@@ -59,6 +59,8 @@ pub struct Screen {
     pub output_rate: Option<u32> = .None
     pub track: vamplifier.radio.Track = vamplifier.radio.Track {}
     pub levels: [u8; 12] = [0; 12]
+    /// Where each level was at its highest, on its way down.
+    pub peaks: [u8; 12] = [0; 12]
     pub slow: bool = false
     pub sleep_at: Option<u64> = .None
     pub sleep_minutes: u32 = 0
@@ -229,7 +231,7 @@ priv fn Screen.follow(mut s: Screen, move u: vamplifier.radio.Update, now: i64) 
         .State(x) => {
             if x is .Failed(why) && s.station is .Some(st) { s.dead.insert(st.url.clone(), why.clone()) }
             s.state = x
-            if !(s.state is .Playing) { s.levels = [0; 12] }
+            if !(s.state is .Playing) { s.clear_levels() }
         }
         .Format(f) => s.format = .Some(f),
         .Output(name, rate) => {
@@ -242,8 +244,11 @@ priv fn Screen.follow(mut s: Screen, move u: vamplifier.radio.Update, now: i64) 
             if !t.is_empty() { return [.Remember(Played { at: now, station: st.name.clone(), track: t })] }
         }
         .Levels(l) => {
-            // Fall slowly, so the eye can follow.
-            for i in 0..12u64 { s.levels[i] = std.num.max(l[i], s.levels[i] - std.num.min(s.levels[i], 7)) }
+            // Fall slowly, so the eye can follow. The peaks fall slower still.
+            for i in 0..12u64 {
+                s.levels[i] = std.num.max(l[i], s.levels[i] - std.num.min(s.levels[i], 7))
+                s.peaks[i] = std.num.max(l[i], s.peaks[i] - std.num.min(s.peaks[i], 2))
+            }
         }
         .TooSlow => s.slow = true,
         .Sleep(at) => {
@@ -252,6 +257,11 @@ priv fn Screen.follow(mut s: Screen, move u: vamplifier.radio.Update, now: i64) 
         }
     }
     []
+}
+
+priv fn Screen.clear_levels(mut s: Screen) {
+    s.levels = [0; 12]
+    s.peaks = [0; 12]
 }
 
 // ---- Keys ----
@@ -388,7 +398,7 @@ priv fn Screen.key_in_list(mut s: Screen, ev: terminal.Event) -> Vec<Act> {
     }
     if hit(ev, 'b') {
         s.settings.animate = !s.settings.animate
-        s.levels = [0; 12]
+        s.clear_levels()
         return [.SaveSettings]
     }
     if hit(ev, 'h') {
