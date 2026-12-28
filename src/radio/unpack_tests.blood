@@ -1,0 +1,46 @@
+namespace vamplifier.radio
+
+/// What comes out when `stream` arrives in these pieces, as text.
+priv fn unpacked(stream: [u8], cuts: [u64]) -> Vec<str> fails { NotFlac } {
+    let u = Unpacker.new()
+    let items: Vec<Item> = []
+    let at: u64 = 0
+    for to in cuts {
+        u.feed(stream[at..to], mut items)?
+        at = to
+    }
+    u.feed(stream[at..], mut items)?
+    items.map { i => match i {
+        .Header(h) => "header $h",
+        .Frame(f) => "frame $f",
+        .Track(t) => "track ${t.label()}",
+    } }
+}
+
+test "nothing gets lost, wherever the network cuts the stream" {
+    let sound = music(PLAIN, 1200, 1)
+    let songs = song(PLAIN, sound, 7, "Bauhaus", "Dark Entries")?
+    songs.push_bytes(song(PLAIN, sound, 8, "Type O Negative", "Suspended in Dusk")?)
+    let whole = unpacked(songs, [])?
+    let headers = whole.filter { x => x.starts_with("header") }
+    let frames = whole.filter { x => x.starts_with("frame") }
+    assert headers.len() == 2
+    assert frames.len() >= 4
+    // Around the start of every page, which is where it matters.
+    let at: u64 = 0
+    while at < songs.len() {
+        for cut in at..std.num.min(at + 100, songs.len()) { assert unpacked(songs, [cut])? == whole }
+        at = songs.view_of().find(at + 4, songs.len(), b"OggS")
+        if at < songs.len() { for back in 1..4u64 { assert unpacked(songs, [at - back])? == whole } }
+    }
+    // And in many small pieces.
+    for step in [1u64, 2, 3, 5, 7, 64, 1000] {
+        let cuts: Vec<u64> = []
+        let to = step
+        while to < songs.len() {
+            cuts.push(to)
+            to += step
+        }
+        assert unpacked(songs, cuts)? == whole
+    }
+}

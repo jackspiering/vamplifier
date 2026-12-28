@@ -55,6 +55,8 @@ pub fn OggDemuxer.feed(mut d: OggDemuxer, chunk: [u8], mut out: Vec<OggPacket>) 
     while true {
         let have = d.rx.len()
         let start = d.rx.view_of().find(at, have, b"OggS")
+        // Nothing here, but the next piece may begin in the middle of those letters.
+        if start == have { start = std.num.max(at, std.num.max(have, 3) - 3) }
         d.skipped += start - at
         at = start
         if have - at < 27 { break }
