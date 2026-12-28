@@ -2,8 +2,13 @@
 Package {
     name: "spike"
     version: "0.0.1"
-    entry: "spike.main"
+    // Only this program may use raw pointers, which macOS's audio buffers need.
+    entry: "spike.mac_sound.main"
     toolchain: "0.0.25"
+    ffi: Ffi {
+        symbols: ["AudioQueue*", "AudioObject*", "dispatch_*", "memcpy", "vamplifier_*"]
+        macos: Link { frameworks: ["AudioToolbox", "CoreAudio"] }
+    }
     deps: [
         Dep { name: "flac", source: .Blood }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

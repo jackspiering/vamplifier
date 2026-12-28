@@ -1,4 +1,4 @@
-"""compare.py SENT HEARD RATE BITS: is every sample we sent in the recording, in order?
+"""compare.py SENT HEARD RATE BITS [HEARD_BITS]: is every sample we sent in the recording, in order?
 
 Walks through the sent audio in 10 ms blocks. Each block must follow directly
 after the previous one in the recording. If it doesn't, look for it further on.
@@ -8,6 +8,10 @@ import sys
 sent = open(sys.argv[1], "rb").read()
 heard = open(sys.argv[2], "rb").read()
 rate, bits = int(sys.argv[3]), int(sys.argv[4])
+if len(sys.argv) > 5 and sys.argv[5] == "24" and bits == 16:
+    wide = bytearray(len(sent) // 2 * 3)  # the same samples, written as 24-bit
+    wide[1::3], wide[2::3] = sent[0::2], sent[1::2]
+    sent, bits = bytes(wide), 24
 block = bits // 8 * 2 * (rate // 100)
 
 

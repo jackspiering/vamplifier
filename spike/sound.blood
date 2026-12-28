@@ -2,13 +2,13 @@
 /// PulseAudio, and can save exactly the samples it sent.
 namespace spike.sound
 
-priv enum Event {
+pub enum Event {
     Format(flac.Format)
     Pcm(Vec<u8>)
     Note(str)
 }
 
-priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+pub fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
 
 /// Decodes a frame and queues its samples. Returns false once nobody listens.
 priv fn queue(mut decoders: Vec<flac.Decoder>, frame: [u8], out: std.sync.Channel<Event>) -> bool {
@@ -36,7 +36,7 @@ priv fn begin(mut decoders: Vec<flac.Decoder>, info: [u8], out: std.sync.Channel
 }
 
 /// Downloads and decodes until `seconds` have passed, then closes the queue.
-priv fn produce(url: str, seconds: u64, out: std.sync.Channel<Event>)
+pub fn produce(url: str, seconds: u64, out: std.sync.Channel<Event>)
     needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.sys.Stdio } {
     let done = try pull(url, seconds, out)
     if done is .Err(e) { let _ = out.send(.Note("stream stopped: ${e.why}")) }
@@ -107,7 +107,7 @@ priv fn pump(mut stream: http.HttpStream, seconds: u64, out: std.sync.Channel<Ev
 
 /// How much sound to collect before playing. Many stations send exactly at
 /// playing speed, so without this every small hiccup is audible.
-priv const CUSHION_MS: u64 = 2000
+pub const CUSHION_MS: u64 = 2000
 
 /// Plays everything from the queue. Opens a new stream only when the format changes.
 priv fn consume(mut c: spike.pulse.Client, url: str, events: std.sync.Channel<Event>, keep: bool, mut raw: std.bytes.Bytes)

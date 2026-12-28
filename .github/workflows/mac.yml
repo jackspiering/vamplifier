@@ -1,0 +1,78 @@
+# Builds the sound experiment for macOS and checks it against a virtual output.
+name: Mac
+
+on:
+  push:
+    paths: ["spike/**", ".github/workflows/mac.yml"]
+
+permissions:
+  contents: read
+
+# macOS minutes are expensive on a private repo, so drop outdated runs.
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD: 0.0.25
+  BLOOD_SHA256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+
+jobs:
+  sound:
+    runs-on: macos-15
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: spike
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Blood
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/blood.tgz" "https://github.com/anomalyco/blood/releases/download/v$BLOOD/blood-$BLOOD-macos-arm64.tar.gz"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tgz" | shasum -a 256 -c
+          mkdir -p "$HOME/.blood/toolchains/v$BLOOD"
+          tar -xzf "$RUNNER_TEMP/blood.tgz" -C "$HOME/.blood/toolchains/v$BLOOD"
+          echo "$HOME/.blood/toolchains/v$BLOOD" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: |
+          blood --version
+          mkdir -p "$RUNNER_TEMP/out"
+          blood build spike.mac_sound.main -o "$RUNNER_TEMP/out/vamplifier-sound"
+          blood build spike.main -o "$RUNNER_TEMP/stream"
+          clang -O2 -Wall -Wextra -framework CoreAudio -framework CoreFoundation mac-audio.c -o "$RUNNER_TEMP/mac-audio"
+          otool -l "$RUNNER_TEMP/out/vamplifier-sound" | grep -A4 LC_BUILD_VERSION
+          tar -czf "$RUNNER_TEMP/vamplifier-sound.tgz" -C "$RUNNER_TEMP/out" vamplifier-sound
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vamplifier-sound
+          path: ${{ runner.temp }}/vamplifier-sound.tgz
+          retention-days: 14
+
+      - name: Stream without sound
+        run: '"$RUNNER_TEMP/stream" https://stream.radio-calico.com/calico 5'
+
+      - name: Set up a virtual output
+        run: |
+          brew install --quiet blackhole-2ch
+          sleep 2
+          "$RUNNER_TEMP/mac-audio" use "BlackHole 2ch"
+
+      - name: Compare what goes in with what comes out
+        run: |
+          t() { ./test-mac-sound.sh "$RUNNER_TEMP/mac-audio" "$@" || failed=1; echo; }
+          player=$RUNNER_TEMP/out/vamplifier-sound
+          jb=https://mediacp.jb-radio.net:8001/flac
+          t control
+          t "$player" $jb 44100 16 8 48000
+          t "$player" https://stream.radio-calico.com/calico 48000 24 8 44100
+          t "$player" https://stream.radioclub80.cl:8032/stream.euro80flac 96000 24 8 48000
+          t "$player" https://stream.radioclub80.cl:8022/retro80.flac 192000 24 8 48000
+          KEEP_RATE=1 t "$player" $jb 44100 16 8 48000
+          exit "${failed-0}"
