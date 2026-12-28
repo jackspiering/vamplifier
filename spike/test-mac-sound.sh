@@ -5,7 +5,7 @@
 # same output and its sample rate.
 #
 # usage: test-mac-sound.sh AUDIO_HELPER PLAYER URL RATE BITS SECONDS START_RATE
-#        test-mac-sound.sh AUDIO_HELPER control
+#        test-mac-sound.sh AUDIO_HELPER control RATE
 #
 # START_RATE is what the output is set to beforehand, so the player has to change
 # it. `control` plays a known sound with macOS's own afplay instead, which shows
@@ -37,20 +37,21 @@ compare() { # RATE BITS
 }
 
 if [ "$2" = control ]; then
-  echo "== control: afplay, 24-bit / 48000 Hz"
-  "$audio" rate 48000
-  python3 -I - "$dir" <<'PY'
+  echo "== control: afplay, 24-bit / $3 Hz"
+  "$audio" rate "$3"
+  python3 -I - "$dir" "$3" <<'PY'
 import random, sys, wave
-data = random.Random(1).randbytes(48000 * 6 * 4)
+rate = int(sys.argv[2])
+data = random.Random(1).randbytes(rate * 6 * 8)
 data = bytes(b if i % 3 != 2 else (b // 8 - 16) & 255 for i, b in enumerate(data))  # not too loud
 open(sys.argv[1] + "/sent.raw", "wb").write(data)
 with wave.open(sys.argv[1] + "/sent.wav", "wb") as w:
-    w.setparams((2, 3, 48000, 0, "NONE", ""))
+    w.setparams((2, 3, rate, 0, "NONE", ""))
     w.writeframes(data)
 PY
   record
   afplay "$dir/sent.wav"
-  compare 48000 24
+  compare "$3" 24
   exit
 fi
 

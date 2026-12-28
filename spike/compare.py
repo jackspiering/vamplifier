@@ -41,14 +41,14 @@ for at in range(0, len(sent) - block + 1, block):
         events[-1][2] = at + block
         continue
     if pos is not None:
-        events.append(["gap", at, hit - pos])
+        events.append(["gap", at, hit - pos, not heard[pos:hit].strip(b"\0")])
     same += block
     pos = hit + block
 
 total = len(sent) // block * block
 print(f"sent {ms(total):.0f} ms: {100 * same / max(1, total):.2f}% bit-identical, {ms(lost):.0f} ms not found")
-for kind, at, n in events[:12]:
+for kind, at, n, *silent in events[:12]:
     if kind == "lost":
         print(f"  {ms(at):.0f} ms: next {ms(n - at):.0f} ms not found")
     else:
-        print(f"  {ms(at):.0f} ms: {ms(n):.1f} ms of silence or other sound in between")
+        print(f"  {ms(at):.0f} ms: {ms(n):.1f} ms of {'silence' if silent[0] else 'other sound'} in between")

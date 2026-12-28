@@ -80,7 +80,8 @@ jobs:
           t() { ./test-mac-sound.sh "$RUNNER_TEMP/mac-audio" "$@" || failed=1; echo; }
           player=$RUNNER_TEMP/out/vamplifier-sound
           jb=https://mediacp.jb-radio.net:8001/flac
-          t control
+          t control 48000
+          t control 192000
           t "$player" $jb 44100 16 8 48000
           t "$player" https://stream.radio-calico.com/calico 48000 24 8 44100
           t "$player" https://stream.radioclub80.cl:8032/stream.euro80flac 96000 24 8 48000
