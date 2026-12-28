@@ -1,0 +1,195 @@
+/// Downloads and decodes one station, and keeps trying when the connection drops.
+namespace vamplifier.radio
+
+pub enum Piece {
+    Format(flac.Format)
+    /// Samples as the decoder gives them, and how many milliseconds they last.
+    Pcm(Vec<u8>)
+    Track(Track)
+    /// The connection is gone. Another attempt follows.
+    Down(str)
+    /// Trying again is no use.
+    Refused(str)
+}
+
+/// What the download and the player share.
+pub struct Queue {
+    pub pieces: std.sync.Channel<Piece>
+    /// Microseconds of sound waiting to be played.
+    pub waiting: std.sync.Atomic<u64>
+}
+
+pub struct Failure {
+    pub why: str
+    /// True when trying again is no use.
+    pub lasting: bool = false
+}
+
+/// Stop reading ahead with this much sound waiting. Stations then wait for us.
+priv const FULL_US: u64 = 20_000_000
+/// Without a single success, give up after this many tries.
+priv const TRIES: u32 = 4
+priv const LONGEST_PAUSE_S: u64 = 30
+
+/// Explains a failed connection in plain words.
+pub fn explain(e: http.ClientError) -> Failure {
+    match e {
+        .Request { kind, .. } => match kind {
+            .Tls { kind: tls, detail } => if detail.contains("code: 40") || detail.contains("code: 70") {
+                Failure { why: "this station needs a kind of encryption that Blood doesn't support yet", lasting: true }
+            } else if tls is .Expired {
+                Failure { why: "the station's security certificate has expired" }
+            } else {
+                Failure { why: "no secure connection: $detail" }
+            },
+            .PrivateAddress { addr, .. } => if addr == "0.0.0.0" || addr == "::" {
+                Failure { why: "your network blocks this station's address", lasting: true }
+            } else {
+                Failure { why: "this station's address is on a private network", lasting: true }
+            },
+            .Dns { .. } => Failure { why: "the station's address can't be found" },
+            .Timeout { .. } => Failure { why: "the station doesn't answer" },
+            .Connect { .. } => Failure { why: "the station can't be reached" },
+            .InvalidUrl { .. } => Failure { why: "this isn't a valid address", lasting: true },
+            _ => Failure { why: "the connection broke" },
+        },
+        .Response { .. } => Failure { why: "the station's answer makes no sense" },
+    }
+}
+
+priv fn refuse(status: u16) -> Failure {
+    if status == 404 {
+        Failure { why: "the station isn't on the air (404)" }
+    } else if status == 401 || status == 403 || status == 451 {
+        Failure { why: "the station doesn't let you in ($status). It may be limited to certain countries.", lasting: true }
+    } else {
+        Failure { why: "the station answered with error $status" }
+    }
+}
+
+/// Opens a station, following up to five redirects.
+pub fn open_station(station: Station) -> http.HttpStream from {}
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { Failure } {
+    let config = http.StreamConfig { allow_http: true, allow_private_ips: station.own }
+    let limits = http.ClientTimeout { connect_ms: 10_000, headers_ms: 15_000, total_ms: 0, idle_ms: 10_000 }
+    let target = station.url.clone()
+    for _ in 0..6u32 {
+        let plain = http.ClientRequest.get(target).with_timeout(limits)
+        let req = plain.with_header("Icy-MetaData", "1") catch { _ => fail Failure { why: "this isn't a valid address", lasting: true } }
+        let stream = http.HttpStream.open(req, config) catch { e => fail explain(e) }
+        if !stream.is_redirect() {
+            if stream.is_ok() { return move stream }
+            let status = stream.status()
+            http.HttpStream.close(move stream)
+            fail refuse(status)
+        }
+        let to = stream.header("location") ?? ""
+        http.HttpStream.close(move stream)
+        let base = http.parse_url(target) catch { http.BadUrl { .. } => fail Failure { why: "this isn't a valid address", lasting: true } }
+        let next = http.resolve_location(base, to) catch { _ => fail Failure { why: "the station sends us to an address that isn't valid" } }
+        target = http.url_text(next)
+    }
+    fail Failure { why: "the station keeps sending us elsewhere" }
+}
+
+/// Runs until the player closes the queue or the station can't be played.
+pub fn feed(station: Station, q: Queue)
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
+    let failures: u32 = 0
+    let ever = false
+    loop {
+        let played = false
+        let r = try visit(station, q, mut played)
+        if r is .Ok(_) { return } // the player has gone
+        let .Err(f) = r else { return }
+        if played {
+            ever = true
+            failures = 0
+        }
+        failures += 1
+        if f.lasting || (!ever && failures >= TRIES) {
+            let _ = q.pieces.send(.Refused(f.why.clone()))
+            return
+        }
+        if q.pieces.send(.Down(f.why.clone())).is_err() { return }
+        let pause = std.num.min(1u64 << std.num.min(failures - 1, 6).to_u64(), LONGEST_PAUSE_S)
+        if (try std.tasks.sleep(std.time.seconds(pause.to_i64()))) is .Err(_) { return }
+    }
+}
+
+/// One connection. Returns normally only when the player has gone.
+priv fn visit(station: Station, q: Queue, mut played: bool)
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } fails { Failure } {
+    let stream = open_station(station)?
+    let r = try listen(mut stream, q, mut played)
+    http.HttpStream.close(move stream)
+    if r is .Err(f) { fail Failure { why: f.why.clone(), lasting: f.lasting } }
+}
+
+priv fn listen(mut stream: http.HttpStream, q: Queue, mut played: bool)
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { Failure } {
+    let icy = IcyFilter.new(std.num.parse_u64(stream.header("icy-metaint") ?? "0") ?? 0)
+    let unpacker = Unpacker.new()
+    let decoder: Option<flac.Decoder> = .None
+    let format: Option<flac.Format> = .None
+    let sound = std.bytes.Bytes.new()
+    let items: Vec<Item> = []
+    let bad: u32 = 0
+    loop {
+        let got = stream.next_chunk() catch { e => {
+            let f = explain(e)
+            fail Failure { why: if f.why == "the station doesn't answer" { "the station went silent" } else { f.why } }
+        } }
+        let .Some(chunk) = got else { fail Failure { why: "the station ended the stream" } }
+        sound.clear()
+        if icy.feed(chunk, mut sound) is .Some(t) {
+            if q.pieces.send(.Track(t)).is_err() { return }
+        }
+        items.clear()
+        unpacker.feed(sound, mut items) catch { NotFlac { what } => fail Failure { why: "this station sends $what, not FLAC", lasting: true } }
+        for item in items {
+            match item {
+                .Header(info) => {
+                    let made = flac.Decoder.from_streaminfo(info) catch { _ => fail Failure { why: "the station sends FLAC that can't be read" } }
+                    let f = made.info().format
+                    if f.channels == 0 || f.channels > 2 {
+                        fail Failure { why: "this station sends ${f.channels} channels. Only mono and stereo work.", lasting: true }
+                    }
+                    if f.sample_rate == 0 { fail Failure { why: "the station sends FLAC that can't be read" } }
+                    decoder = .Some(made)
+                    format = .Some(f)
+                    if q.pieces.send(.Format(f)).is_err() { return }
+                }
+                .Track(t) => {
+                    if !t.is_empty() && q.pieces.send(.Track(t.clone())).is_err() { return }
+                }
+                .Frame(data) => {
+                    let .Some(d) = std.mem.replace(mut decoder, .None) else { continue }
+                    let r = try d.decode_frame(data)
+                    decoder = .Some(d)
+                    let .Ok(frame) = r else {
+                        // One damaged frame is a click. Many mean we lost our place.
+                        bad += 1
+                        if bad > 20 { fail Failure { why: "the sound arrives damaged" } }
+                        continue
+                    }
+                    bad = 0
+                    let .Some(f) = format else { continue }
+                    let us = duration_us(frame.pcm_le.len(), f)
+                    let _ = q.waiting.fetch_add(us, .AcqRel)
+                    played = true
+                    if q.pieces.send(.Pcm(frame.pcm_le)).is_err() { return }
+                }
+            }
+        }
+        while q.waiting.load(.Acquire) > FULL_US {
+            if (try std.tasks.sleep(std.time.millis(100))) is .Err(_) { return }
+        }
+    }
+}
+
+/// How long decoded samples last.
+pub fn duration_us(bytes: u64, f: flac.Format) -> u64 {
+    let frame = f.channels.to_u64() * ((f.bits_per_sample.to_u64() + 7) / 8)
+    bytes / frame * 1_000_000 / f.sample_rate.to_u64()
+}

@@ -1,0 +1,58 @@
+namespace vamplifier.radio
+
+priv fn tags(items: [str]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(3)
+    b.push_str("lib")
+    b.push_u32_le(items.len().to_u32())
+    for i in items {
+        b.push_u32_le(i.len().to_u32())
+        b.push_str(i)
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+test "tags give artist and title, whatever their case" {
+    let t = read_tags(tags(["album=X", "artist=Norah Jones", "Title=Take It = Back"]))
+    assert t.label() == "Norah Jones - Take It = Back"
+    assert read_tags(tags([])).is_empty()
+}
+
+test "cut-off tags don't trap" {
+    let whole = tags(["ARTIST=A", "TITLE=B"])
+    for n in 0..whole.len() { let _ = read_tags(whole.view_of()[..n]) }
+    assert read_tags([255, 255, 255, 255, 1]).is_empty()
+}
+
+test "ICY titles" {
+    assert read_icy("StreamTitle='AC/DC - It's a Long Way';StreamUrl='x';") == .Some(Track { artist: "AC/DC", title: "It's a Long Way" })
+    assert read_icy("StreamTitle='News';\0\0\0") == .Some(Track { title: "News" })
+    assert read_icy("StreamTitle='';") == .Some(Track {})
+    assert read_icy("StreamUrl='x';").is_none()
+}
+
+test "ICY metadata is taken out, however the chunks fall" {
+    let stream = std.bytes.Bytes.new()
+    stream.push_str("12345")
+    stream.push_byte(2)
+    stream.push_str("StreamTitle='A - B';")
+    for _ in 0..12u32 { stream.push_byte(0) }
+    stream.push_str("67890")
+    stream.push_byte(0)
+    stream.push_str("abcde")
+    let all = stream.view_of()
+    for step in 1..all.len() + 1 {
+        let f = IcyFilter.new(5)
+        let out = std.bytes.Bytes.new()
+        let seen: Option<Track> = .None
+        let at: u64 = 0
+        while at < all.len() {
+            let end = std.num.min(at + step, all.len())
+            let t = f.feed(all[at..end], mut out)
+            if t.is_some() { seen = t }
+            at = end
+        }
+        assert out.view_of().eq(b"1234567890abcde")
+        assert seen == .Some(Track { artist: "A", title: "B" })
+    }
+}

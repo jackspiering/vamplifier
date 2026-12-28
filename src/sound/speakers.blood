@@ -1,0 +1,201 @@
+/// The sound outputs behind `Speaker`: PipeWire or PulseAudio on Linux, and
+/// Audio Queue Services on macOS.
+///
+/// The connection opens when a station starts and is dropped when something goes
+/// wrong, so the next start gets a fresh one. The player is the only one using
+/// it. It takes the connection out of its slot, uses it and puts it back.
+namespace vamplifier
+
+pub linear struct PulseSlot { priv link: Option<vamplifier.pulse.Client> }
+
+pub fn PulseSlot.new() -> std.sync.Mutex<PulseSlot> { std.sync.Mutex.new(PulseSlot { link: .None }) }
+
+/// Where the sound server is, and the secret it may ask for.
+pub struct PulseAddress { path: str, cookie: Vec<u8> }
+
+priv fn closed() -> vamplifier.radio.SoundError { vamplifier.radio.SoundError { why: "the sound output isn't open" } }
+
+priv fn take_pulse(slot: std.sync.Mutex<PulseSlot>) -> Option<vamplifier.pulse.Client> {
+    slot.with { mut s => std.mem.replace(mut s.link, .None) }
+}
+
+/// Puts a connection back if what it just did worked, and hangs up if not.
+priv fn put_pulse(slot: std.sync.Mutex<PulseSlot>, move c: vamplifier.pulse.Client, r: Result<(), vamplifier.pulse.Error>)
+    needs { std.sys.Net, std.sys.Poll } fails { vamplifier.radio.SoundError } {
+    if r is .Err(e) {
+        let _ = vamplifier.pulse.Client.close(move c)
+        fail vamplifier.radio.SoundError { why: e.why.clone() }
+    }
+    let old = slot.with { mut s => std.mem.replace(mut s.link, .Some(move c)) }
+    if move old is .Some(o) { let _ = vamplifier.pulse.Client.close(move o) }
+}
+
+pub fn PulseAddress.find() -> PulseAddress needs { std.sys.Env, std.sys.Fs } {
+    PulseAddress { path: pulse_path(), cookie: pulse_cookie() }
+}
+
+priv fn pulse_path() -> str needs { std.sys.Env } {
+    let dir = std.sys.Env.var("PULSE_RUNTIME_PATH") ?? ""
+    if !dir.is_empty() { return "$dir/native" }
+    let run = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    "$run/pulse/native"
+}
+
+/// PulseAudio itself wants this file's contents. PipeWire doesn't check it.
+priv fn pulse_cookie() -> Vec<u8> needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? "$home/.config"
+    let r = try std.sys.Fs.read_regular_bounded("$config/pulse/cookie", 256)
+    match r { .Ok(b) => b.view_of().to_vec(), .Err(_) => [] }
+}
+
+/// Reads the rate of the one sound card that is playing. Several cards playing at
+/// once, or none that Linux knows of, gives no answer.
+priv fn card_rate() -> Option<u32> needs { std.sys.Fs } {
+    let found: Option<u32> = .None
+    for card in 0..8u32 {
+        for device in 0..12u32 {
+            let r = try std.sys.Fs.read_regular_bounded("/proc/asound/card$card/pcm${device}p/sub0/hw_params", 4096)
+            let .Ok(b) = r else { continue }
+            for line in std.text.from_utf8_lossy(b).split("\n") {
+                if !line.starts_with("rate: ") { continue }
+                let rate = std.num.parse_u64(line.split(" ")[1]) ?? 0
+                if found.is_some() || rate == 0 { return .None }
+                found = .Some(rate.to_u32())
+            }
+        }
+    }
+    found
+}
+
+pub layer vamplifier.radio.Speaker.Pulse(slot: std.sync.Mutex<PulseSlot>, address: PulseAddress): vamplifier.radio.Speaker
+    needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Fs } {
+    fn start(rate: u32, channels: u8) -> str fails { vamplifier.radio.SoundError } {
+        let c = match move take_pulse(slot) {
+            .Some(c) => move c,
+            .None => {
+                let made = try vamplifier.pulse.Client.open(address.path, address.cookie, "Vamplifier")
+                match move made {
+                    .Ok(c) => move c,
+                    .Err(e) => fail vamplifier.radio.SoundError { why: e.why.clone() }
+                }
+            }
+        }
+        let r = try {
+            c.stop()?
+            c.start(rate, channels, "Vamplifier")?
+        }
+        let name = c.sink.clone()
+        put_pulse(slot, move c, r)?
+        name
+    }
+    fn write(pcm: [u8]) fails { vamplifier.radio.SoundError } {
+        let .Some(c) = move take_pulse(slot) else { fail closed() }
+        let r = try c.write(pcm)
+        put_pulse(slot, move c, r)?
+    }
+    fn finish() fails { vamplifier.radio.SoundError } {
+        let .Some(c) = move take_pulse(slot) else { return }
+        let r = try {
+            c.drain()?
+            c.stop()?
+        }
+        put_pulse(slot, move c, r)?
+    }
+    fn stop() {
+        let .Some(c) = move take_pulse(slot) else { return }
+        let r = try c.stop()
+        let _ = try put_pulse(slot, move c, r)
+    }
+    fn release() {
+        let .Some(c) = move take_pulse(slot) else { return }
+        let _ = vamplifier.pulse.Client.close(move c)
+    }
+    fn output_rate() -> Option<u32> { card_rate() }
+}
+
+/// Hangs up if that hasn't happened yet.
+pub fn close_pulse(move slot: std.sync.Mutex<PulseSlot>) needs { std.sys.Net, std.sys.Poll } {
+    let PulseSlot { link } = std.sync.Mutex.into_inner(move slot)
+    if move link is .Some(c) { let _ = vamplifier.pulse.Client.close(move c) }
+}
+
+pub linear struct MacSlot { priv link: Option<vamplifier.mac.Client> }
+
+pub fn MacSlot.new() -> std.sync.Mutex<MacSlot> { std.sync.Mutex.new(MacSlot { link: .None }) }
+
+priv fn take_mac(slot: std.sync.Mutex<MacSlot>) -> Option<vamplifier.mac.Client> {
+    slot.with { mut s => std.mem.replace(mut s.link, .None) }
+}
+
+priv fn put_mac(slot: std.sync.Mutex<MacSlot>, move c: vamplifier.mac.Client, r: Result<(), vamplifier.mac.Error>)
+    needs { vamplifier.mac.Audio, vamplifier.mac.Bell, std.sys.Clock } fails { vamplifier.radio.SoundError } {
+    if r is .Err(e) {
+        let _ = vamplifier.mac.Client.close(move c)
+        fail vamplifier.radio.SoundError { why: e.why.clone() }
+    }
+    let old = slot.with { mut s => std.mem.replace(mut s.link, .Some(move c)) }
+    if move old is .Some(o) { let _ = vamplifier.mac.Client.close(move o) }
+}
+
+pub layer vamplifier.radio.Speaker.Mac(slot: std.sync.Mutex<MacSlot>): vamplifier.radio.Speaker
+    needs { vamplifier.mac.Audio, vamplifier.mac.Bell, std.sys.Clock, std.Unsafe } {
+    fn start(rate: u32, channels: u8) -> str fails { vamplifier.radio.SoundError } {
+        let held = take_mac(slot)
+        if held is .Some(c) && c.moved() {
+            // Another output now. Closing gives the old one its own rate back.
+            if move held is .Some(c) { let _ = vamplifier.mac.Client.close(move c) }
+            held = .None
+        }
+        let c = match move held {
+            .Some(c) => move c,
+            .None => {
+                let made = try vamplifier.mac.Client.open()
+                match move made {
+                    .Ok(c) => move c,
+                    .Err(e) => fail vamplifier.radio.SoundError { why: e.why.clone() }
+                }
+            }
+        }
+        c.stop()
+        let r = try c.start(rate, channels)
+        let name = c.output.clone()
+        put_mac(slot, move c, r)?
+        name
+    }
+    fn write(pcm: [u8]) fails { vamplifier.radio.SoundError } {
+        let .Some(c) = move take_mac(slot) else { fail closed() }
+        let r: Result<(), vamplifier.mac.Error> = if c.moved() {
+            .Err(vamplifier.mac.Error { why: "the output changed" })
+        } else {
+            try c.write(pcm)
+        }
+        put_mac(slot, move c, r)?
+    }
+    fn finish() fails { vamplifier.radio.SoundError } {
+        let .Some(c) = move take_mac(slot) else { return }
+        let r = try c.finish()
+        put_mac(slot, move c, r)?
+    }
+    fn stop() {
+        let .Some(c) = move take_mac(slot) else { return }
+        c.stop()
+        let _ = try put_mac(slot, move c, .Ok(()))
+    }
+    fn release() {
+        let .Some(c) = move take_mac(slot) else { return }
+        let _ = vamplifier.mac.Client.close(move c)
+    }
+    fn output_rate() -> Option<u32> {
+        let .Some(c) = move take_mac(slot) else { return .None }
+        let r = (try c.output_rate()).ok()
+        let _ = try put_mac(slot, move c, .Ok(()))
+        r
+    }
+}
+
+/// Hangs up if that hasn't happened yet.
+pub fn close_mac(move slot: std.sync.Mutex<MacSlot>) needs { vamplifier.mac.Audio, vamplifier.mac.Bell, std.sys.Clock } {
+    let MacSlot { link } = std.sync.Mutex.into_inner(move slot)
+    if move link is .Some(c) { let _ = vamplifier.mac.Client.close(move c) }
+}

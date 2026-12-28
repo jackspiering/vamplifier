@@ -1,0 +1,81 @@
+namespace vamplifier.radio
+
+test "widening keeps every value" {
+    let out: Vec<u8> = []
+    widen([0x34, 0x12, 0x00, 0x80, 0xff, 0xff], 16, mut out)
+    assert out == [0, 0x34, 0x12, 0, 0x00, 0x80, 0, 0xff, 0xff]
+    widen([1, 2, 3], 24, mut out)
+    assert out == [1, 2, 3]
+    // 20-bit samples come in three bytes, with the sign in the top four bits.
+    widen([0x01, 0x00, 0xf8], 20, mut out)
+    assert out == [0x10, 0x00, 0x80]
+    widen([9, 1, 2, 3], 32, mut out)
+    assert out == [1, 2, 3]
+}
+
+test "full volume doesn't touch the samples" {
+    let pcm: Vec<u8> = [1, 2, 3, 0xff, 0xff, 0xff, 0, 0, 0x80, 0xff, 0xff, 0x7f]
+    let before = pcm.clone()
+    scale(mut pcm, 2, loudness(100), loudness(100))
+    assert pcm == before
+}
+
+test "volume makes samples smaller, down to silence" {
+    let pcm: Vec<u8> = [0, 0, 0x40, 0, 0, 0xc0]
+    scale(mut pcm, 2, 0.5, 0.5)
+    assert pcm == [0, 0, 0x20, 0, 0, 0xe0]
+    scale(mut pcm, 2, 0.0, 0.0)
+    assert pcm == [0, 0, 0, 0, 0, 0]
+    // The most negative sample survives a volume just below full.
+    let low: Vec<u8> = [0, 0, 0x80]
+    scale(mut low, 1, 0.999999999, 0.999999999)
+    assert low == [0, 0, 0x80]
+}
+
+test "a volume change glides" {
+    let pcm: Vec<u8> = []
+    for _ in 0..100u32 {
+        pcm.push(0)
+        pcm.push(0)
+        pcm.push(0x40)
+    }
+    scale(mut pcm, 1, 0.0, 1.0)
+    let last: i32 = 0
+    for i in 0..100u64 {
+        let v = sample(pcm, i * 3)
+        assert v > last && v - last < 50000
+        last = v
+    }
+    assert last == 0x400000
+}
+
+test "loudness runs from nothing to exactly one" {
+    assert loudness(0) == 0.0 && loudness(100) == 1.0
+    for p in 1..101u8 { assert loudness(p) > loudness(p - 1) }
+}
+
+priv fn tone(hz: f64, rate: u32) -> Vec<u8> {
+    let pcm: Vec<u8> = []
+    for i in 0..1024u64 {
+        let v = ((6.283185307179586 * hz * i.to_f64() / rate.to_f64()).sin() * 8000000.0).to_i32().to_u32()
+        for _ in 0..2u32 {
+            pcm.push((v & 0xff).to_u8())
+            pcm.push(((v >> 8) & 0xff).to_u8())
+            pcm.push(((v >> 16) & 0xff).to_u8())
+        }
+    }
+    pcm
+}
+
+test "the bars follow the pitch" {
+    let m = Meter.new()
+    let quiet: Vec<u8> = Vec.filled(6144, 0)
+    assert m.read(quiet, 2, 48000) == [0; 12]
+    let cases: Vec<(f64, u64)> = [(100.0, 1), (1000.0, 6), (10000.0, 11)]
+    for (hz, band) in cases {
+        let levels = m.read(tone(hz, 48000), 2, 48000)
+        assert levels[band] >= 90
+        for b in 0..12u64 { if b + 2 < band || b > band + 2 { assert levels[b] < 40 } }
+    }
+    let _ = m.read([], 2, 44100)
+}

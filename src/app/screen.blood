@@ -1,0 +1,418 @@
+/// The full-screen player, without the drawing: what it shows and what each key
+/// does. It never touches files or the network itself. It returns `Act`s for that.
+namespace vamplifier.app
+
+@derive(Copy, Eq, Show)
+pub enum Tab { Stations, Favourites, History }
+
+@derive(Copy, Eq, Show)
+pub enum Filter { All, Bits24, HighRate }
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Browse, Search, Add, Help }
+
+/// Something for the outside world.
+@derive(Eq, Show)
+pub enum Act {
+    Play(vamplifier.radio.Station)
+    Stop
+    Volume(u8)
+    Sleep(u32)
+    SaveSettings
+    KeepPlaylist(str)
+    ToggleFavourite(vamplifier.radio.Station)
+    Remember(Played)
+    AddStations(Vec<vamplifier.radio.Station>)
+    RemoveStation(str)
+    Look(str)
+    Quit
+}
+
+pub struct Screen {
+    pub settings: Settings
+    pub own: Vec<vamplifier.radio.Station>
+    pub listed: Vec<vamplifier.radio.Station>
+    pub favourites: Vec<vamplifier.radio.Station>
+    pub history: Vec<Played>
+    /// The local time of each track in `history`.
+    pub clocks: Vec<str> = []
+
+    pub tab: Tab = .Stations
+    pub filter: Filter = .All
+    pub mode: Mode = .Browse
+    pub search: str = ""
+    pub address: str = ""
+    /// What the current tab shows: places in its list.
+    pub shown: Vec<u64> = []
+    pub cursor: tui.kit.TableState = tui.kit.TableState {}
+    /// How many rows fit. The drawing sets it.
+    pub rows: u64 = 20
+    /// Whether BitDial's list is on its way.
+    pub waiting: bool = true
+    /// A short message above the keys, until the next key.
+    pub notice: str = ""
+
+    pub station: Option<vamplifier.radio.Station> = .None
+    pub state: vamplifier.radio.State = .Idle
+    pub format: Option<flac.Format> = .None
+    pub output: str = ""
+    pub output_rate: Option<u32> = .None
+    pub track: vamplifier.radio.Track = vamplifier.radio.Track {}
+    pub levels: [u8; 12] = [0; 12]
+    pub slow: bool = false
+    pub sleep_at: Option<u64> = .None
+    pub sleep_minutes: u32 = 0
+    /// Why stations couldn't play, by address.
+    pub dead: Map<str, str> = Map.new<str, str>()
+}
+
+pub fn Screen.new(settings: Settings, own: Vec<vamplifier.radio.Station>, listed: Vec<vamplifier.radio.Station>,
+    favourites: Vec<vamplifier.radio.Station>) -> Screen {
+    let s = Screen { settings: settings.clone(), own: own.clone(), listed: listed.clone(), favourites: favourites.clone(), history: [] }
+    s.refresh(settings.last)
+    s
+}
+
+/// `clocks` holds the local time of each track.
+pub fn Screen.set_history(mut s: Screen, move history: Vec<Played>, move clocks: Vec<str>) {
+    s.history = history
+    s.clocks = clocks
+    if s.tab is .History { s.refresh("") }
+}
+
+// Rows are places in the lists, so look up the cursor's station before a list changes.
+
+pub fn Screen.set_own(mut s: Screen, move list: Vec<vamplifier.radio.Station>) {
+    let here = s.here()
+    s.own = list
+    s.refresh(here)
+}
+
+pub fn Screen.set_favourites(mut s: Screen, move list: Vec<vamplifier.radio.Station>) {
+    let here = s.here()
+    s.favourites = list
+    s.refresh(here)
+}
+
+priv fn Screen.set_listed(mut s: Screen, move list: Vec<vamplifier.radio.Station>) {
+    let here = if s.listed.is_empty() { s.settings.last.clone() } else { s.here() }
+    s.listed = list
+    s.refresh(here)
+}
+
+/// The address of the station under the cursor, or "".
+priv fn Screen.here(s: Screen) -> str { if s.selected() is .Some(x) { x.url } else { "" } }
+
+/// The stations of the current tab: your own first, then BitDial's.
+pub fn Screen.stations(s: Screen) -> Vec<vamplifier.radio.Station> {
+    if s.tab is .Favourites { return s.favourites.clone() }
+    let out = s.own.clone()
+    for x in s.listed {
+        if !s.own.any({ o => o.url == x.url }) { out.push(x.clone()) }
+    }
+    out
+}
+
+/// Works out again which rows match, and moves the cursor to the station `keep`.
+priv fn Screen.refresh(mut s: Screen, keep: str) {
+    s.shown.clear()
+    if s.tab is .History {
+        // The newest first.
+        for i in 0..s.history.len() {
+            let at = s.history.len() - 1 - i
+            if s.history[at].matches(s.search) { s.shown.push(at) }
+        }
+    } else {
+        let list = s.stations()
+        for i in 0..list.len() {
+            if list[i].matches(s.search) && s.filter.lets(list[i]) { s.shown.push(i) }
+        }
+    }
+    s.cursor.clamp(s.shown.len(), s.rows)
+    s.select(keep)
+}
+
+pub fn Played.matches(p: Played, search: str) -> bool {
+    let text = "${p.track.label()} ${p.station}".lower()
+    search.lower().split(" ").all { w => text.contains(w) }
+}
+
+pub fn Filter.lets(f: Filter, x: vamplifier.radio.Station) -> bool {
+    if f is .All { return true }
+    let .Some(q) = x.quality else { return false }
+    if f is .Bits24 { q.bits >= 24 } else { q.rate > 48000 }
+}
+
+pub fn Filter.label(f: Filter) -> str {
+    match f {
+        .All => "all",
+        .Bits24 => "24-bit",
+        .HighRate => "above 48 kHz",
+    }
+}
+
+/// Moves the cursor to a station, if it's there.
+priv fn Screen.select(mut s: Screen, url: str) {
+    if s.tab is .History || url.is_empty() { return }
+    let list = s.stations()
+    for i in 0..s.shown.len() {
+        if list[s.shown[i]].url == url {
+            s.cursor.select(i, s.shown.len(), s.rows)
+            return
+        }
+    }
+}
+
+/// The station under the cursor. In the history, the one that played the track.
+pub fn Screen.selected(s: Screen) -> Option<vamplifier.radio.Station> {
+    if s.cursor.selected >= s.shown.len() { return .None }
+    let at = s.shown[s.cursor.selected]
+    if s.tab is .History {
+        if at >= s.history.len() { return .None }
+        let name = s.history[at].station.clone()
+        for x in s.own { if x.name == name { return .Some(x.clone()) } }
+        for x in s.listed { if x.name == name { return .Some(x.clone()) } }
+        for x in s.favourites { if x.name == name { return .Some(x.clone()) } }
+        return .None
+    }
+    let list = s.stations()
+    if at < list.len() { .Some(list[at].clone()) } else { .None }
+}
+
+pub fn Screen.is_favourite(s: Screen, x: vamplifier.radio.Station) -> bool { s.favourites.any { f => f.url == x.url } }
+
+/// Whether a station is on, or on its way.
+pub fn Screen.is_busy(s: Screen) -> bool { !(s.state is .Idle || s.state is .Failed(_) || s.state is .Asleep) }
+
+// ---- News from the player and from errands ----
+
+pub fn Screen.hear(mut s: Screen, move m: Msg, now: i64) -> Vec<Act> {
+    match move m {
+        .Quit => return [.Quit],
+        .Listed(r) => match move r {
+            .Ok(text) => {
+                s.waiting = false
+                s.set_listed(vamplifier.radio.parse_m3u(text))
+                return [.KeepPlaylist(text)]
+            }
+            .Err(_) => {
+                s.waiting = false
+                s.notice = if s.listed.is_empty() { "$NO_BITDIAL. Press a to add a station yourself." } else { "$NO_BITDIAL, so this is the last list we got." }
+            }
+        },
+        .Found(r) => match move r {
+            .Ok(list) => return [.AddStations(list)],
+            .Err(why) => s.notice = "Can't add that: $why",
+        },
+        .Heard(u) => return s.follow(u, now),
+        .Row(i) => {
+            if i >= s.shown.len() { return [] }
+            if s.cursor.selected == i { return s.play_selected() }
+            s.cursor.select(i, s.shown.len(), s.rows)
+        }
+        .Show(tab) => s.show(tab),
+    }
+    []
+}
+
+priv fn Screen.follow(mut s: Screen, move u: vamplifier.radio.Update, now: i64) -> Vec<Act> {
+    match move u {
+        .Station(x) => {
+            let _ = s.dead.remove(x.url)
+            s.station = .Some(x)
+            s.format = .None
+            s.output = ""
+            s.output_rate = .None
+            s.track = vamplifier.radio.Track {}
+            s.slow = false
+        }
+        .State(x) => {
+            if x is .Failed(why) && s.station is .Some(st) { s.dead.insert(st.url.clone(), why.clone()) }
+            s.state = x
+            if !(s.state is .Playing) { s.levels = [0; 12] }
+        }
+        .Format(f) => s.format = .Some(f),
+        .Output(name, rate) => {
+            s.output = vamplifier.radio.clean(name)
+            s.output_rate = rate
+        }
+        .Track(t) => {
+            s.track = t.clone()
+            let .Some(st) = s.station else { return [] }
+            if !t.is_empty() { return [.Remember(Played { at: now, station: st.name.clone(), track: t })] }
+        }
+        .Levels(l) => {
+            // Fall slowly, so the eye can follow.
+            for i in 0..12u64 { s.levels[i] = std.num.max(l[i], s.levels[i] - std.num.min(s.levels[i], 7)) }
+        }
+        .TooSlow => s.slow = true,
+        .Sleep(at) => {
+            s.sleep_at = at
+            if at.is_none() { s.sleep_minutes = 0 }
+        }
+    }
+    []
+}
+
+// ---- Keys ----
+
+priv fn hit(ev: terminal.Event, code: u32) -> bool { tui.matches_chord(tui.chord(code, 0), ev) }
+
+priv fn ctrl(ev: terminal.Event, code: u32) -> bool { tui.matches_chord(tui.chord(code, terminal.MOD_CTRL), ev) }
+
+/// Handles a key, a paste or the mouse wheel. `rx` holds what was pasted.
+pub fn Screen.key(mut s: Screen, ev: terminal.Event, rx: [u8]) -> Vec<Act> {
+    if ctrl(ev, 'c') { return [.Quit] }
+    if ev is .Mouse { kind, .. } {
+        if kind == terminal.MOUSE_SCROLL_UP { let _ = s.cursor.move_by(-3, s.shown.len(), s.rows) }
+        if kind == terminal.MOUSE_SCROLL_DOWN { let _ = s.cursor.move_by(3, s.shown.len(), s.rows) }
+        return []
+    }
+    let is_press = if ev is .Key { kind, .. } { kind != terminal.KEY_RELEASE } else { ev is .Paste { .. } }
+    if !is_press { return [] }
+    s.notice = ""
+    match s.mode {
+        .Help => {
+            s.mode = .Browse
+            []
+        }
+        .Search => s.key_in_search(ev, rx),
+        .Add => s.key_in_add(ev, rx),
+        .Browse => s.key_in_list(ev),
+    }
+}
+
+/// Applies a key to a line of text. False when the key means something else.
+priv fn edit(mut line: str, ev: terminal.Event, rx: [u8]) -> bool {
+    if ev is .Paste { span } {
+        let end = std.num.min(span.off.to_u64() + span.len.to_u64(), rx.len())
+        line = "$line${vamplifier.radio.clean(std.text.from_utf8_lossy(rx[std.num.min(span.off.to_u64(), end)..end]))}"
+        return true
+    }
+    if ctrl(ev, 'u') {
+        line = ""
+        return true
+    }
+    if hit(ev, terminal.KEY_BACKSPACE) {
+        let b = std.bytes.of_str(line)
+        let n = b.len()
+        // Step back over the rest of a UTF-8 character.
+        while n > 0 && (b[n - 1] & 0xc0) == 0x80 { n -= 1 }
+        if n > 0 { n -= 1 }
+        line = std.text.from_utf8_lossy(b.view_of()[..n])
+        return true
+    }
+    if ev is .Key { code, mods, .. } {
+        let plain = (mods & (terminal.MOD_CTRL | terminal.MOD_ALT)) == 0
+        if plain && code >= 32 && code != 127 && !is_named(code) {
+            line = "$line${std.text.from_scalar(code)}"
+            return true
+        }
+    }
+    false
+}
+
+/// Whether a code stands for a key such as an arrow, and not for a character.
+priv fn is_named(code: u32) -> bool { code >= 0xe000 && code < 0xf900 || code > 0x10ffff }
+
+priv fn Screen.key_in_search(mut s: Screen, ev: terminal.Event, rx: [u8]) -> Vec<Act> {
+    if hit(ev, terminal.KEY_ESCAPE) {
+        s.search = ""
+        s.mode = .Browse
+        s.refresh(s.here())
+    } else if hit(ev, terminal.KEY_ENTER) {
+        s.mode = .Browse
+    } else if hit(ev, terminal.KEY_UP) || hit(ev, terminal.KEY_DOWN) {
+        let _ = s.cursor.handle_key(ev, s.shown.len(), s.rows)
+    } else if edit(mut s.search, ev, rx) {
+        s.cursor = tui.kit.TableState {}
+        s.refresh("")
+    }
+    []
+}
+
+priv fn Screen.key_in_add(mut s: Screen, ev: terminal.Event, rx: [u8]) -> Vec<Act> {
+    if hit(ev, terminal.KEY_ESCAPE) {
+        s.mode = .Browse
+    } else if hit(ev, terminal.KEY_ENTER) {
+        s.mode = .Browse
+        let what = s.address.trim()
+        s.address = ""
+        if what.is_empty() { return [] }
+        s.notice = "Tasting $what..."
+        return [.Look(what)]
+    } else {
+        let _ = edit(mut s.address, ev, rx)
+    }
+    []
+}
+
+pub fn Screen.show(mut s: Screen, tab: Tab) {
+    s.tab = tab
+    s.cursor = tui.kit.TableState {}
+    s.refresh(if s.station is .Some(x) { x.url.clone() } else { "" })
+}
+
+priv fn Screen.play_selected(mut s: Screen) -> Vec<Act> {
+    let .Some(x) = s.selected() else { return [] }
+    s.settings.last = x.url.clone()
+    [.Play(x), .SaveSettings]
+}
+
+priv fn Screen.change_volume(mut s: Screen, by: i32) -> Vec<Act> {
+    s.settings.volume = std.num.clamp(s.settings.volume.to_i32() + by, 0, 100).to_u8()
+    [.Volume(s.settings.volume)]
+}
+
+priv fn Screen.key_in_list(mut s: Screen, ev: terminal.Event) -> Vec<Act> {
+    if hit(ev, 'q') { return [.Quit] }
+    if hit(ev, terminal.KEY_ENTER) { return s.play_selected() }
+    if hit(ev, ' ') { return if s.is_busy() { [.Stop] } else { s.play_selected() } }
+    if hit(ev, '+') || hit(ev, '=') || hit(ev, terminal.KEY_RIGHT) { return s.change_volume(5) }
+    if hit(ev, '-') || hit(ev, terminal.KEY_LEFT) { return s.change_volume(-5) }
+    if hit(ev, 'f') { return if s.selected() is .Some(x) { [.ToggleFavourite(x)] } else { [] } }
+    if hit(ev, 't') {
+        let next: u32 = if s.sleep_minutes == 0 { 15 } else if s.sleep_minutes < 60 { s.sleep_minutes * 2 } else { 0 }
+        if next > 0 && !s.is_busy() {
+            s.notice = "The sleep timer needs a station that plays."
+            return []
+        }
+        s.sleep_minutes = next
+        return [.Sleep(next)]
+    }
+    if hit(ev, 'd') {
+        let .Some(x) = s.selected() else { return [] }
+        if s.own.any({ o => o.url == x.url }) { return [.RemoveStation(x.url)] }
+        s.notice = "Only stations you added yourself can be removed."
+        return []
+    }
+    if hit(ev, 'b') {
+        s.settings.animate = !s.settings.animate
+        s.levels = [0; 12]
+        return [.SaveSettings]
+    }
+    if hit(ev, 'h') {
+        s.filter = match s.filter { .All => .Bits24, .Bits24 => .HighRate, .HighRate => .All }
+        s.refresh(s.here())
+    } else if hit(ev, '/') {
+        s.mode = .Search
+    } else if hit(ev, 'a') {
+        s.mode = .Add
+    } else if hit(ev, '?') {
+        s.mode = .Help
+    } else if hit(ev, terminal.KEY_TAB) {
+        s.show(match s.tab { .Stations => .Favourites, .Favourites => .History, .History => .Stations })
+    } else if hit(ev, '1') {
+        s.show(.Stations)
+    } else if hit(ev, '2') {
+        s.show(.Favourites)
+    } else if hit(ev, '3') {
+        s.show(.History)
+    } else if hit(ev, terminal.KEY_ESCAPE) {
+        s.search = ""
+        s.refresh(s.here())
+    } else {
+        let _ = s.cursor.handle_key(ev, s.shown.len(), s.rows)
+    }
+    []
+}

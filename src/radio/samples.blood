@@ -1,0 +1,161 @@
+/// Everything Vamplifier does to samples: widening to 24 bits, volume and the
+/// levels for the sound bars. At 100% volume the samples keep their exact values.
+namespace vamplifier.radio
+
+/// Turns decoded samples into 24-bit ones with the same value.
+pub fn widen(pcm: [u8], bits: u8, mut out: Vec<u8>) {
+    out.clear()
+    if bits == 24 {
+        out.push_bytes(pcm)
+        return
+    }
+    let width = (bits.to_u64() + 7) / 8
+    let n = pcm.len() / width
+    out.reserve(n * 3)
+    for i in 0..n {
+        let v: i64 = 0
+        for b in 0..width { v |= pcm[i * width + b].to_i64() << (b * 8).to_i64() }
+        // Move the top bit of the sample to bit 23.
+        let top = if bits <= 24 { v << (24 - bits).to_i64() } else { v >> (bits - 24).to_i64() }
+        out.push((top & 0xff).to_u8())
+        out.push(((top >> 8) & 0xff).to_u8())
+        out.push(((top >> 16) & 0xff).to_u8())
+    }
+}
+
+/// One 24-bit sample as a number.
+priv fn sample(d: [u8], at: u64) -> i32 {
+    let v = d[at].to_u32() | (d[at + 1].to_u32() << 8) | (d[at + 2].to_u32() << 16)
+    (v << 8).to_i32() >> 8
+}
+
+/// Volume in percent as a factor. Cubed, because ears hear loudness that way.
+pub fn loudness(percent: u8) -> f64 {
+    let x = percent.to_f64() / 100.0
+    if percent >= 100 { 1.0 } else { x * x * x }
+}
+
+/// Applies a volume that glides from `from` to `to`, so changes don't click.
+/// Leaves the samples alone when both are exactly 1.
+pub fn scale(mut pcm: [u8], channels: u8, from: f64, to: f64) {
+    if from == 1.0 && to == 1.0 { return }
+    let frame = channels.to_u64() * 3
+    let frames = pcm.len() / frame
+    let step = (to - from) / std.num.max(frames, 1).to_f64()
+    let gain = from
+    let at: u64 = 0
+    for _ in 0..frames {
+        gain += step
+        for _ in 0..channels {
+            let x = sample(pcm, at).to_f64() * gain
+            let v = (if x < 0.0 { x - 0.5 } else { x + 0.5 }).to_i32().to_u32()
+            pcm[at] = (v & 0xff).to_u8()
+            pcm[at + 1] = ((v >> 8) & 0xff).to_u8()
+            pcm[at + 2] = ((v >> 16) & 0xff).to_u8()
+            at += 3
+        }
+    }
+}
+
+pub const BANDS: u64 = 12
+priv const WINDOW: u64 = 1024
+
+/// Measures how loud each part of the spectrum is, from low to high.
+pub struct Meter {
+    /// A Hann window, and a table of cosines and sines for the transform.
+    priv shape: Vec<f64>
+    priv cos: Vec<f64>
+    priv sin: Vec<f64>
+    priv re: Vec<f64>
+    priv im: Vec<f64>
+}
+
+pub fn Meter.new() -> Meter {
+    let m = Meter { shape: [], cos: [], sin: [], re: [], im: [] }
+    for i in 0..WINDOW {
+        let turn = 6.283185307179586 * i.to_f64() / WINDOW.to_f64()
+        m.shape.push(0.5 - 0.5 * turn.cos())
+        m.cos.push(turn.cos())
+        m.sin.push(turn.sin())
+    }
+    m
+}
+
+/// An in-place Fourier transform of `re` and `im`.
+priv fn Meter.transform(mut m: Meter) {
+    let j: u64 = 0
+    for i in 1..WINDOW {
+        let bit = WINDOW / 2
+        while (j & bit) != 0 {
+            j ^= bit
+            bit /= 2
+        }
+        j |= bit
+        if i < j {
+            let a = m.re[i]
+            m.re[i] = m.re[j]
+            m.re[j] = a
+            let b = m.im[i]
+            m.im[i] = m.im[j]
+            m.im[j] = b
+        }
+    }
+    let size: u64 = 2
+    while size <= WINDOW {
+        let half = size / 2
+        let start: u64 = 0
+        while start < WINDOW {
+            for k in 0..half {
+                let t = k * (WINDOW / size)
+                let p = start + k
+                let q = p + half
+                let x = m.re[q] * m.cos[t] + m.im[q] * m.sin[t]
+                let y = m.im[q] * m.cos[t] - m.re[q] * m.sin[t]
+                m.re[q] = m.re[p] - x
+                m.im[q] = m.im[p] - y
+                m.re[p] = m.re[p] + x
+                m.im[p] = m.im[p] + y
+            }
+            start += size
+        }
+        size *= 2
+    }
+}
+
+/// Levels from 0 (silent) to 100, for the first moments of a block.
+pub fn Meter.read(mut m: Meter, pcm: [u8], channels: u8, rate: u32) -> [u8; 12] {
+    let out: [u8; 12] = [0; 12]
+    let frame = channels.to_u64() * 3
+    let have = std.num.min(pcm.len() / frame, WINDOW)
+    m.re.clear()
+    m.im.clear()
+    for i in 0..WINDOW {
+        let x = 0.0
+        if i < have {
+            let sum: i64 = 0
+            for c in 0..channels.to_u64() { sum += sample(pcm, i * frame + c * 3).to_i64() }
+            x = sum.to_f64() / channels.to_f64() / 8388608.0
+        }
+        m.re.push(x * m.shape[i])
+        m.im.push(0.0)
+    }
+    m.transform()
+    // Bands of equal width to the ear, from 50 Hz to 16 kHz.
+    let low = 50.0
+    let growth = (16000.0 / low).pow(1.0 / BANDS.to_f64())
+    for b in 0..BANDS {
+        let first = (low * WINDOW.to_f64() / rate.to_f64()).to_u64()
+        low = low * growth
+        let last = std.num.min((low * WINDOW.to_f64() / rate.to_f64()).to_u64(), WINDOW / 2 - 1)
+        let peak: f64 = 0.0
+        for k in std.num.max(first, 1)..std.num.max(last, 1) + 1 {
+            let p = m.re[k] * m.re[k] + m.im[k] * m.im[k]
+            if p > peak { peak = p }
+        }
+        if peak <= 0.0 { continue }
+        // Full scale is a peak of WINDOW / 4. Show the top 60 dB.
+        let db = 10.0 * peak.log10() - 20.0 * (WINDOW.to_f64() / 4.0).log10()
+        out[b] = std.num.clamp(((db + 60.0) * 100.0 / 60.0).to_i64(), 0, 100).to_u8()
+    }
+    out
+}

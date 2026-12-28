@@ -1,0 +1,338 @@
+/// A small PulseAudio client over its Unix socket. PipeWire speaks the same
+/// protocol, so this needs no C library. Speaks protocol version 13.
+namespace vamplifier.pulse
+
+pub struct Error { pub why: str }
+
+priv const VERSION: u32 = 13
+priv const NONE: u32 = 0xffff_ffff
+priv const CMD_ERROR: u32 = 0
+priv const CMD_REPLY: u32 = 2
+priv const CMD_CREATE_PLAYBACK: u32 = 3
+priv const CMD_DELETE_PLAYBACK: u32 = 4
+priv const CMD_AUTH: u32 = 8
+priv const CMD_SET_CLIENT_NAME: u32 = 9
+priv const CMD_DRAIN: u32 = 12
+priv const CMD_GET_SINK_INFO: u32 = 21
+priv const CMD_REQUEST: u32 = 61
+priv const CMD_UNDERFLOW: u32 = 63
+priv const CMD_KILLED: u32 = 64
+/// The server gets this long to answer or to ask for more sound.
+priv const PATIENCE_NS: u64 = 2_000_000_000
+/// How much sound the server holds. Volume changes are heard after this long.
+priv const BUFFER_MS: u32 = 250
+
+pub linear struct Client {
+    priv fd: std.os.Fd
+    priv poller: std.sys.Poller
+    priv events: Vec<std.sys.PollEvent>
+    priv rx: std.bytes.Bytes
+    priv next_tag: u32
+    priv channel: u32
+    /// Bytes per sample for all channels together.
+    priv frame: u64
+    /// Bytes the server is ready to take right now.
+    pub credit: u64
+    pub underflows: u64
+    pub killed: bool
+    pub sink: str
+    pub latency_us: u64
+}
+
+priv struct Packet { channel: u32, body: Vec<u8> }
+
+// --- Writing values: every value is a one-byte tag followed by big-endian data. ---
+
+priv fn put_u32(mut b: std.bytes.Bytes, v: u32) {
+    b.push_byte('L')
+    b.push_u32_be(v)
+}
+
+priv fn put_bool(mut b: std.bytes.Bytes, v: bool) { b.push_byte(if v { '1' } else { '0' }) }
+
+priv fn put_str(mut b: std.bytes.Bytes, s: str) {
+    b.push_byte('t')
+    b.push_str(s)
+    b.push_byte(0)
+}
+
+priv fn put_blob(mut b: std.bytes.Bytes, d: [u8]) {
+    b.push_byte('x')
+    b.push_u32_be(d.len().to_u32())
+    b.push_bytes(d)
+}
+
+/// Starts a property list. Finish it with `end_props`.
+priv fn begin_props(mut b: std.bytes.Bytes) { b.push_byte('P') }
+
+priv fn put_prop(mut b: std.bytes.Bytes, key: str, value: str) {
+    let text = std.bytes.Bytes.new()
+    text.push_str(value)
+    text.push_byte(0)
+    put_str(mut b, key)
+    put_u32(mut b, text.len().to_u32())
+    put_blob(mut b, text)
+}
+
+priv fn end_props(mut b: std.bytes.Bytes) { b.push_byte('N') }
+
+// --- Reading values ---
+
+priv fn bad() -> Error { Error { why: "unexpected reply from the sound server" } }
+
+priv fn want(mut r: std.bytes.Reader, tag: u8) fails { Error } {
+    let .Some(got) = r.u8() else { fail bad() }
+    if got != tag { fail bad() }
+}
+
+priv fn get_u32(mut r: std.bytes.Reader) -> u32 fails { Error } {
+    want(mut r, 'L')?
+    let .Some(v) = r.u32_be() else { fail bad() }
+    v
+}
+
+priv fn get_str(mut r: std.bytes.Reader) -> str fails { Error } {
+    let .Some(tag) = r.u8() else { fail bad() }
+    if tag == 'N' { return "" }
+    if tag != 't' { fail bad() }
+    let out = std.bytes.Bytes.new()
+    while r.u8() is .Some(c) {
+        if c == 0 { return std.text.from_utf8_lossy(out) }
+        out.push_byte(c)
+    }
+    fail bad()
+}
+
+/// Returns format, channels and rate.
+priv fn get_spec(mut r: std.bytes.Reader) -> (u8, u8, u32) fails { Error } {
+    want(mut r, 'a')?
+    let .Some(format) = r.u8() else { fail bad() }
+    let .Some(channels) = r.u8() else { fail bad() }
+    let .Some(rate) = r.u32_be() else { fail bad() }
+    (format, channels, rate)
+}
+
+// --- Packets ---
+
+priv fn send(c: Client, channel: u32, body: [u8]) needs { std.sys.Net } fails { Error } {
+    let head = std.bytes.Bytes.with_capacity(20)
+    head.push_u32_be(body.len().to_u32())
+    head.push_u32_be(channel)
+    head.push_u32_be(0)
+    head.push_u32_be(0)
+    head.push_u32_be(0)
+    std.sys.Net.send(c.fd, head) catch { e => fail Error { why: "$e" } }
+    std.sys.Net.send(c.fd, body) catch { e => fail Error { why: "$e" } }
+}
+
+priv fn receive(mut c: Client) -> Packet needs { std.sys.Net, std.sys.Poll } fails { Error } {
+    loop {
+        if c.rx.len() >= 20 {
+            let r = std.bytes.Reader.new(c.rx)
+            let .Some(size) = r.u32_be() else { fail bad() }
+            let .Some(channel) = r.u32_be() else { fail bad() }
+            let end = 20 + size.to_u64()
+            if c.rx.len() >= end {
+                let body = c.rx.view_of()[20..end].to_vec()
+                c.rx.consume(end)
+                return Packet { channel, body }
+            }
+        }
+        let ready = std.sys.Poll.wait(mut c.poller, mut c.events, .Some(PATIENCE_NS)) catch { e => fail Error { why: "$e" } }
+        if ready == 0 && !c.poller.was_interrupted() { fail Error { why: "the sound server stopped responding" } }
+        if ready == 0 { continue }
+        let n = std.sys.Net.recv_upto(c.fd, mut c.rx, 65536) catch { e => fail Error { why: "$e" } }
+        if n == 0 { fail Error { why: "the sound server closed the connection" } }
+    }
+}
+
+/// Handles one message that is not an answer to a request.
+priv fn notice(mut c: Client, command: u32, mut r: std.bytes.Reader) fails { Error } {
+    if command == CMD_REQUEST {
+        let _ = get_u32(mut r)?
+        c.credit += get_u32(mut r)?.to_u64()
+    } else if command == CMD_UNDERFLOW {
+        c.underflows += 1
+    } else if command == CMD_KILLED {
+        c.killed = true
+    }
+}
+
+/// Sends a command and waits for its answer, handling other messages on the way.
+priv fn call(mut c: Client, command: u32, args: [u8]) -> Vec<u8> needs { std.sys.Net, std.sys.Poll } fails { Error } {
+    let tag = c.next_tag
+    c.next_tag += 1
+    let b = std.bytes.Bytes.new()
+    put_u32(mut b, command)
+    put_u32(mut b, tag)
+    b.push_bytes(args)
+    send(c, NONE, b)?
+    loop {
+        let p = receive(mut c)?
+        if p.channel != NONE { continue }
+        let r = std.bytes.Reader.new(p.body)
+        let got = get_u32(mut r)?
+        let got_tag = get_u32(mut r)?
+        // The command and tag take five bytes each. The answer follows.
+        if got_tag == tag && got == CMD_REPLY { return p.body.slice(10, p.body.len()) }
+        if got_tag == tag && got == CMD_ERROR {
+            let code = get_u32(mut r)?
+            fail Error { why: "the sound server refused command $command (code $code)" }
+        }
+        notice(mut c, got, mut r)?
+    }
+}
+
+/// Connects and signs in. `cookie` may be empty: PipeWire doesn't check it.
+pub fn Client.open(path: str, cookie: [u8], name: str) -> Client
+    needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Error } {
+    let poller = std.sys.Poll.open() catch { e => fail Error { why: "$e" } }
+    let made = try std.sys.Unix.connect(path)
+    let fd = match move made {
+        .Ok(fd) => move fd,
+        .Err(_) => {
+            let _ = try std.sys.Poll.close(mut poller)
+            fail Error { why: "no PipeWire or PulseAudio is running" }
+        }
+    }
+    let readable = std.sys.Interest.of(.Readable)
+    let watched = try std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 1 }, readable)
+    let c = Client {
+        fd: move fd, poller, events: [], rx: std.bytes.Bytes.new(), next_tag: 1, channel: NONE, frame: 1,
+        credit: 0, underflows: 0, killed: false, sink: "", latency_us: 0,
+    }
+    if watched is .Err(e) {
+        let why = "$e"
+        let _ = Client.close(move c)
+        fail Error { why }
+    }
+    let ok = try sign_in(mut c, cookie, name)
+    if ok is .Err(e) {
+        let why = e.why.clone()
+        let _ = Client.close(move c)
+        fail Error { why }
+    }
+    move c
+}
+
+priv fn sign_in(mut c: Client, cookie: [u8], name: str) needs { std.sys.Net, std.sys.Poll } fails { Error } {
+    let secret: Vec<u8> = Vec.filled(256, 0)
+    if cookie.len() == 256 { secret = cookie.to_vec() }
+    let auth = std.bytes.Bytes.new()
+    put_u32(mut auth, VERSION)
+    put_blob(mut auth, secret)
+    let _ = call(mut c, CMD_AUTH, auth)?
+    let who = std.bytes.Bytes.new()
+    begin_props(mut who)
+    put_prop(mut who, "application.name", name)
+    end_props(mut who)
+    let _ = call(mut c, CMD_SET_CLIENT_NAME, who)?
+}
+
+/// PulseAudio's number for packed 24-bit little-endian samples.
+priv const S24LE: u8 = 9
+
+/// Opens a stream for 24-bit samples at the audio's own rate.
+pub fn Client.start(mut c: Client, rate: u32, channels: u8, title: str)
+    needs { std.sys.Net, std.sys.Poll } fails { Error } {
+    let frame = channels.to_u32() * 3
+    let target = rate / 1000 * BUFFER_MS * frame
+    let b = std.bytes.Bytes.new()
+    b.push_byte('a')
+    b.push_byte(S24LE)
+    b.push_byte(channels)
+    b.push_u32_be(rate)
+    b.push_byte('m')
+    b.push_byte(channels)
+    if channels == 1 {
+        b.push_byte(0)
+    } else {
+        b.push_byte(1)
+        b.push_byte(2)
+    }
+    put_u32(mut b, NONE) // any output
+    b.push_byte('N') // no output name: use the default
+    put_u32(mut b, NONE) // largest buffer the server allows
+    put_bool(mut b, false) // start right away
+    put_u32(mut b, target)
+    put_u32(mut b, NONE) // begin when the buffer is full
+    put_u32(mut b, NONE) // server picks how often it asks for more
+    put_u32(mut b, 0)
+    b.push_byte('v')
+    b.push_byte(channels)
+    for _ in 0..channels { b.push_u32_be(0x10000) } // volume 100%
+    for _ in 0..7u32 { put_bool(mut b, false) }
+    put_bool(mut b, false) // not muted
+    put_bool(mut b, false)
+    begin_props(mut b)
+    put_prop(mut b, "media.name", title)
+    put_prop(mut b, "media.role", "music")
+    end_props(mut b)
+
+    let body = call(mut c, CMD_CREATE_PLAYBACK, b)?
+    let r = std.bytes.Reader.new(body)
+    c.channel = get_u32(mut r)?
+    let _ = get_u32(mut r)?
+    c.credit = get_u32(mut r)?.to_u64()
+    for _ in 0..4u32 { let _ = get_u32(mut r)? }
+    let _ = get_spec(mut r)?
+    want(mut r, 'm')?
+    let .Some(n) = r.u8() else { fail bad() }
+    let .Some(_) = r.skip(n.to_u64()) else { fail bad() }
+    let _ = get_u32(mut r)?
+    c.sink = get_str(mut r)?
+    let .Some(_) = r.skip(1) else { fail bad() }
+    want(mut r, 'U')?
+    let .Some(latency) = r.u64_be() else { fail bad() }
+    c.latency_us = latency
+    c.frame = frame.to_u64()
+}
+
+/// Sends whole samples, waiting whenever the server has enough for now.
+pub fn Client.write(mut c: Client, pcm: [u8]) needs { std.sys.Net, std.sys.Poll } fails { Error } {
+    let at: u64 = 0
+    while at < pcm.len() {
+        while c.credit < c.frame {
+            if c.killed { fail Error { why: "the sound server ended the stream" } }
+            let p = receive(mut c)?
+            if p.channel != NONE { continue }
+            let r = std.bytes.Reader.new(p.body)
+            let command = get_u32(mut r)?
+            let _ = get_u32(mut r)?
+            notice(mut c, command, mut r)?
+        }
+        let room = std.num.min(c.credit, 65536)
+        let n = std.num.min(room - room % c.frame, pcm.len() - at)
+        send(c, c.channel, pcm[at..at + n])?
+        c.credit -= n
+        at += n
+    }
+}
+
+/// Whether a stream is open.
+pub fn Client.is_open(c: Client) -> bool { c.channel != NONE }
+
+/// Waits until everything has been played.
+pub fn Client.drain(mut c: Client) needs { std.sys.Net, std.sys.Poll } fails { Error } {
+    if !c.is_open() { return }
+    let b = std.bytes.Bytes.new()
+    put_u32(mut b, c.channel)
+    let _ = call(mut c, CMD_DRAIN, b)?
+}
+
+/// Ends the stream, dropping what hasn't been played yet.
+pub fn Client.stop(mut c: Client) needs { std.sys.Net, std.sys.Poll } fails { Error } {
+    if !c.is_open() { return }
+    let b = std.bytes.Bytes.new()
+    put_u32(mut b, c.channel)
+    c.channel = NONE
+    c.credit = 0
+    let _ = call(mut c, CMD_DELETE_PLAYBACK, b)?
+}
+
+/// Hangs up. Returns whether the socket closed cleanly.
+pub fn Client.close(move c: Client) -> bool needs { std.sys.Net, std.sys.Poll } {
+    let Client { fd, poller, .. } = move c
+    let _ = try std.sys.Poll.close(mut poller)
+    (try std.sys.Net.close(move fd)).is_ok()
+}

@@ -1,0 +1,35 @@
+namespace vamplifier.radio
+
+test "reads names, qualities and addresses from BitDial's playlist" {
+    let got = parse_m3u("#EXTM3U\n#EXTINF:-1,AIDAradio [FLAC 24-bit / 48 kHz]\nhttps://cdn05.radio.cloud:8128/AIDA-OMNIA-GAI\n#EXTINF:-1,City Radio Smooth & Jazz [FLAC 24-bit / 44.1 kHz]\nhttp://cityradio.ddns.net:8000/cityradio48flac\n")
+    assert got.len() == 2
+    assert got[0] == Station { name: "AIDAradio", url: "https://cdn05.radio.cloud:8128/AIDA-OMNIA-GAI", quality: .Some(Quality { bits: 24, rate: 48000 }) }
+    assert got[1].name == "City Radio Smooth & Jazz"
+    assert got[1].quality == .Some(Quality { bits: 24, rate: 44100 })
+}
+
+test "copes with other people's playlists" {
+    let got = parse_m3u("\r\nhttp://a.example/x.flac\r\n#EXTINF:-1 tvg-id=\"1\",Rock, Pop [live]\r\nHTTP://b.example/y\r\n#EXTVLCOPT:x\r\nrtsp://no.example/z\r\nhttp://a.example/x.flac\r\n#EXTINF:-1,\r\nhttp://c.example/\r\n")
+    assert got.len() == 3
+    assert got[0].name == "http://a.example/x.flac"
+    assert got[1].name == "Rock, Pop [live]" && got[1].quality.is_none()
+    assert got[2].name == "http://c.example/"
+}
+
+test "an empty or unrelated file has no stations" {
+    assert parse_m3u("").is_empty()
+    assert parse_m3u("<html><body>Not found</body></html>").is_empty()
+}
+
+test "text from outside can't control the terminal" {
+    assert clean("  a\x1b[2Jb\tc\x7f ") == "a [2Jb c"
+    assert clean("x\u{9b}31my") == "x 31my"
+    assert clean("Beyoncé – Déjà vu 🎵") == "Beyoncé – Déjà vu 🎵"
+}
+
+test "labels" {
+    assert Quality { bits: 24, rate: 44100 }.label() == "24-bit / 44.1 kHz"
+    assert Quality { bits: 16, rate: 192000 }.label() == "16-bit / 192 kHz"
+    assert read_quality("FLAC 24-bit / 176.4 kHz]") == .Some(Quality { bits: 24, rate: 176400 })
+    assert read_quality("FLAC").is_none()
+}

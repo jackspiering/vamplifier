@@ -1,0 +1,21 @@
+/// The sound output, as the rest of Vamplifier sees it.
+namespace vamplifier.radio
+
+pub struct SoundError { pub why: str }
+
+pub service Speaker {
+    /// Gets ready for 24-bit samples at `rate`, and moves the output to that rate
+    /// if it can. Returns the output's name.
+    fn start(rate: u32, channels: u8) -> str fails { SoundError }
+    /// Plays samples. Waits while the output has enough for now.
+    fn write(pcm: [u8]) fails { SoundError }
+    /// Waits until everything has been heard.
+    fn finish() fails { SoundError }
+    /// Silence, at once.
+    fn stop()
+    /// Lets go of the output and undoes what `start` changed about it.
+    fn release()
+    /// The rate the output really runs at, when that is known. A rate other than
+    /// the station's means the system resamples.
+    fn output_rate() -> Option<u32>
+}

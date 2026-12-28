@@ -1,6 +1,6 @@
 # Vamplifier design
 
-Agreed on 28 December 2026. Only the experiments in [`spike/`](../spike/) exist so far.
+Agreed on 28 December 2026. v1 is in [`src/`](../src/). The experiments that came before it are gone, but the results below refer to them. Their code is in the history, at commit `5c86d5a`.
 
 ## Purpose
 
@@ -152,7 +152,8 @@ Maxxima was only checked with `curl` and `openssl`, which showed that it accepts
 
 - [x] Sound output from Blood on macOS
 - [ ] macOS sound output on a real Mac's speakers
-- [ ] Playing for longer than 15 seconds and through a change of format, on both systems
+- [x] Playing for three minutes and through nine changes of format, on Linux
+- [ ] The same on macOS
 - [x] Sound output from Blood on Linux, through PipeWire's PulseAudio socket
 - [ ] Linux sound output on a real sound card, including whether PipeWire reports its sample rate correctly
 - [x] Unpacking a live Ogg stream, including track changes

@@ -1,0 +1,116 @@
+/// Turns the bytes of a station into FLAC frames, whichever way it packs them.
+namespace vamplifier.radio
+
+pub enum Item {
+    /// A new FLAC stream starts. Holds its 34-byte STREAMINFO.
+    Header(Vec<u8>)
+    Frame(Vec<u8>)
+    Track(Track)
+}
+
+@derive(Copy, Eq)
+priv enum Packing { Unknown, Ogg, Plain }
+
+pub struct Unpacker {
+    priv packing: Packing = .Unknown
+    /// What arrived before the packing was clear.
+    priv early: std.bytes.Bytes
+    priv ogg: OggDemuxer
+    priv plain: FlacSplitter
+    priv announced: bool = false
+    priv packets: Vec<OggPacket> = []
+    priv frames: Vec<Vec<u8>> = []
+}
+
+pub struct NotFlac { pub what: str }
+
+/// How far to look for the start of an Ogg page before giving up.
+priv const PATIENCE: u64 = 65536
+
+pub fn Unpacker.new() -> Unpacker {
+    Unpacker { early: std.bytes.Bytes.new(), ogg: OggDemuxer.new(), plain: FlacSplitter.new() }
+}
+
+/// Names what the first bytes hold, when that is clearly something else.
+priv fn other_kind(d: [u8]) -> str {
+    if d.starts_with(b"ID3") || (d.len() > 1 && d[0] == 0xff && (d[1] & 0xe0) == 0xe0) {
+        if d[0] == 0xff && (d[1] & 0xf6) == 0xf0 { "AAC" } else { "MP3" }
+    } else if d.starts_with(b"#EXTM3U") {
+        "a playlist"
+    } else if d.starts_with(b"<") {
+        "a web page"
+    } else {
+        ""
+    }
+}
+
+pub fn Unpacker.feed(mut u: Unpacker, chunk: [u8], mut out: Vec<Item>) fails { NotFlac } {
+    if u.packing is .Unknown {
+        u.early.push_bytes(chunk)
+        let d = u.early.view_of()
+        if d.len() < 4 { return }
+        let what = other_kind(d)
+        if d.starts_with(b"fLaC") {
+            u.packing = .Plain
+        } else if d.find(0, d.len(), b"OggS") < d.len() {
+            u.packing = .Ogg
+        } else if !what.is_empty() {
+            fail NotFlac { what }
+        } else if d.len() > PATIENCE {
+            fail NotFlac { what: "something unknown" }
+        } else {
+            return
+        }
+        let first = d.to_vec()
+        u.early.clear()
+        return u.split(first, mut out)?
+    }
+    u.split(chunk, mut out)?
+}
+
+priv fn Unpacker.split(mut u: Unpacker, chunk: [u8], mut out: Vec<Item>) fails { NotFlac } {
+    if u.packing is .Plain {
+        u.frames.clear()
+        u.plain.feed(chunk, mut u.frames)
+        if u.plain.ready && !u.announced {
+            u.announced = true
+            let h = u.plain.header.view_of()
+            if h.len() < 42 { fail NotFlac { what: "a damaged FLAC stream" } }
+            out.push(.Header(h[8..42].to_vec()))
+            if plain_tags(h) is .Some(t) { out.push(.Track(t)) }
+        }
+        let frames = std.mem.take(mut u.frames)
+        for f in move frames { out.push(.Frame(f)) }
+        return
+    }
+    u.packets.clear()
+    u.ogg.feed(chunk, mut u.packets)
+    for p in u.packets {
+        let d = p.data.view_of()
+        if p.first {
+            if d.len() >= 51 && d[0] == 0x7f && d[1..5].eq(b"FLAC") {
+                out.push(.Header(d[17..51].to_vec()))
+            } else if d.len() > 7 && d[1..7].eq(b"vorbis") {
+                fail NotFlac { what: "Ogg Vorbis" }
+            } else if d.starts_with(b"OpusHead") {
+                fail NotFlac { what: "Opus" }
+            }
+        } else if d.len() > 4 && d[0] == 0xff {
+            out.push(.Frame(d.to_vec()))
+        } else if d.len() > 4 && (d[0] & 0x7f) == 4 {
+            out.push(.Track(read_tags(d[4..])))
+        }
+    }
+}
+
+/// Finds the tags in the header of a plain FLAC stream.
+priv fn plain_tags(h: [u8]) -> Option<Track> {
+    let at: u64 = 4
+    while at + 4 <= h.len() {
+        let size = (h[at + 1].to_u64() << 16) | (h[at + 2].to_u64() << 8) | h[at + 3].to_u64()
+        if at + 4 + size > h.len() { return .None }
+        if (h[at] & 0x7f) == 4 { return .Some(read_tags(h[at + 4..at + 4 + size])) }
+        at += 4 + size
+    }
+    .None
+}

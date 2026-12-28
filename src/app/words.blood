@@ -1,0 +1,68 @@
+/// The texts that both the commands and the screen show.
+namespace vamplifier.app
+
+pub const VERSION: str = "0.9.0"
+
+pub fn status_text(s: vamplifier.radio.State) -> str {
+    match s {
+        .Idle => "Not playing",
+        .Connecting => "Finding a vein...",
+        .Buffering => "Clotting...",
+        .Playing => "Playing",
+        .Reviving(_) => "Flatlined. Reviving...",
+        .Failed(_) => "Dead on arrival",
+        .Asleep => "Bled out. Good night.",
+    }
+}
+
+/// Why playing went wrong, or "".
+pub fn status_reason(s: vamplifier.radio.State) -> str {
+    match s {
+        .Reviving(why) => why.clone(),
+        .Failed(why) => why.clone(),
+        _ => "",
+    }
+}
+
+pub const NO_FAVOURITES: str = "Your blood bank is empty"
+pub const TOO_SLOW: str = "The station sends its music too slowly. Expect gaps."
+pub const NO_BITDIAL: str = "BitDial can't be reached"
+
+/// Whether the system changes the sound to another rate. False when we can't tell.
+pub fn is_resampled(f: flac.Format, output: Option<u32>) -> bool {
+    let .Some(rate) = output else { return false }
+    rate != f.sample_rate
+}
+
+pub fn resampled_text(output: u32) -> str { "Resampled to ${vamplifier.radio.khz(output)}" }
+
+pub fn format_text(f: flac.Format) -> str {
+    vamplifier.radio.Quality { bits: f.bits_per_sample, rate: f.sample_rate }.label()
+}
+
+/// How to let PipeWire follow the station. macOS needs no such setting.
+pub fn resampled_help() -> Vec<str> {
+    if std.os.target() is .MacOs {
+        return ["Your sound output doesn't support the station's sample rate."]
+    }
+    [
+        "PipeWire uses 48 kHz for everything unless you allow more. Put this in",
+        "~/.config/pipewire/pipewire.conf.d/rates.conf and log in again:",
+        "",
+        "context.properties = {",
+        "    default.clock.allowed-rates = [ 44100 48000 88200 96000 176400 192000 ]",
+        "}",
+        "",
+        "PipeWire only switches while no other program plays sound, and your",
+        "sound card must support the rate.",
+    ]
+}
+
+/// A moment as the user's clock shows it.
+pub fn local_time(at: i64, format: str) -> str needs { std.sys.Clock } {
+    let t = std.time.Timestamp { ns: at * 1_000_000_000 }
+    let here = (try std.time.local(t)).ok() ?? std.time.utc(t)
+    std.time.format_civil(here, format)
+}
+
+pub fn unix_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }

@@ -1,0 +1,169 @@
+/// What Vamplifier remembers: settings, favourites, your own stations, the tracks
+/// you heard and BitDial's last playlist. All of it stays on this computer.
+namespace vamplifier.app
+
+pub struct Shelf {
+    /// Settings, favourites and history can live apart, as Linux prefers.
+    pub settings_dir: str
+    pub data_dir: str
+    pub cache_dir: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Settings {
+    /// In percent.
+    pub volume: u8 = 100
+    /// The address of the last station.
+    pub last: str = ""
+    pub animate: bool = true
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Played {
+    /// Seconds since 1970.
+    pub at: i64
+    pub station: str
+    pub track: vamplifier.radio.Track
+}
+
+pub struct ShelfError { pub why: str }
+
+pub const LONGEST_HISTORY: u64 = 1000
+priv const LARGEST_FILE: u64 = 4 * 1024 * 1024
+
+pub fn Shelf.open() -> Shelf needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if std.os.target() is .MacOs {
+        let support = "$home/Library/Application Support/Vamplifier"
+        return Shelf { settings_dir: support.clone(), data_dir: support, cache_dir: "$home/Library/Caches/Vamplifier" }
+    }
+    Shelf {
+        settings_dir: "${folder("XDG_CONFIG_HOME", "$home/.config")}/vamplifier",
+        data_dir: "${folder("XDG_DATA_HOME", "$home/.local/share")}/vamplifier",
+        cache_dir: "${folder("XDG_CACHE_HOME", "$home/.cache")}/vamplifier",
+    }
+}
+
+/// The standard says to ignore paths that aren't absolute.
+priv fn folder(name: str, fallback: str) -> str needs { std.sys.Env } {
+    let set = std.sys.Env.var(name) ?? ""
+    if set.starts_with("/") { set } else { fallback.clone() }
+}
+
+// ---- Settings ----
+
+pub fn Shelf.settings(s: Shelf) -> Settings needs { std.sys.Fs } fails { ShelfError } {
+    let got = read<Settings>("${s.settings_dir}/settings.json")?
+    let out = got ?? Settings {}
+    out.volume = std.num.min(out.volume, 100)
+    out
+}
+
+pub fn Shelf.save_settings(s: Shelf, value: Settings) needs { std.sys.Fs } fails { ShelfError } {
+    write(s.settings_dir, "settings.json", value)?
+}
+
+// ---- Stations ----
+
+pub fn Shelf.favourites(s: Shelf) -> Vec<vamplifier.radio.Station> needs { std.sys.Fs } fails { ShelfError } {
+    read<Vec<vamplifier.radio.Station>>("${s.data_dir}/favourites.json")? ?? []
+}
+
+/// Adds a favourite, or removes it when it is one already. Returns the new list.
+pub fn Shelf.toggle_favourite(s: Shelf, station: vamplifier.radio.Station) -> Vec<vamplifier.radio.Station> needs { std.sys.Fs } fails { ShelfError } {
+    let list = s.favourites()?
+    let had = list.len()
+    let rest = list.filter { x => x.url != station.url }
+    if rest.len() == had { rest.push(station.clone()) }
+    write(s.data_dir, "favourites.json", rest)?
+    rest
+}
+
+pub fn Shelf.own_stations(s: Shelf) -> Vec<vamplifier.radio.Station> needs { std.sys.Fs } fails { ShelfError } {
+    read<Vec<vamplifier.radio.Station>>("${s.data_dir}/stations.json")? ?? []
+}
+
+/// Adds stations of your own, and skips the ones that are there. Returns the new list.
+pub fn Shelf.add_stations(s: Shelf, more: Vec<vamplifier.radio.Station>) -> Vec<vamplifier.radio.Station> needs { std.sys.Fs } fails { ShelfError } {
+    let list = s.own_stations()?
+    for x in more {
+        if !list.any({ y => y.url == x.url }) { list.push(x.clone()) }
+    }
+    write(s.data_dir, "stations.json", list)?
+    list
+}
+
+pub fn Shelf.remove_station(s: Shelf, url: str) -> Vec<vamplifier.radio.Station> needs { std.sys.Fs } fails { ShelfError } {
+    let list = s.own_stations()?.filter { x => x.url != url }
+    write(s.data_dir, "stations.json", list)?
+    list
+}
+
+// ---- History ----
+
+/// The oldest first.
+pub fn Shelf.history(s: Shelf) -> Vec<Played> needs { std.sys.Fs } fails { ShelfError } {
+    read<Vec<Played>>("${s.data_dir}/history.json")? ?? []
+}
+
+/// Adds a track, unless it is the one we heard last. Returns the whole history.
+pub fn Shelf.remember(s: Shelf, move p: Played) -> Vec<Played> needs { std.sys.Fs } fails { ShelfError } {
+    let list = s.history()?
+    if !list.is_empty() {
+        let last = list[list.len() - 1]
+        if last.station == p.station && last.track == p.track { return list }
+    }
+    list.push(p)
+    if list.len() > LONGEST_HISTORY { list = list.view_of()[list.len() - LONGEST_HISTORY..].to_vec() }
+    write(s.data_dir, "history.json", list)?
+    list
+}
+
+// ---- BitDial's playlist ----
+
+pub fn Shelf.playlist(s: Shelf) -> Vec<vamplifier.radio.Station> needs { std.sys.Fs } {
+    let r = try std.sys.Fs.read_regular_bounded("${s.cache_dir}/playlist.m3u", LARGEST_FILE)
+    match r {
+        .Ok(b) => vamplifier.radio.parse_m3u(std.text.from_utf8_lossy(b)),
+        .Err(_) => [],
+    }
+}
+
+/// Keeps a playlist. The caller has checked that it holds stations.
+pub fn Shelf.keep_playlist(s: Shelf, text: str) needs { std.sys.Fs } fails { ShelfError } {
+    put(s.cache_dir, "playlist.m3u", std.bytes.of_str(text))?
+}
+
+// ---- Files ----
+
+/// Reads a file, or gives `None` when there is none. A file that makes no sense
+/// is moved aside, so saving can't destroy what was in it.
+priv fn read<T: std.Json>(path: str) -> Option<T> needs { std.sys.Fs } fails { ShelfError } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, LARGEST_FILE) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        _ => fail ShelfError { why: "can't read $path" },
+    }
+    let r = try std.json.decode<T>(std.text.from_utf8_lossy(bytes))
+    match move r {
+        .Ok(v) => .Some(v),
+        .Err(_) => {
+            std.sys.Fs.rename(path, "$path.damaged") catch { _ => fail ShelfError { why: "$path is damaged" } }
+            fail ShelfError { why: "$path is damaged. It is now $path.damaged, and Vamplifier starts a new one." }
+        }
+    }
+}
+
+priv fn write<T: std.Json>(dir: str, name: str, value: T) needs { std.sys.Fs } fails { ShelfError } {
+    put(dir, name, std.bytes.of_str(std.json.encode_pretty(value)))?
+}
+
+priv fn put(dir: str, name: str, bytes: [u8]) needs { std.sys.Fs } fails { ShelfError } {
+    // Follow a link to where the file really is, instead of replacing the link.
+    let real = (try std.sys.Fs.resolve("$dir/$name")).ok() ?? "$dir/$name"
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write_atomic(real, bytes)?
+    } catch {
+        _ => fail ShelfError { why: "can't save $dir/$name" },
+    }
+}

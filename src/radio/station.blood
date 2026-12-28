@@ -1,0 +1,103 @@
+/// Stations, and reading them from M3U playlists.
+namespace vamplifier.radio
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Quality { pub bits: u8, pub rate: u32 }
+
+@derive(Eq, Show, std.Json)
+pub struct Station {
+    pub name: str
+    pub url: str
+    /// What the playlist promises. The stream itself decides.
+    pub quality: Option<Quality> = .None
+    /// Added by the user. Only these may lead to a computer on the local network.
+    pub own: bool = false
+}
+
+/// Such as "24-bit / 44.1 kHz".
+pub fn Quality.label(q: Quality) -> str { "${q.bits}-bit / ${khz(q.rate)}" }
+
+pub fn khz(rate: u32) -> str {
+    let tenths = (rate % 1000) / 100
+    if tenths == 0 { "${rate / 1000} kHz" } else { "${rate / 1000}.$tenths kHz" }
+}
+
+/// Makes text from outside safe to show: no control characters, no surrounding space.
+pub fn clean(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let b = std.bytes.of_str(text)
+    let i: u64 = 0
+    while i < b.len() {
+        // C1 controls are C2 80..9F in UTF-8. Some terminals act on them.
+        if b[i] == 0xc2 && i + 1 < b.len() && b[i + 1] < 0xa0 {
+            out.push_byte(' ')
+            i += 2
+            continue
+        }
+        out.push_byte(if b[i] < 0x20 || b[i] == 0x7f { ' ' } else { b[i] })
+        i += 1
+    }
+    std.text.from_utf8_lossy(out).trim()
+}
+
+/// Splits at the first `by`.
+priv fn cut(text: str, by: str) -> Option<(str, str)> {
+    let .Some(pair) = (try text.split_once(by)).ok() else { return .None }
+    .Some((pair.before, pair.after))
+}
+
+priv fn is_link(line: str) -> bool {
+    let low = line.lower()
+    low.starts_with("http://") || low.starts_with("https://")
+}
+
+/// Reads "24-bit" and "44.1 kHz" out of a label such as "FLAC 24-bit / 44.1 kHz".
+pub fn read_quality(label: str) -> Option<Quality> {
+    let low = label.lower()
+    let bits: u64 = 0
+    let rate: u64 = 0
+    let words = low.replace("/", " ").replace("]", " ").replace("-bit", " bit").replace("khz", " khz").split(" ").filter { w => !w.is_empty() }
+    for i in 1..words.len() {
+        if words[i] == "bit" { bits = std.num.parse_u64(words[i - 1]) ?? 0 }
+        if words[i] == "khz" {
+            let parts = words[i - 1].split(".")
+            let whole = std.num.parse_u64(parts[0]) ?? 0
+            let tenths = if parts.len() > 1 && parts[1].len() == 1 { std.num.parse_u64(parts[1]) ?? 0 } else { 0 }
+            if whole < 1000 { rate = whole * 1000 + tenths * 100 }
+        }
+    }
+    if bits == 0 || bits > 32 || rate == 0 { return .None }
+    .Some(Quality { bits: bits.to_u8(), rate: rate.to_u32() })
+}
+
+/// Reads a playlist. Lines it can't use are skipped, and an address counts once.
+pub fn parse_m3u(text: str) -> Vec<Station> {
+    let out: Vec<Station> = []
+    let name = ""
+    let quality: Option<Quality> = .None
+    for raw in text.split("\n") {
+        let line = clean(raw)
+        if line.starts_with("#EXTINF:") {
+            let title = if cut(line, ",") is .Some((_, t)) { t.clone() } else { "" }
+            quality = .None
+            name = title.trim()
+            // BitDial puts the quality at the end: "Name [FLAC 24-bit / 48 kHz]".
+            if title.ends_with("]") {
+                let open = title.split("[")
+                let last = open[open.len() - 1].clone()
+                quality = read_quality(last)
+                if quality.is_some() { name = title[..title.len() - last.len() - 1].trim() }
+            }
+            continue
+        }
+        if line.starts_with("#") || !is_link(line) { continue }
+        let known = out.any { s => s.url == line }
+        if !known {
+            let shown = if name.is_empty() { line.clone() } else { name.clone() }
+            out.push(Station { name: shown, url: line, quality })
+        }
+        name = ""
+        quality = .None
+    }
+    out
+}

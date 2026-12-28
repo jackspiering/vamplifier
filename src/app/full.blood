@@ -1,0 +1,135 @@
+/// Runs the full-screen player: connects keys, news and drawing to the outside.
+namespace vamplifier.app
+
+pub enum Job {
+    /// Download BitDial's list.
+    List
+    /// Find out what plays at an address.
+    Look(str)
+}
+
+/// Does what may take long, so the screen never waits for it. Runs in a task.
+pub fn run_errands(jobs: std.sync.Channel<Job>, desk: Desk)
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll, http.Tls, http.HostLookup, terminal.TermWakeSys } {
+    loop {
+        let .Ok(job) = (try jobs.recv()) else { return }
+        match job {
+            .List => {
+                let r = try vamplifier.radio.fetch_playlist(vamplifier.radio.BITDIAL)
+                desk.post(.Listed(match r {
+                    .Ok(text) => .Ok(text.clone()),
+                    .Err(f) => .Err(f.why.clone()),
+                }))
+            }
+            .Look(what) => {
+                let r = try vamplifier.radio.look(what)
+                desk.post(.Found(match r {
+                    .Ok(found) => .Ok(found.clone()),
+                    .Err(f) => .Err(f.why.clone()),
+                }))
+            }
+        }
+    }
+}
+
+priv fn clocks(list: Vec<Played>) -> Vec<str> needs { std.sys.Clock } {
+    let out: Vec<str> = []
+    for p in list { out.push(local_time(p.at, "%d %b %H:%M")) }
+    out
+}
+
+/// Reads what the shelf holds. What can't be read becomes a notice.
+priv fn load(shelf: Shelf) -> Screen needs { std.sys.Fs, std.sys.Clock } {
+    let notice = ""
+    let settings = shelf.settings() catch { ShelfError { why } => {
+        notice = why.clone()
+        Settings {}
+    } }
+    let own: Vec<vamplifier.radio.Station> = shelf.own_stations() catch { ShelfError { why } => {
+        notice = why.clone()
+        []
+    } }
+    let favourites: Vec<vamplifier.radio.Station> = shelf.favourites() catch { ShelfError { why } => {
+        notice = why.clone()
+        []
+    } }
+    let history: Vec<Played> = shelf.history() catch { ShelfError { why } => {
+        notice = why.clone()
+        []
+    } }
+    let s = Screen.new(settings, own, shelf.playlist(), favourites)
+    let times = clocks(history)
+    s.set_history(history, times)
+    s.notice = notice
+    s
+}
+
+/// Carries out what the screen asks for. True when it's time to go.
+priv fn perform(mut s: Screen, shelf: Shelf, desk: Desk, jobs: std.sync.Channel<Job>, acts: Vec<Act>) -> bool
+    needs { std.sys.Fs, std.sys.Clock } {
+    let quit = false
+    for a in acts {
+        let done = try perform_one(mut s, shelf, desk, jobs, a)
+        if done is .Err(e) { s.notice = e.why.clone() }
+        if a is .Quit { quit = true }
+    }
+    quit
+}
+
+priv fn perform_one(mut s: Screen, shelf: Shelf, desk: Desk, jobs: std.sync.Channel<Job>, a: Act)
+    needs { std.sys.Fs, std.sys.Clock } fails { ShelfError } {
+    match a {
+        .Play(x) => desk.order(.Play(x.clone())),
+        .Stop => desk.order(.Stop),
+        .Volume(v) => desk.order(.Volume(v)),
+        .Sleep(m) => desk.order(.Sleep(m)),
+        .Look(what) => { let _ = jobs.send(.Look(what.clone())) }
+        .SaveSettings | .Quit => shelf.save_settings(s.settings)?,
+        .KeepPlaylist(text) => shelf.keep_playlist(text)?,
+        .ToggleFavourite(x) => s.set_favourites(shelf.toggle_favourite(x)?),
+        .Remember(p) => {
+            let list = shelf.remember(p.clone())?
+            let times = clocks(list)
+            s.set_history(list, times)
+        }
+        .AddStations(list) => {
+            s.set_own(shelf.add_stations(list)?)
+            s.notice = if list.len() == 1 { "Added ${list[0].name}" } else { "Added ${list.len()} stations" }
+        }
+        .RemoveStation(url) => s.set_own(shelf.remove_station(url)?),
+    }
+}
+
+/// Shows the screen until the user leaves. Returns the program's exit code.
+pub fn show_screen(desk: Desk, watcher: std.sys.SignalWatcher, wake: terminal.WakeChannel, jobs: std.sync.Channel<Job>)
+    -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys } {
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) {
+        std.sys.Stdio.eprintln("vamp: the player needs a terminal. Try \"vamp help\" for the commands.")
+        return 2
+    }
+    let shelf = Shelf.open()
+    let state = load(shelf)
+    desk.order(.Volume(state.settings.volume))
+    let _ = jobs.send(.List)
+    // Every tick draws, which keeps the sleep timer right and notices signals.
+    let config = tui.RunConfig { title: "Vamplifier", tick_ms: 1000 }
+    let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+    let status = tui.run(
+        mut rt, mut state, config, wake, desk.inbox,
+        { mut s, mut v => {
+            if ((try std.sys.Signals.try_recv(watcher)).ok() ?? .None).is_some() { desk.post(.Quit) }
+            draw(mut s, mut v, std.sys.Clock.now())
+        } },
+        { mut s, move m => {
+            let is_beat = m is .Heard(.Levels(_))
+            if is_beat && !s.settings.animate { return tui.Action.None }
+            let acts = s.hear(m, unix_now())
+            if perform(mut s, shelf, desk, jobs, acts) { tui.Action.Quit } else { tui.Action.Redraw }
+        } },
+        { mut s, ev, rx => {
+            let acts = s.key(ev, rx)
+            if perform(mut s, shelf, desk, jobs, acts) { tui.Action.Quit } else { tui.Action.Redraw }
+        } },
+    )
+    if status == 0 { 0 } else { 1 }
+}
