@@ -1,0 +1,114 @@
+# Once a week: does the latest release still play real stations, and does Vamplifier
+# work with the newest Blood? Opens an issue if not.
+name: Weekly
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  find:
+    name: Find the newest versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      release: ${{ steps.look.outputs.release }}
+      blood: ${{ steps.look.outputs.blood }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: look
+        run: |
+          release=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[].tagName')
+          blood=$(gh release view --repo anomalyco/blood --json tagName --jq .tagName | sed 's/^v//')
+          # Nothing to try if we use that one already.
+          if grep -qF "toolchain: \"$blood\"" package.blood; then blood=; fi
+          echo "release: ${release:-none yet}, newer Blood: ${blood:-no}" | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "release=$release"; echo "blood=$blood"; } >> "$GITHUB_OUTPUT"
+
+  linux-stations:
+    name: Play real stations (Linux)
+    needs: find
+    if: needs.find.outputs.release
+    runs-on: ubuntu-24.04
+    container: debian:13
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          apt-get -qq update
+          apt-get -qq install -y --no-install-recommends ca-certificates curl pipewire wireplumber pipewire-pulse pulseaudio-utils > /dev/null
+          curl -fsSL --retry 3 "https://github.com/$GH_REPO/releases/latest/download/vamplifier-linux-x86_64.tar.gz" | tar -xz
+          test/stations.sh vamplifier/vamp
+
+  mac-stations:
+    name: Install with Homebrew and play real stations (macOS)
+    needs: find
+    if: needs.find.outputs.release
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          brew install jackspiering/tap/vamplifier
+          test/stations.sh "$(brew --prefix)/bin/vamp"
+
+  newest-blood:
+    name: Try Blood ${{ needs.find.outputs.blood }} (${{ matrix.name }})
+    needs: find
+    if: needs.find.outputs.blood
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-24.04 }
+          - { name: macOS, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      BLOOD: ${{ needs.find.outputs.blood }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          PATH=$(release/install-blood.sh "$BLOOD"):$PATH
+          sed -i.bak "s/toolchain: \".*\"/toolchain: \"$BLOOD\"/" package.blood
+          sed -i.bak "s/BLOOD_VERSION: str = \".*\"/BLOOD_VERSION: str = \"$BLOOD\"/" src/app/build.blood
+          blood --version
+          blood pkg fetch
+          blood check
+          blood test
+          blood build vamplifier.main --release -o vamplifier
+          ./vamplifier version
+
+  tell:
+    name: Open an issue
+    needs: [find, linux-stations, mac-stations, newest-blood]
+    if: failure()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - run: |
+          title="The weekly check found a problem"
+          text="See [this run]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID). Playing real stations: $STATIONS. Newer Blood: $NEWER."
+          issue=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$issue" ]; then gh issue comment "$issue" --body "$text"; else gh issue create --title "$title" --body "$text"; fi
+        env:
+          STATIONS: ${{ needs.linux-stations.result }} on Linux, ${{ needs.mac-stations.result }} on macOS
+          NEWER: ${{ needs.newest-blood.result }}

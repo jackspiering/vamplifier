@@ -1,20 +1,21 @@
 # Vamplifier design
 
-Agreed on 28 December 2026. v1 is in [`src/`](../src/). The experiments that came before it are gone, but the results below refer to them. Their code is in the history, at commit `5c86d5a`.
+Agreed on 28 December 2026, and extended since. The player is in [`src/`](../src/). The experiments that came before it are gone, but the results below refer to them. Their code is in the history, at commit `5c86d5a`.
 
 ## Purpose
 
-A hi-fi internet radio player, first for the author's own daily use and public later. It plays lossless FLAC only. The main source is the M3U playlists on [BitDial.nl](https://bitdial.nl/).
+A hi-fi internet radio player. It plays lossless FLAC only. The main source is the M3U playlists on [BitDial.nl](https://bitdial.nl/).
 
 ## Order
 
-1. **v1:** one program with a full-screen terminal player and simple commands
-2. **Docker:** listening in a browser
-3. **Desktop app:** a native window
+1. **Terminal player** for macOS and Linux: one program with a full-screen player and simple commands
+2. **The same for Windows,** if its sound can be tested. Blood calls its support for Windows experimental.
+3. **Web app** in a Docker image: listening in a browser
+4. **Desktop app:** a native window. For macOS first, and for Windows and Linux later, when Blood is more mature there.
 
-All three share one playback core. The core fetches playlists, connects to stations, unpacks and decodes FLAC and reads track info. It knows nothing about the interface or where the sound goes.
+All of them share one playback core. The core fetches playlists, connects to stations, unpacks and decodes FLAC and reads track info. It knows nothing about the interface or where the sound goes.
 
-## v1
+## Terminal player
 
 ### Included
 
@@ -90,15 +91,34 @@ All three share one playback core. The core fetches playlists, connects to stati
 ## Project
 
 - **Licence:** MIT.
-- **Platforms:** macOS on Apple Silicon, and Linux on x86-64 and ARM.
-- **Builds:** GitHub Actions builds and tests on both systems, so Blood isn't needed on the author's Mac. v1 ships as downloads. Homebrew and similar wait until the repo is public.
+- **Platforms:** macOS 15 or newer on Apple Silicon, and Linux with glibc 2.34 or newer on x86-64 and ARM. Blood by default makes Linux programs for recent processors and glibc 2.36, so `release/build.sh` turns that off. A Raspberry Pi 4 and an old laptop then work too.
+- **Encryption:** Blood's own TLS is early pre-alpha and unaudited. The README and every release say so.
 - **Blood version:** pinned, and updated only on purpose.
 - **When Blood can't do something:** report it to the Blood project and wait. Sound output is the exception, as described above.
-- **Going public:** after about two weeks of using v1 without annoyances, with daily use on one system and short checks on the other.
+
+## Releases
+
+Raising the version number on `main` starts a release. The number is in `package.blood` and `src/app/words.blood`, and `CHANGELOG.md` needs a section for it.
+
+1. **Checks:** every pull request, and every commit on `main`, is built and tested on macOS and on both kinds of Linux. A test station plays noise, and the samples that come out of the system have to be the same. The Linux build also plays on an emulated old processor and starts on old systems, and Homebrew installs all of them.
+2. **Pre-release:** GitHub publishes exactly those files, with checksums. From then on nobody can change them, and the version number can't be used again.
+3. **Install from the internet,** with and without Homebrew, on every system.
+4. **Approval:** the run waits until the author has tried it and presses *Approve*. The run's page has the command to try it.
+5. **Release:** the pre-release becomes the latest version, and the [tap](https://github.com/jackspiering/homebrew-tap) gets the new formula. Nothing is built again.
+
+When something goes wrong:
+
+- **Before the pre-release exists:** fix it on `main`, or choose *Re-run failed jobs* if it was only GitHub or the network.
+- **After that:** reject it, and fix it in a new version. A pre-release that nobody approves does no harm.
+- **After the release:** raise the version number for a fix. If that takes long, put the previous formula back in the tap, for people who don't have Vamplifier yet. That doesn't help those who upgraded already. They need the new version.
+
+Only the last step can write to the tap, with a key that works for nothing else and that GitHub only gives out after the approval.
+
+Once a week, a workflow plays some real stations with the latest version, and tries the newest Blood. It opens an issue when that fails.
 
 ## What we know about the stations
 
-Checked on 28 December 2026, when BitDial listed 70 stations.
+Checked on 28 December 2026, when BitDial's playlist had 70 stations. A day later it had 131.
 
 - 67 send FLAC in an Ogg container and 2 (Rondo Classic) send plain FLAC. Munich Vinyl Radio doesn't list a container.
 - 59 run at 44.1 or 48 kHz, 4 at 96 kHz and 7 at 192 kHz. Half are 16-bit and half are 24-bit.
@@ -112,7 +132,7 @@ Checked on 28 December 2026, when BitDial listed 70 stations.
 | Result | Stations |
 |---|---|
 | Streamed and decoded without a bad frame | 61 |
-| Blocked by this network's DNS filter, but fine through their real address (City Radio, GGRN, Maxxima) | 3 |
+| Blocked by the test network's DNS filter, but fine through their real address (City Radio, GGRN, Maxxima) | 3 |
 | Refused by Blood: the server requires P-384 or P-521 for its TLS key exchange, and Blood only offers X25519 and P-256, see [#245](https://github.com/anomalyco/blood/issues/245) (three ISEKOI stations, Munich Vinyl Radio, Rlocale) | 5 |
 | Refused by Blood: the server doesn't support TLS 1.3, see [#177](https://github.com/anomalyco/blood/issues/177) (Radio X) | 1 |
 
@@ -150,7 +170,7 @@ Maxxima was only checked with `curl` and `openssl`, which showed that it accepts
 
 ### macOS sound experiment
 
-`spike/mac_sound.blood` plays a station on a Mac's default output, also written entirely in Blood. It calls Apple's Audio Queue Services and links no C code of its own. The GitHub workflow `mac.yml` builds it, plays stations into a virtual output ([BlackHole](https://github.com/ExistentialAudio/BlackHole)), records what comes out and compares it with the decoded samples. Run on GitHub's macOS 15 machine:
+`spike/mac_sound.blood` plays a station on a Mac's default output, also written entirely in Blood. It calls Apple's Audio Queue Services and links no C code of its own. A GitHub workflow built it, played stations into a virtual output ([BlackHole](https://github.com/ExistentialAudio/BlackHole)), recorded what came out and compared it with the decoded samples. Run on GitHub's macOS 15 machine:
 
 | Station's audio | Output's rate before | Samples that came out unchanged |
 |---|---|---|

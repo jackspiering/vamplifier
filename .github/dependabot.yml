@@ -1,0 +1,10 @@
+# Keeps the actions in the workflows up to date. Blood is updated by hand, on purpose.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

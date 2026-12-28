@@ -1,0 +1,171 @@
+# Releases Vamplifier when `main` gets a new version number. The files that people get
+# are the ones that were tried: nothing is built again after the checks.
+#
+#   checks, then a pre-release, then an install from the internet on every system,
+#   then someone's approval, then the latest version and Homebrew
+#
+# docs/design.md explains it, and what to do when it fails.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  version:
+    name: Is this a new version?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.look.outputs.version }}
+      todo: ${{ steps.look.outputs.todo }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: look
+        run: |
+          version=$(release/version.sh)
+          todo=$(release/state.sh "$version" "$GITHUB_SHA")
+          echo "$version: $todo" | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "version=$version"; echo "todo=$todo"; } >> "$GITHUB_OUTPUT"
+
+  checks:
+    name: Checks
+    uses: ./.github/workflows/checks.yml
+
+  publish:
+    name: Publish a pre-release
+    needs: [version, checks]
+    if: needs.version.outputs.todo == 'publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency: publish
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: download-*
+          path: downloads
+          merge-multiple: true
+      - run: release/publish.sh "$VERSION" "$GITHUB_SHA" downloads
+      - name: Explain how to try it
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOT
+          ## Try Vamplifier $VERSION before you approve it
+
+          On a Mac:
+
+          \`\`\`sh
+          curl -fL https://github.com/$GH_REPO/releases/download/v$VERSION/vamplifier-macos-arm64.tar.gz | tar -xz -C /tmp && /tmp/vamplifier/vamp
+          \`\`\`
+
+          On Linux:
+
+          \`\`\`sh
+          curl -fL https://github.com/$GH_REPO/releases/download/v$VERSION/vamplifier-linux-\$(uname -m).tar.gz | tar -xz -C /tmp && /tmp/vamplifier/vamp
+          \`\`\`
+
+          Then press **Review deployments** on this page. **Approve** makes it the latest version, and gives it to Homebrew. **Reject** leaves it as a pre-release that nobody gets by themselves.
+          EOT
+
+  try:
+    name: Install it from the internet (${{ matrix.name }})
+    needs: [version, publish]
+    if: ${{ !cancelled() && !failure() && needs.version.outputs.todo != 'nothing' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux x86-64, os: ubuntu-24.04 }
+          - { name: Linux ARM, os: ubuntu-24.04-arm }
+          - { name: macOS, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      FROM: https://github.com/${{ github.repository }}/releases/download/v${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Nobody can change it any more
+        run: gh api "repos/$GH_REPO/releases/tags/v$VERSION" --jq .immutable | grep -x true
+      - name: With Homebrew
+        run: |
+          if [ -d /home/linuxbrew ]; then PATH=/home/linuxbrew/.linuxbrew/bin:$PATH; fi
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/SHA256SUMS" "$FROM/SHA256SUMS"
+          test/brew.sh "$VERSION" "$FROM" "$RUNNER_TEMP/SHA256SUMS"
+      - name: Without Homebrew
+        run: |
+          file=vamplifier-$(uname -sm | sed "s/Darwin /macos-/; s/Linux /linux-/").tar.gz
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o "$file" "$FROM/$file"
+          grep "$file" SHA256SUMS | shasum -a 256 -c -
+          tar -xzf "$file"
+          vamplifier/vamp version | grep -F "Vamplifier $VERSION "
+          vamplifier/vamp list > stations
+          wc -l stations
+          [ "$(wc -l < stations)" -gt 10 ]
+      - name: On older Linux systems
+        if: runner.os == 'Linux'
+        run: test/old-linux.sh "$VERSION" "$RUNNER_TEMP"/vamplifier-linux-*.tar.gz
+
+  approve:
+    name: Make it the latest version
+    needs: [version, try]
+    if: ${{ !cancelled() && !failure() && needs.version.outputs.todo != 'nothing' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Waits here until someone approves. This is also the only place that has the key
+    # to the Homebrew tap.
+    environment:
+      name: release
+      url: https://github.com/${{ github.repository }}/releases/tag/v${{ needs.version.outputs.version }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: release/promote.sh "$VERSION"
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          TAP_KEY: ${{ secrets.TAP_KEY }}
+
+  done:
+    name: Install it like everyone else (${{ matrix.name }})
+    needs: [version, approve]
+    if: ${{ !cancelled() && !failure() && needs.version.outputs.todo != 'nothing' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-24.04 }
+          - { name: macOS, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: As the README says
+        run: |
+          if [ -d /home/linuxbrew ]; then PATH=/home/linuxbrew/.linuxbrew/bin:$PATH; fi
+          brew install jackspiering/tap/vamplifier
+          "$(brew --prefix)/bin/vamp" version | grep -F "Vamplifier $VERSION "
+          file=vamplifier-$(uname -sm | sed "s/Darwin /macos-/; s/Linux /linux-/").tar.gz
+          curl -fL "https://github.com/$GH_REPO/releases/latest/download/$file" | tar -xz
+          vamplifier/vamp version | grep -F "Vamplifier $VERSION "

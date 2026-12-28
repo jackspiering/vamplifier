@@ -1,5 +1,5 @@
 #!/bin/sh
-# Plays a test station with v1 on a Mac's default output, records what comes out
+# Plays a test station with Vamplifier on a Mac's default output, records what comes out
 # and checks that every sample arrived unchanged. The output must be a loopback
 # device such as BlackHole, chosen with `mac-audio use`. Run one at a time: all
 # runs share the same output and its sample rate.
