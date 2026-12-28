@@ -89,7 +89,7 @@ jobs:
           sed -i.bak "s/toolchain: \".*\"/toolchain: \"$BLOOD\"/" package.blood
           sed -i.bak "s/BLOOD_VERSION: str = \".*\"/BLOOD_VERSION: str = \"$BLOOD\"/" src/app/build.blood
           blood --version
-          blood pkg fetch
+          blood pkg update
           blood check
           blood test
           blood build vamplifier.main --release -o vamplifier
