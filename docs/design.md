@@ -1,0 +1,117 @@
+# Vamplifier design
+
+Agreed on 28 December 2026. Only the streaming experiment in [`spike/`](../spike/) exists so far.
+
+## Purpose
+
+A hi-fi internet radio player, first for the author's own daily use and public later. It plays lossless FLAC only. The main source is the M3U playlists on [BitDial.nl](https://bitdial.nl/).
+
+## Order
+
+1. **v1:** one program with a full-screen terminal player and simple commands
+2. **Docker:** listening in a browser
+3. **Desktop app:** a native window
+
+All three share one playback core. The core fetches playlists, connects to stations, unpacks and decodes FLAC and reads track info. It knows nothing about the interface or where the sound goes.
+
+## v1
+
+### Included
+
+- Browse BitDial's stations, search by name and filter by quality
+- Add your own FLAC M3U or stream address. Anything that isn't FLAC gets a friendly refusal.
+- Play, stop, volume, track info and automatic reconnect
+- Favourites and track history
+- A sleep timer that fades out
+- `vamplifier` as the command, with `vamp` as a shortcut
+
+### Left out
+
+- Genre and country browsing. BitDial's M3U doesn't contain them, so this comes later.
+- Media keys and the system's "now playing" controls
+- A background service. Closing the program stops the music, so `vamp play <station>` keeps its terminal busy and there is no `vamp stop`.
+
+### Sound
+
+- Switch the audio device to the station's sample rate where possible, while other apps keep their sound.
+- Show it when audio is being resampled. PipeWire allows only 48 kHz by default, so on Linux also explain the setting that fixes this. Never change it for the user.
+- Vamplifier has its own volume. At 100% it leaves the samples untouched.
+- Write the sound output in Blood, calling the system's audio directly. If that turns out not to work, bundle [miniaudio](https://miniaud.io/).
+
+### Look
+
+- Station list on the left, what's playing on the right. On a narrow terminal, the panel moves below the list.
+- Plain labels, with the blood theme in status messages, empty screens and errors:
+
+| Moment | Text |
+|---|---|
+| Connecting | Finding a vein... |
+| Buffering | Clotting... |
+| Connection lost | Flatlined. Reviving... |
+| Sleep timer | Bleeding out in 30 min |
+| No favourites | Your blood bank is empty |
+
+- Red sound bars that follow the music, and a small bat that sleeps when playback stops. One key turns the animation off.
+
+### Defaults
+
+- Stations that can't play stay in the list and say why when selected.
+- Plain HTTP stations are allowed.
+- If BitDial can't be reached, use the last downloaded playlist.
+- On start, the last station is selected but doesn't start playing.
+- Favourites, history and settings stay on the computer, in the standard folders for each system. History keeps the last 1,000 tracks.
+
+## Docker
+
+- Reachable only through a Tailscale sidecar that runs [Tailscale Serve](https://tailscale.com/kb/1312/serve).
+- Serve passes on the visitor's Tailscale login, which is their Vamplifier account. Each account has its own favourites and history, and Vamplifier stores no passwords.
+- Vamplifier listens on localhost only, inside the network it shares with the sidecar. Otherwise someone could reach it directly and pretend to be another user.
+- Visitors without a Tailscale login, such as tagged devices, share one guest account.
+- The container passes the station's audio on, and the browser decodes it.
+
+## Project
+
+- **Licence:** MIT.
+- **Platforms:** macOS on Apple Silicon, and Linux on x86-64 and ARM.
+- **Builds:** GitHub Actions builds and tests on both systems, so Blood isn't needed on the author's Mac. v1 ships as downloads. Homebrew and similar wait until the repo is public.
+- **Blood version:** pinned, and updated only on purpose.
+- **When Blood can't do something:** report it to the Blood project and wait. Sound output is the exception, as described above.
+- **Going public:** after about two weeks of using v1 without annoyances, with daily use on one system and short checks on the other.
+
+## What we know about the stations
+
+Checked on 28 December 2026, when BitDial listed 70 stations.
+
+- 67 send FLAC in an Ogg container and 2 (Rondo Classic) send plain FLAC. Munich Vinyl Radio doesn't list a container.
+- 59 run at 44.1 or 48 kHz, 4 at 96 kHz and 7 at 192 kHz. Half are 16-bit and half are 24-bit.
+- 21 use plain HTTP, and 6 redirect to another address.
+- At least 22 sent an artist or title in the first seconds. 17 did so inside the FLAC stream and 5 through ICY metadata, an older method where the player has to ask for titles. For the others, track history may stay empty.
+
+### Streaming experiment
+
+`spike/` streams a station with Blood 0.0.25, unpacks it and decodes it. It has no sound output. Run from this Linux server:
+
+| Result | Stations |
+|---|---|
+| Streamed and decoded without a bad frame | 61 |
+| Blocked by this network's DNS filter, but fine through their real address (City Radio, GGRN, Maxxima) | 3 |
+| Refused by Blood: the server requires P-384 or P-521 for its TLS key exchange, and Blood only offers X25519 and P-256, see [#245](https://github.com/anomalyco/blood/issues/245) (three ISEKOI stations, Munich Vinyl Radio, Rlocale) | 5 |
+| Refused by Blood: the server doesn't support TLS 1.3, see [#177](https://github.com/anomalyco/blood/issues/177) (Radio X) | 1 |
+
+Maxxima was only checked with `curl` and `openssl`, which showed that it accepts a key exchange Blood supports. Munich Vinyl Radio also returns 401 here, probably because it is limited to Germany.
+
+- **Longer run:** 6 of 8 stations played for the full four minutes without a bad frame, through five track changes. SECTOR 90s and Radio Club 80 Retro were cut off within a minute.
+- **Speed:** decoding ran at least 560 times faster than real time, including 24-bit / 192 kHz.
+- **Start:** the first audio was ready about 0.3 seconds after connecting, and always within 0.9 seconds.
+- **Dropped connections:** several SECTOR streams and one Radio Club 80 stream were cut off after audio arrived slower than real time, while many stations were being tested at once. Tested again with only those two running, SECTOR 90s and Radio Club 80 Retro both kept up for 90 seconds. v1 still needs a generous buffer and a quick reconnect.
+- **Blocked names:** Blood refuses to connect if any of a name's addresses is private, even when another one works. That is what stopped GGRN.
+
+## Still to prove
+
+- [ ] Sound output from Blood on macOS
+- [ ] Sound output from Blood on Linux, through PipeWire's PulseAudio socket
+- [x] Unpacking a live Ogg stream, including track changes
+- [x] Redirects and servers that reply with HTTP/1.0
+- [x] Plain FLAC streams
+- [x] Decoding 24-bit / 192 kHz in real time
+- [ ] Browsers playing these live Ogg FLAC streams (Docker only)

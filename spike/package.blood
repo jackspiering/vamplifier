@@ -1,0 +1,17 @@
+/// Throwaway experiment: can Blood stream and decode live BitDial stations?
+Package {
+    name: "spike"
+    version: "0.0.1"
+    entry: "spike.main"
+    toolchain: "0.0.25"
+    deps: [
+        Dep { name: "flac", source: .Blood }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http.tls", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
