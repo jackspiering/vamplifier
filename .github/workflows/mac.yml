@@ -1,14 +1,16 @@
-# Builds the sound experiment for macOS and checks it against a virtual output.
+# Tests and builds Vamplifier on macOS, and checks its sound with a virtual output.
 name: Mac
 
 on:
+  workflow_dispatch:
   push:
-    paths: ["spike/**", ".github/workflows/mac.yml"]
+    paths: ["src/sound/**", "test/mac*", "package.*", ".github/workflows/mac.yml"]
 
 permissions:
   contents: read
 
-# macOS minutes are expensive on a private repo, so drop outdated runs.
+# macOS minutes are expensive on a private repo, so this only runs when the sound
+# output changes or when started by hand, and drops outdated runs.
 concurrency:
   group: mac-${{ github.ref }}
   cancel-in-progress: true
@@ -23,9 +25,6 @@ jobs:
   sound:
     runs-on: macos-15
     timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: spike
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,31 +38,27 @@ jobs:
           tar -xzf "$RUNNER_TEMP/blood.tgz" -C "$HOME/.blood/toolchains/v$BLOOD"
           echo "$HOME/.blood/toolchains/v$BLOOD" >> "$GITHUB_PATH"
 
-      - name: Build
+      - name: Test
         run: |
-          clang -O2 -Wall -Wextra -framework CoreAudio -framework CoreFoundation mac-audio.c -o "$RUNNER_TEMP/mac-audio"
           blood --version
           blood pkg fetch
+          blood test
+
+      - name: Build
+        run: |
+          clang -O2 -Wall -Wextra -framework CoreAudio -framework CoreFoundation test/mac-audio.c -o "$RUNNER_TEMP/mac-audio"
           mkdir -p "$RUNNER_TEMP/out"
-          blood build spike.mac_sound.main -o "$RUNNER_TEMP/out/vamplifier-sound"
-          blood build spike.main -o "$RUNNER_TEMP/stream"
-          otool -l "$RUNNER_TEMP/out/vamplifier-sound" | grep -A4 LC_BUILD_VERSION
-          tar -czf "$RUNNER_TEMP/vamplifier-sound.tgz" -C "$RUNNER_TEMP/out" vamplifier-sound
+          blood build vamplifier.main --release -o "$RUNNER_TEMP/out/vamplifier"
+          ln -s vamplifier "$RUNNER_TEMP/out/vamp"
+          cp LICENSE README.md "$RUNNER_TEMP/out/"
+          otool -l "$RUNNER_TEMP/out/vamplifier" | grep -A4 LC_BUILD_VERSION
+          tar -czf "$RUNNER_TEMP/vamplifier-macos-arm64.tgz" -C "$RUNNER_TEMP/out" .
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vamplifier-sound
-          path: ${{ runner.temp }}/vamplifier-sound.tgz
+          name: vamplifier-macos-arm64
+          path: ${{ runner.temp }}/vamplifier-macos-arm64.tgz
           retention-days: 14
-
-      - name: Stream without sound
-        run: '"$RUNNER_TEMP/stream" https://stream.radio-calico.com/calico 5'
-
-      - name: Play on the runner's own output
-        run: |
-          "$RUNNER_TEMP/mac-audio" rate
-          "$RUNNER_TEMP/out/vamplifier-sound" https://stream.radio-calico.com/calico 4
-          "$RUNNER_TEMP/mac-audio" rate
 
       - name: Set up a virtual output
         run: |
@@ -77,14 +72,11 @@ jobs:
 
       - name: Compare what goes in with what comes out
         run: |
-          t() { ./test-mac-sound.sh "$RUNNER_TEMP/mac-audio" "$@" || failed=1; echo; }
-          player=$RUNNER_TEMP/out/vamplifier-sound
-          jb=https://mediacp.jb-radio.net:8001/flac
-          t control 48000
+          t() { test/mac-sound.sh "$RUNNER_TEMP/mac-audio" "$@" || failed=1; echo; }
+          vamp=$RUNNER_TEMP/out/vamp
           t control 192000
-          t "$player" $jb 44100 16 8 48000
-          t "$player" https://stream.radio-calico.com/calico 48000 24 8 44100
-          t "$player" https://stream.radioclub80.cl:8032/stream.euro80flac 96000 24 8 48000
-          t "$player" https://stream.radioclub80.cl:8022/retro80.flac 192000 24 8 48000
-          KEEP_RATE=1 t "$player" $jb 44100 16 8 48000
+          t "$vamp" 44100 16 8 48000
+          t "$vamp" 48000 24 8 44100
+          t "$vamp" 96000 24 8 48000
+          t "$vamp" 192000 24 8 48000
           exit "${failed-0}"

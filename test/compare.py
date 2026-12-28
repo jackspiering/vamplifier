@@ -52,3 +52,9 @@ for kind, at, n, *silent in events[:12]:
         print(f"  {ms(at):.0f} ms: next {ms(n - at):.0f} ms not found")
     else:
         print(f"  {ms(at):.0f} ms: {ms(n):.1f} ms of {'silence' if silent[0] else 'other sound'} in between")
+
+# The output holds on to its last, half-filled buffer until more sound comes. So up
+# to 50 ms may be missing, but only at the very end.
+at_end = len(events) == 1 and events[0][0] == "lost" and events[0][2] == total and lost <= 5 * block
+if not total or (events and not at_end):
+    sys.exit("not the same")
