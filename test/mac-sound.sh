@@ -4,7 +4,10 @@
 # device such as BlackHole, chosen with `mac-audio use`. Run one at a time: all
 # runs share the same output and its sample rate.
 #
-# usage: mac-sound.sh AUDIO_HELPER VAMP RATE BITS SECONDS START_RATE
+# With OUTPUT, the loopback device has that name and isn't the default output.
+# Vamplifier then gets it as the output that the user chose.
+#
+# usage: [OUTPUT=NAME] mac-sound.sh AUDIO_HELPER VAMP RATE BITS SECONDS START_RATE
 #        mac-sound.sh AUDIO_HELPER control RATE
 #
 # START_RATE is what the output is set to beforehand, so the player has to change
@@ -57,8 +60,14 @@ PY
 fi
 
 vamp=$2 rate=$3 bits=$4 seconds=$5 before=$6
-echo "== $bits-bit / $rate Hz, output starts at $before Hz"
+echo "== $bits-bit / $rate Hz, output starts at $before Hz${OUTPUT:+, chosen: $OUTPUT}"
 export HOME="$dir" # settings of its own
+if [ -n "${OUTPUT-}" ]; then
+  settings="$HOME/Library/Application Support/Vamplifier"
+  mkdir -p "$settings"
+  printf '{"output": "%s"}' "$("$audio" id "$OUTPUT" 2>/dev/null)" | tee "$settings/settings.json"
+  echo
+fi
 port=$((20000 + rate / 100 + bits))
 python3 "$here/station.py" $port "$dir/sent.raw" "$rate" "$bits" "$seconds" > "$dir/station.log" &
 station=$!

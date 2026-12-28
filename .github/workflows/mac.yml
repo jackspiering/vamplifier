@@ -79,4 +79,7 @@ jobs:
           t "$vamp" 48000 24 8 44100
           t "$vamp" 96000 24 8 48000
           t "$vamp" 192000 24 8 48000
+          # The user chose an output that isn't the system's.
+          "$RUNNER_TEMP/mac-audio" use "Null Audio Device" || "$RUNNER_TEMP/mac-audio" use "Apple Virtual Sound Device"
+          OUTPUT="BlackHole 2ch" t "$vamp" 44100 16 8 48000
           exit "${failed-0}"

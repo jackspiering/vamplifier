@@ -1,10 +1,12 @@
 // Test helper for macOS. Not part of Vamplifier.
 //
 //   mac-audio use NAME       make NAME the default output, at full volume
-//   mac-audio rate [HZ]      show or set the default output's sample rate
-//   mac-audio record OUT     save what the default output plays, as 24-bit, until
-//                            stopped. Needs a loopback device such as BlackHole.
+//   mac-audio id NAME        show the ID that macOS keeps for NAME
+//   mac-audio rate [HZ]      show or set the output's sample rate
+//   mac-audio record OUT     save what the output plays, as 24-bit, until stopped.
+//                            Needs a loopback device such as BlackHole.
 //
+// `rate` and `record` are about the default output, or the one named in $OUTPUT.
 // Recording never changes the sample rate, so it can't hide a player that doesn't.
 #include <CoreAudio/CoreAudio.h>
 #include <math.h>
@@ -23,7 +25,36 @@ static AudioObjectPropertyAddress at(UInt32 selector, UInt32 scope, UInt32 eleme
   return (AudioObjectPropertyAddress){selector, scope, element};
 }
 
+static void get_text(AudioDeviceID d, UInt32 selector, char *text, size_t room) {
+  CFStringRef s = NULL;
+  UInt32 n = sizeof s;
+  AudioObjectPropertyAddress a = at(selector, GLOBAL, 0);
+  snprintf(text, room, "?");
+  if (AudioObjectGetPropertyData(d, &a, 0, NULL, &n, &s) || !s) return;
+  CFStringGetCString(s, text, (CFIndex)room, kCFStringEncodingUTF8);
+  CFRelease(s);
+}
+
+// The output called NAME. Without one, the program ends.
+static AudioDeviceID named(const char *name) {
+  AudioDeviceID all[64];
+  UInt32 n = sizeof all;
+  AudioObjectPropertyAddress a = at(kAudioHardwarePropertyDevices, GLOBAL, 0);
+  CHECK(AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, &n, all), "listing devices");
+  AudioDeviceID found = 0;
+  for (UInt32 i = 0; i < n / sizeof *all; i++) {
+    char text[256];
+    get_text(all[i], kAudioObjectPropertyName, text, sizeof text);
+    fprintf(stderr, "device: %s\n", text);
+    if (!strcmp(text, name)) found = all[i];
+  }
+  if (!found) { fprintf(stderr, "no device called %s\n", name); exit(1); }
+  return found;
+}
+
 static AudioDeviceID output(void) {
+  const char *name = getenv("OUTPUT");
+  if (name) return named(name);
   AudioDeviceID d = 0;
   UInt32 n = sizeof d;
   AudioObjectPropertyAddress a = at(kAudioHardwarePropertyDefaultOutputDevice, GLOBAL, 0);
@@ -40,25 +71,8 @@ static double get_rate(AudioDeviceID d) {
 }
 
 static int use(const char *name) {
-  AudioDeviceID all[64];
-  UInt32 n = sizeof all;
-  AudioObjectPropertyAddress a = at(kAudioHardwarePropertyDevices, GLOBAL, 0);
-  CHECK(AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, &n, all), "listing devices");
-  AudioDeviceID found = 0;
-  for (UInt32 i = 0; i < n / sizeof *all; i++) {
-    CFStringRef s = NULL;
-    UInt32 sn = sizeof s;
-    char text[256] = "?";
-    a = at(kAudioObjectPropertyName, GLOBAL, 0);
-    if (!AudioObjectGetPropertyData(all[i], &a, 0, NULL, &sn, &s) && s) {
-      CFStringGetCString(s, text, sizeof text, kCFStringEncodingUTF8);
-      CFRelease(s);
-    }
-    printf("device: %s\n", text);
-    if (!strcmp(text, name)) found = all[i];
-  }
-  if (!found) { fprintf(stderr, "no device called %s\n", name); return 1; }
-  a = at(kAudioHardwarePropertyDefaultOutputDevice, GLOBAL, 0);
+  AudioDeviceID found = named(name);
+  AudioObjectPropertyAddress a = at(kAudioHardwarePropertyDefaultOutputDevice, GLOBAL, 0);
   CHECK(AudioObjectSetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, sizeof found, &found), "choosing the output");
   for (UInt32 e = 0; e <= 2; e++) {
     Float32 v = 1;
@@ -70,6 +84,13 @@ static int use(const char *name) {
     printf("volume %u: %.3f\n", (unsigned)e, v);
   }
   return output() == found ? 0 : 1;
+}
+
+static int id(const char *name) {
+  char text[256];
+  get_text(named(name), kAudioDevicePropertyDeviceUID, text, sizeof text);
+  puts(text);
+  return 0;
 }
 
 static int rate(const char *hz) {
@@ -154,8 +175,9 @@ static int record(const char *path) {
 
 int main(int argc, char **argv) {
   if (argc >= 3 && !strcmp(argv[1], "use")) return use(argv[2]);
+  if (argc >= 3 && !strcmp(argv[1], "id")) return id(argv[2]);
   if (argc >= 2 && !strcmp(argv[1], "rate")) return rate(argc > 2 ? argv[2] : NULL);
   if (argc >= 3 && !strcmp(argv[1], "record")) return record(argv[2]);
-  fprintf(stderr, "usage: mac-audio use NAME | rate [HZ] | record OUT\n");
+  fprintf(stderr, "usage: mac-audio use NAME | id NAME | rate [HZ] | record OUT\n");
   return 2;
 }
