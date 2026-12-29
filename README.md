@@ -20,67 +20,156 @@ It is written in [Blood](https://github.com/anomalyco/blood), a new programming 
 
 ## Install
 
-You need a Mac with Apple Silicon and macOS 15 or newer, or Linux on x86-64 or ARM with PipeWire.
+| | You need |
+|---|---|
+| **macOS** | A Mac with Apple Silicon, and macOS 15 or newer |
+| **Linux** | x86-64 or ARM (64-bit), PipeWire with `pipewire-pulse`, and glibc 2.34 or newer. Debian 12, Ubuntu 22.04, Fedora 35 and everything after them have that glibc. |
 
-### Homebrew, on macOS and Linux
+### With Homebrew
+
+This is the easiest way, on macOS and Linux. If you don't have Homebrew yet, get it from [brew.sh](https://brew.sh/).
 
 ```sh
 brew install jackspiering/tap/vamplifier
 ```
 
-Then type `vamp` to open it. `brew upgrade vamplifier` gets you the newest version.
+Then open the player:
+
+```sh
+vamp
+```
+
+That's all. Because you typed the full name, Homebrew adds the [tap](https://github.com/jackspiering/homebrew-tap) and trusts Vamplifier for you.
+
+### Trust the tap
+
+A tap is a list of software that isn't Homebrew's own. Installing from one runs code from that tap on your computer, so Homebrew 6 and newer ignore a tap until you say that you trust it.
+
+You only have to do this yourself if you add the tap first, or if you see this error:
+
+```
+Error: Refusing to load formula jackspiering/tap/vamplifier from untrusted tap jackspiering/tap.
+```
+
+1. Add the tap:
+
+   ```sh
+   brew tap jackspiering/tap
+   ```
+
+2. Trust Vamplifier, and nothing else in the tap:
+
+   ```sh
+   brew trust --formula jackspiering/tap/vamplifier
+   ```
+
+3. Install it:
+
+   ```sh
+   brew install vamplifier
+   ```
+
+You can also trust the whole tap with `brew trust jackspiering/tap`. That includes everything that is ever added to it, so step 2 is the safer choice.
+
+`brew trust` shows what you trust now, and `brew untrust --formula jackspiering/tap/vamplifier` takes it back. Homebrew explains more in [Tap Trust](https://docs.brew.sh/Tap-Trust).
+
+### Update or remove
+
+```sh
+brew update
+brew upgrade vamplifier
+```
+
+A plain `brew upgrade` updates everything at once, but skips Vamplifier without telling you if you don't trust it. If `brew trust` lists neither Vamplifier nor `jackspiering/tap`, do step 2 of [Trust the tap](#trust-the-tap).
+
+To remove Vamplifier and the tap:
+
+```sh
+brew uninstall vamplifier
+brew untap jackspiering/tap
+```
+
+That also takes back your trust in Vamplifier. If you trusted the whole tap, run `brew untrust jackspiering/tap` too. Your favourites and settings stay, in [these folders](#your-data).
 
 ### Without Homebrew
 
-```sh
-# macOS
-curl -fL https://github.com/jackspiering/vamplifier/releases/latest/download/vamplifier-macos-arm64.tar.gz | tar -xz
+1. Download it. This makes a folder called `vamplifier` in the folder you are in.
 
-# Linux
-curl -fL https://github.com/jackspiering/vamplifier/releases/latest/download/vamplifier-linux-$(uname -m).tar.gz | tar -xz
+   On macOS:
 
-# Then, on both
-./vamplifier/vamp
-```
+   ```sh
+   curl -fL https://github.com/jackspiering/vamplifier/releases/latest/download/vamplifier-macos-arm64.tar.gz | tar -xz
+   ```
 
-This makes a folder called `vamplifier`, which you can put anywhere. If you download the file with a browser instead, macOS refuses to open it, because Vamplifier isn't signed by Apple. The command above avoids that.
+   On Linux:
 
-On Linux you need glibc 2.34 or newer. Debian 12, Ubuntu 22.04, Fedora 35 and everything after them have it.
+   ```sh
+   curl -fL https://github.com/jackspiering/vamplifier/releases/latest/download/vamplifier-linux-$(uname -m).tar.gz | tar -xz
+   ```
+
+2. Open the player:
+
+   ```sh
+   ./vamplifier/vamp
+   ```
+
+3. To open it with just `vamp` from any folder, make a link to it. First put the `vamplifier` folder where you want to keep it, because the link stops working when you move it. Then run this in the folder that contains it:
+
+   ```sh
+   sudo mkdir -p /usr/local/bin
+   sudo ln -sf "$PWD/vamplifier/vamp" /usr/local/bin/vamp
+   ```
+
+To update, run the download again in the same place. To remove it, delete the folder and the link.
+
+On macOS, use the command and not your browser. Vamplifier isn't signed by Apple, so macOS refuses to open it when it comes from a browser.
 
 ## Use
 
+Type `vamp` to open the player, choose a station with the arrow keys and press `Enter`. Press `?` for all keys.
+
+| Key | What it does |
+|---|---|
+| `Enter`, or a click | Play a station |
+| `Space`, or a click on the button | Pause, and play again |
+| `+`, `-` | Volume |
+| `f` | Add a station to your favourites, or remove it |
+| `/` | Search by name, genre, quality or source |
+| `h` | Show only 24-bit, only above 48 kHz, or all |
+| `a` | Add a stream or a playlist |
+| `d` | Remove a station you added |
+| `t` | Sleep timer: 15, 30 or 60 minutes, or off |
+| `o` | Choose the sound output |
+| `r` | Fetch the stations again |
+| `n` | Nerd stats |
+| `g` | Live log, below the stations |
+| `c`, or drag with the mouse | Copy text |
+| `l` | Light or dark |
+| `b` | Sound wave on or off |
+| `Tab`, or `1` to `5` | Stations, favourites, history, settings and about |
+| `Esc` | Back to the stations |
+| `q` | Quit |
+
+A red `x` marks a station that can't play. Either it didn't work when you tried it, or its server asks for a kind of encryption that Vamplifier doesn't support yet. That waits for Blood. Select a station to see why, above the keys.
+
+### Commands
+
+You can also use Vamplifier without opening the player:
+
 ```sh
-vamp                             # open the player
-vamp list paradise               # list stations with this word in their name
+vamp list                        # list all stations
+vamp list paradise               # only those with this word in their name
 vamp list 24-bit 192             # or in their quality or source
 vamp play "sector 90s"           # play one station until you press Ctrl-C
 vamp play "naim jazz" --volume 60 --sleep 30
 vamp add https://example.org/my-stream.flac
 vamp add my-stations.m3u
-vamp history
+vamp remove "my station"         # remove a station you added
+vamp history                     # the tracks you heard
+vamp help
 ```
 
-`vamp` is short for `vamplifier`. In the player, press `?` to see all keys. These do the most:
-
-| Key | |
-|---|---|
-| `Enter`, or a click | Play a station |
-| `Space`, or a click on the button | Pause, and play again |
-| `+`, `-` | Volume |
-| `f` | Make a station a favourite |
-| `/` | Search by name, genre, quality or source |
-| `t` | Sleep timer |
-| `n` | Nerd stats |
-| `g` | Live log, below the stations |
-| `c`, or drag with the mouse | Copy text |
-| `l` | Light or dark |
-| `o` | Choose the sound output |
-| `r` | Fetch the stations again |
-| `4` | Settings: sources of stations, sound output and options |
-| `5` | About: your version and system, and where the log is |
-| `Esc` | Back to the stations |
-
-A red `x` marks a station that can't play. Either it didn't work when you tried it, or its server asks for a kind of encryption that Vamplifier doesn't support yet. That waits for Blood. Select a station to see why, above the keys.
+`vamp` is short for `vamplifier`. With Homebrew, both work.
 
 ### Copy text
 
@@ -96,17 +185,21 @@ Press `n` to see the download, what FLAC saves, the connection and its encryptio
 
 ## Sound
 
-- **Sample rate:** Vamplifier asks your sound output to run at the station's own rate, and tells you when the system resamples instead, and why.
-- **Output:** Vamplifier plays on the system's output, or on the one you choose with `o`. If that one is unplugged, it goes back to the system's.
-- **PipeWire:** it uses 48 kHz for everything unless you allow more. Put this in `~/.config/pipewire/pipewire.conf.d/rates.conf` and log in again:
-
-  ```
-  context.properties = {
-      default.clock.allowed-rates = [ 44100 48000 88200 96000 176400 192000 ]
-  }
-  ```
-
 - **Volume:** at 100%, Vamplifier doesn't change a single bit. Below that, it does its own calculation at 24 bits.
+- **Output:** Vamplifier plays on the system's output, or on the one you choose with `o`. If that one is unplugged, it goes back to the system's.
+- **Sample rate:** Vamplifier asks your sound output to run at the station's own rate. When the system resamples instead, it tells you, and why.
+
+### Allow more sample rates on Linux
+
+PipeWire uses 48 kHz for everything unless you allow more. Put this in `~/.config/pipewire/pipewire.conf.d/rates.conf` and log in again:
+
+```
+context.properties = {
+    default.clock.allowed-rates = [ 44100 48000 88200 96000 176400 192000 ]
+}
+```
+
+PipeWire only switches while no other program plays sound, and your sound card must support the rate.
 
 ## Your data
 
@@ -115,6 +208,8 @@ Nothing leaves your computer except these requests:
 - to BitDial, and to the playlists you add
 - to the stations you play
 - once a week, or when you refresh, to all listed stations, but without asking for sound: to see their genre, and whether Vamplifier can reach them. Servers that don't answer are asked again at the next start. You can turn this off in Settings.
+
+Vamplifier keeps its files here:
 
 | | Linux | macOS |
 |---|---|---|
@@ -134,7 +229,12 @@ If you find a security problem, please [report it privately](https://github.com/
 
 ## When something goes wrong
 
-Vamplifier writes problems with stations, sound outputs and files to `vamplifier.log`. It has at most 2 MB of them, and no track titles. To see what happens as it happens, press `g`, and `c` to copy that. [Open an issue](https://github.com/jackspiering/vamplifier/issues/new/choose) and paste the last part.
+- **Homebrew refuses to load the formula:** [trust the tap](#trust-the-tap).
+- **macOS refuses to open Vamplifier:** you downloaded it with a browser. Delete it, and [use the command](#without-homebrew) instead.
+- **The sound is resampled on Linux:** [allow more sample rates](#allow-more-sample-rates-on-linux).
+- **A station won't play:** select it to see why, above the keys.
+
+For anything else, look in the log. Vamplifier writes problems with stations, sound outputs and files to `vamplifier.log`, in [this folder](#your-data). It has at most 2 MB of them, and no track titles. To see what happens as it happens, press `g`, and `c` to copy that. Then [open an issue](https://github.com/jackspiering/vamplifier/issues/new/choose) and paste the last part.
 
 ## What's next
 
@@ -146,7 +246,7 @@ The [design](docs/design.md) explains the choices behind Vamplifier.
 
 ## Build it yourself
 
-Install [Blood](https://github.com/anomalyco/blood) 0.0.26, then:
+Install [Blood](https://github.com/anomalyco/blood) 0.0.26, then run this in a copy of this repository:
 
 ```sh
 blood pkg fetch
