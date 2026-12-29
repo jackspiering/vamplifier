@@ -87,8 +87,11 @@ jobs:
 
   try:
     name: Install it from the internet (${{ matrix.name }})
-    needs: [version, publish]
-    if: ${{ !cancelled() && !failure() && needs.version.outputs.todo != 'nothing' }}
+    needs: [version, checks, publish]
+    # Looks at the results themselves, because failure() doesn't see a job that GitHub
+    # cancelled, as it does when it has no Mac free. `publish` is skipped when the
+    # pre-release is there already.
+    if: ${{ !cancelled() && needs.checks.result == 'success' && (needs.publish.result == 'success' || needs.version.outputs.todo == 'approve') }}
     strategy:
       fail-fast: false
       matrix:
@@ -130,7 +133,7 @@ jobs:
   approve:
     name: Make it the latest version
     needs: [version, try]
-    if: ${{ !cancelled() && !failure() && needs.version.outputs.todo != 'nothing' }}
+    if: ${{ !cancelled() && needs.try.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Waits here until someone approves. This is also the only place that has the key
@@ -152,7 +155,7 @@ jobs:
   done:
     name: Install it like everyone else (${{ matrix.name }})
     needs: [version, approve]
-    if: ${{ !cancelled() && !failure() && needs.version.outputs.todo != 'nothing' }}
+    if: ${{ !cancelled() && needs.approve.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
