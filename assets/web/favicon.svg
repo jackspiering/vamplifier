@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
-  <g fill="#DC1F3A">
-    <path d="M0 2 1 1H2V9L0 5.5Z M3 1.5 5 3V11.5L3 7Z M5.875 3 7 4.125V15.5L5.875 10Z"/>
-    <path transform="translate(16 0) scale(-1 1)" d="M0 2 1 1H2V9L0 5.5Z M3 1.5 5 3V11.5L3 7Z M5.875 3 7 4.125V15.5L5.875 10Z"/>
-  </g>
-</svg>

@@ -59,46 +59,7 @@ Nothing. The player draws its own name and colours, and Homebrew doesn't show ic
 
 ## Later
 
-These wait for the [next versions](../README.md#whats-next). The files are ready.
-
-### Web app
-
-Everything is in [`web/`](../assets/web/). Put the files in the root of the site.
-
-| Where | File |
-|---|---|
-| Browser tab | [`favicon.svg`](../assets/web/favicon.svg), and [`favicon.ico`](../assets/web/favicon.ico) for old browsers |
-| Home screen of an iPhone or iPad | [`apple-touch-icon.png`](../assets/web/apple-touch-icon.png) |
-| Installed as an app | [`icon-192.png`](../assets/web/icon-192.png) and [`icon-512.png`](../assets/web/icon-512.png) |
-| Installed on Android, which cuts its own shape | [`icon-maskable-512.png`](../assets/web/icon-maskable-512.png) |
-| Sharing a link to the site | [`og-image.png`](../assets/web/og-image.png) |
-| Top of the page itself | [`logo/lockup-horizontal.svg`](../assets/logo/lockup-horizontal.svg) |
-
-In the `<head>`:
-
-```html
-<link rel="icon" href="/favicon.ico" sizes="32x32">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="manifest" href="/manifest.webmanifest">
-<!-- This one needs the full address of the site. -->
-<meta property="og:image" content="https://example.org/og-image.png">
-```
-
-In `manifest.webmanifest`:
-
-```json
-{
-  "name": "Vamplifier",
-  "icons": [
-    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-  ],
-  "background_color": "#140B10",
-  "theme_color": "#140B10"
-}
-```
+This waits for the [desktop app](design.md#desktop-app). The files are ready.
 
 ### Desktop app
 
@@ -106,7 +67,6 @@ In `manifest.webmanifest`:
 |---|---|---|
 | **macOS** | [`macos/Vamplifier.icns`](../assets/macos/Vamplifier.icns) | `Contents/Resources` in the app, with `CFBundleIconFile` in `Info.plist` |
 | **macOS,** with Apple's Icon Composer | [`macos/layers/`](../assets/macos/layers/) | The background and the V as two layers |
-| **Windows** | [`windows/vamplifier.ico`](../assets/windows/vamplifier.ico) | The icon in the `.exe` and of the shortcut |
 | **Linux** | [`linux/hicolor/`](../assets/linux/hicolor/) | Copy the whole folder to `/usr/share/icons/`, and write `Icon=vamplifier` in the `.desktop` file |
 
 - For the website or an app store, macOS has a big one: [`macos/icon-1024.png`](../assets/macos/icon-1024.png).
