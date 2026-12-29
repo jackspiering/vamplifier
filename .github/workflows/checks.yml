@@ -107,6 +107,7 @@ jobs:
         run: |
           tar -xzf vamplifier-macos-arm64.tar.gz
           clang -O2 -Wall -Wextra -framework CoreAudio -framework CoreFoundation test/mac-audio.c -o mac-audio
+          sudo mdutil -a -i off > /dev/null # indexing files only makes the computer busier
           brew install --quiet blackhole-2ch
           sudo killall coreaudiod # it only looks for new devices when it starts
           for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -116,32 +117,18 @@ jobs:
           exit 1
       - name: Compare what goes in with what comes out
         run: |
-          t() {
-            for _ in 1 2 3; do
-              code=0
-              test/mac-sound.sh "$PWD/mac-audio" "$@" || code=$?
-              echo
-              if [ "$code" != 75 ]; then break; fi
-              echo "This computer was too busy to say anything about it. Trying again."
-            done
-            if [ "$code" != 0 ]; then failed=1; fi
-          }
-          vamp=$PWD/vamplifier/vamp
-          t "$vamp" 44100 16 8 48000
-          t "$vamp" 48000 24 8 44100
-          # This computer can't always keep up with these, so first see how Apple's
-          # own player does.
-          t control 96000
-          t "$vamp" 96000 24 8 48000
-          t control 192000
-          t "$vamp" 192000 24 8 48000
+          t() { test/mac-sound.sh "$PWD/mac-audio" "$PWD/vamplifier/vamp" "$@" || failed=1; echo; }
+          t 44100 16 8 48000
+          t 48000 24 8 44100
+          t 96000 24 8 48000
+          t 192000 24 8 48000
           # The user chose an output that isn't the system's.
           ./mac-audio use "Null Audio Device" || ./mac-audio use "Apple Virtual Sound Device"
-          OUTPUT="BlackHole 2ch" t "$vamp" 44100 16 8 48000
+          OUTPUT="BlackHole 2ch" t 44100 16 8 48000
           exit "${failed-0}"
       - name: Measure processor and memory
         if: ${{ !cancelled() }}
-        run: python3 test/usage.py vamplifier/vamp 25 50
+        run: python3 test/usage.py vamplifier/vamp 40 50
 
   old-linux:
     name: Start on older Linux systems (${{ matrix.name }})

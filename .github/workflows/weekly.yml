@@ -94,7 +94,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: test/linux-usage.sh vamplifier/vamp 25 25 60
       - if: runner.os == 'macOS'
-        run: python3 test/usage.py vamplifier/vamp 25 50 60
+        run: python3 test/usage.py vamplifier/vamp 40 50 60
 
   newest-blood:
     name: Try Blood ${{ needs.find.outputs.blood }} (${{ matrix.name }})

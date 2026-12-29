@@ -1,11 +1,11 @@
-"""compare.py SENT HEARD RATE BITS [HEARD_BITS [ALLOWED_MS [LOSS_FILE]]]
+"""compare.py SENT HEARD RATE BITS [HEARD_BITS [ALLOWED_MS]]
 
 Is every sample we sent in the recording, in order? Walks through the sent audio
 in 10 ms blocks. Each block must follow directly after the previous one in the
 recording. If it doesn't, look for it further on.
 
 Up to ALLOWED_MS may be missing or silence, for when the computer itself can't
-keep up. How much that was goes to LOSS_FILE.
+keep up.
 """
 import sys
 
@@ -66,8 +66,6 @@ if events and events[-1][0] == "lost" and events[-1][2] == total and total - eve
     lost -= total - events.pop()[1]
 lost += silence  # added silence is as bad
 allowed = float(sys.argv[6]) if len(sys.argv) > 6 else 0
-if len(sys.argv) > 7:
-    open(sys.argv[7], "w").write(f"{ms(lost):.0f}")
 if not total or not same or ms(lost) > allowed or (events and not allowed):
     sys.exit("not the same")
 if events:
