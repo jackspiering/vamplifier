@@ -7,8 +7,8 @@
 </h1>
 
 <p align="center">
-  <b>Hi-fi internet radio for your terminal, on macOS and Linux.</b><br>
-  It plays lossless FLAC only, and passes the samples on untouched.
+  <b>Hi-fi internet radio for your terminal. It only drinks FLAC.</b><br>
+  More than a hundred lossless stations, and not a single bit changed on the way to your ears.
 </p>
 
 <p align="center">
@@ -16,6 +16,11 @@
   <a href="#install"><img src="https://img.shields.io/badge/for-macOS%20%7C%20Linux-DC1F3A?labelColor=140B10" alt="For macOS and Linux"></a>
   <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/written%20in-Blood-DC1F3A?labelColor=140B10" alt="Written in Blood"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-DC1F3A?labelColor=140B10" alt="MIT licence"></a>
+</p>
+
+<p align="center">
+  <a href="docs/video/vamplifier.mp4"><img src="docs/video/preview.webp" width="800" alt="A preview of the video: bats fly up around the Vamplifier logo, a bat presses Enter in the player and drinks from a blood bag with FLAC on it, and Dracula stands on the water without a reflection"></a><br>
+  <a href="docs/video/vamplifier.mp4"><b>▶ Watch the video</b></a>, 58 seconds, best with the sound on
 </p>
 
 <p align="center">
@@ -27,23 +32,43 @@
   <a href="CHANGELOG.md">What changed</a>
 </p>
 
+## Try it
+
+A vampire can't come in until you invite it:
+
+```sh
+brew install jackspiering/tap/vamplifier
+vamp
+```
+
+Choose a station with the arrow keys, press <kbd>Enter</kbd>, and it finds a vein. You need [Homebrew](https://brew.sh/), on macOS or Linux. [More about installing](#install), also without Homebrew.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/player-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/player-light.svg">
   <img src="docs/images/player-light.svg" alt="Vamplifier in a terminal: a list of stations with their quality and genre, a red sound wave, and a bar with the station, the track and the volume in drops of blood" width="100%">
 </picture>
 
-## Highlights
+## Why let it in?
 
-- **More than a hundred lossless stations** from [BitDial.nl](https://bitdial.nl/), up to 24-bit / 192 kHz. You can add your own playlists and streams.
-- **Bit-perfect:** at 100% volume, not a single bit changes on its way to your system's sound output. Every release has to prove that on both systems.
-- **The right sample rate:** your sound output follows the station, and Vamplifier tells you when your system resamples instead.
-- **Everything at hand:** favourites, search, a history of tracks and a sleep timer, with the keyboard or the mouse.
-- **[Nerd stats](#nerd-stats)** and a **[live log](#live-log)** for those who want to know everything about the stream.
-- **Dark and light,** with a sound wave that follows the music.
-- **No account and no tracking.** See [what goes over the network](#your-data).
+Most internet radio sucks the life out of your music: it throws part of the sound away to save data. Vamplifier only plays stations that don't.
 
-Vamplifier is written in [Blood](https://github.com/anomalyco/blood), a new programming language that is still in early alpha. That's also where the vampire comes from.
+<table>
+  <tr>
+    <td width="50%" valign="top"><b>Lossless, or nothing</b><br>More than a hundred FLAC stations from <a href="https://bitdial.nl/">BitDial.nl</a>, up to 24-bit / 192 kHz. You can add your own playlists and streams.</td>
+    <td width="50%" valign="top"><b>Zero bits changed</b><br>At 100% volume, every sample reaches your system's sound output untouched. Every release has to prove that, on macOS and on Linux.</td>
+  </tr>
+  <tr>
+    <td valign="top"><b>The right sample rate</b><br>Your sound output follows the station. When your system resamples instead, Vamplifier tells you, and why.</td>
+    <td valign="top"><b>Nerd stats, for nerds</b><br>The download, what FLAC saves, the connection and its encryption, live. And a <a href="#live-log">log</a> of everything that happens.</td>
+  </tr>
+  <tr>
+    <td valign="top"><b>No account, no tracking</b><br>It doesn't even leave a reflection. Here is <a href="#your-data">everything that goes over the network</a>.</td>
+    <td valign="top"><b>Everything at hand</b><br>Favourites, search, a history of tracks and a sleep timer, with the keyboard or the mouse. Dark and light, with a wave that follows the music.</td>
+  </tr>
+</table>
+
+**It's written in Blood.** Relax: [Blood](https://github.com/anomalyco/blood) is a new programming language, still in early alpha. That's also where the vampire comes from.
 
 ## Install
 
@@ -53,13 +78,7 @@ With [Homebrew](https://brew.sh/), on macOS and Linux:
 brew install jackspiering/tap/vamplifier
 ```
 
-Then open the player:
-
-```sh
-vamp
-```
-
-That's all. Because you typed the full name, Homebrew adds the [tap](https://github.com/jackspiering/homebrew-tap) and trusts Vamplifier for you.
+That's all. Because you typed the full name, Homebrew adds the [tap](https://github.com/jackspiering/homebrew-tap) and trusts Vamplifier for you. Then `vamp` opens the player.
 
 | | You need |
 |---|---|
@@ -315,6 +334,8 @@ For anything else, look in the log. Vamplifier writes problems with stations, so
 2. A desktop app for macOS and Linux
 
 The [design](docs/design.md) explains the choices behind Vamplifier.
+
+Do you like it? A star helps others to find it. And if you miss something, [tell me](https://github.com/jackspiering/vamplifier/issues/new/choose).
 
 ## Build it yourself
 
