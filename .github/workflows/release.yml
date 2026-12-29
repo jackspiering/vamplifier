@@ -10,6 +10,7 @@ name: Release
 on:
   push:
     branches: [main]
+  workflow_dispatch: # a button, for when GitHub didn't start it
 
 permissions:
   contents: read
@@ -27,6 +28,8 @@ jobs:
       version: ${{ steps.look.outputs.version }}
       todo: ${{ steps.look.outputs.todo }}
     steps:
+      - name: Only from main, because the button also offers other branches
+        run: test "$GITHUB_REF" = refs/heads/main
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
