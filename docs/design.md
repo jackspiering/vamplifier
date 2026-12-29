@@ -100,7 +100,7 @@ All of them share one playback core. The core fetches playlists, connects to sta
 
 Raising the version number on `main` starts a release. The number is in `package.blood` and `src/app/words.blood`, and `CHANGELOG.md` needs a section for it.
 
-1. **Checks:** every pull request, and every commit on `main`, is built and tested on macOS and on both kinds of Linux. A test station plays noise, and the samples that come out of the system have to be the same. The Linux build also plays on an emulated old processor and starts on old systems, and Homebrew installs all of them.
+1. **Checks:** every pull request, and every commit on `main`, is built and tested on macOS and on both kinds of Linux. A test station plays noise, and the samples that come out of the system have to be the same. The Linux build also plays on an emulated old processor and starts on old systems, and Homebrew installs all of them. The full player may use at most 25% of one processor core, and 25 MB of memory on Linux or 50 MB on macOS. That is several times what it needs, because GitHub's computers vary.
 2. **Pre-release:** GitHub publishes exactly those files, with checksums. From then on nobody can change them, and the version number can't be used again.
 3. **Install from the internet,** with and without Homebrew, on every system.
 4. **Approval:** the run waits until the author has tried it and presses *Approve*. The run's page has the command to try it.
@@ -114,7 +114,7 @@ When something goes wrong:
 
 Only the last step can write to the tap, with a key that works for nothing else and that GitHub only gives out after the approval.
 
-Once a week, a workflow plays some real stations with the latest version, and tries the newest Blood. It opens an issue when that fails.
+Once a week, a workflow plays some real stations with the latest version, and tries the newest Blood. It opens an issue when that fails, but only one for each version of Blood.
 
 ## What we know about the stations
 

@@ -103,12 +103,25 @@ jobs:
     timeout-minutes: 5
     permissions:
       issues: write
+    env:
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
-      - run: |
-          title="The weekly check found a problem"
-          text="See [this run]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID). Playing real stations: $STATIONS. Newer Blood: $NEWER."
-          issue=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+      - name: Stations don't play
+        if: needs.find.result == 'failure' || needs.linux-stations.result == 'failure' || needs.mac-stations.result == 'failure'
+        run: |
+          title="The weekly check couldn't play stations"
+          text="Linux: $LINUX, macOS: $MAC. See [the run]($RUN)."
+          issue=$(gh issue list --state open --json number,title --jq "map(select(.title == \"$title\"))[0].number // empty")
           if [ -n "$issue" ]; then gh issue comment "$issue" --body "$text"; else gh issue create --title "$title" --body "$text"; fi
         env:
-          STATIONS: ${{ needs.linux-stations.result }} on Linux, ${{ needs.mac-stations.result }} on macOS
-          NEWER: ${{ needs.newest-blood.result }}
+          LINUX: ${{ needs.linux-stations.result }}
+          MAC: ${{ needs.mac-stations.result }}
+      - name: The newest Blood needs changes
+        if: needs.newest-blood.result == 'failure'
+        run: |
+          # Once for each version of Blood is enough.
+          title="Vamplifier doesn't work with Blood $BLOOD yet"
+          known=$(gh issue list --state all --limit 200 --json title --jq "map(select(.title == \"$title\")) | length")
+          if [ "$known" -eq 0 ]; then gh issue create --title "$title" --body "It fails to build or fails its tests. See [the run]($RUN)."; fi
+        env:
+          BLOOD: ${{ needs.find.outputs.blood }}

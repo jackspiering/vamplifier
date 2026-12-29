@@ -85,6 +85,8 @@ jobs:
           exit "${failed-0}"
       - name: Do the same on an old processor
         run: test/old-cpu.sh vamplifier/vamp
+      - name: Measure processor and memory
+        run: test/linux-usage.sh vamplifier/vamp 25 25
 
   mac-sound:
     name: Sound (macOS)
@@ -128,6 +130,8 @@ jobs:
           ./mac-audio use "Null Audio Device" || ./mac-audio use "Apple Virtual Sound Device"
           OUTPUT="BlackHole 2ch" t "$vamp" 44100 16 8 48000
           exit "${failed-0}"
+      - name: Measure processor and memory
+        run: python3 test/usage.py vamplifier/vamp 25 50
 
   old-linux:
     name: Start on older Linux systems (${{ matrix.name }})
