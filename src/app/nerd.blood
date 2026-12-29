@@ -328,7 +328,7 @@ pub fn nerd_text(s: Screen) -> str {
 
 /// The colour of a value: purple when it is low, then red, and yellow when it is
 /// high. On paper that is light, yellow is hard to see, so it ends with red.
-priv fn heat(c: Ink, x: u8) -> tui.Color {
+priv fn heat(c: Ink, x: u8) -> ui.tokens.PackedColor {
     if c.light { return c.purple.tint(c.blood, (x.to_u32() * 255 / 100).to_u8()) }
     if x < 50 { c.purple.tint(c.blood, (x.to_u32() * 255 / 50).to_u8()) } else { c.blood.tint(c.accent, ((x.to_u32() - 50) * 255 / 50).to_u8()) }
 }

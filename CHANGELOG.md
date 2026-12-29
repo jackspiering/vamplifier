@@ -9,6 +9,7 @@
 - About: a long path to the log goes on in the next line, and the coffin stands lower
 - A station that can't play yet has a red `x` again, instead of a lock
 - The sun and moon are gone. `l` still switches between light and dark
+- Built with Blood 0.0.26
 
 ## 0.12.0
 

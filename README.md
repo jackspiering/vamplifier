@@ -126,7 +126,7 @@ Nothing leaves your computer except these requests:
 ## Security
 
 > [!WARNING]
-> Vamplifier uses Blood's own encryption for `https` addresses. Its makers call it [early pre-alpha and unaudited](https://github.com/anomalyco/blood/blob/v0.0.25/pkg/http/tls/README.md), and say not to use it in production.
+> Vamplifier uses Blood's own encryption for `https` addresses. Its makers call it [early pre-alpha and unaudited](https://github.com/anomalyco/blood/blob/v0.0.26/pkg/http/tls/README.md), and say not to use it in production.
 
 So don't count on it to hide what you listen to, and don't add addresses with a password that matters to you. Vamplifier itself never asks for one.
 
@@ -146,7 +146,7 @@ The [design](docs/design.md) explains the choices behind Vamplifier.
 
 ## Build it yourself
 
-Install [Blood](https://github.com/anomalyco/blood) 0.0.25, then:
+Install [Blood](https://github.com/anomalyco/blood) 0.0.26, then:
 
 ```sh
 blood pkg fetch

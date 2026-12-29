@@ -22,7 +22,7 @@ priv fn cell(c: Ink, mut v: tui.View<Msg>, text: str, width: u16, options: tui.T
     v.text_untrusted(text, painted(c, tui.TextOptions { width: .Fixed(width), ..options }))
 }
 
-priv fn ink(c: Ink, mut v: tui.View<Msg>, text: str, foreground: tui.Color) { v.span(text, tui.Style { foreground, background: c.paper }) }
+priv fn ink(c: Ink, mut v: tui.View<Msg>, text: str, foreground: ui.tokens.PackedColor) { v.span(text, tui.Style { foreground, background: c.paper }) }
 
 priv fn soft(c: Ink) -> tui.TextOptions { tui.TextOptions { foreground: c.soft } }
 
@@ -390,7 +390,7 @@ priv fn playing_block(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64) {
 }
 
 /// The track, or why there is no sound, in two lines.
-priv fn now_text(s: Screen, c: Ink, width: u64) -> (str, str, tui.Color) {
+priv fn now_text(s: Screen, c: Ink, width: u64) -> (str, str, ui.tokens.PackedColor) {
     if s.station.is_none() { return ("Pick a station", "", c.soft) }
     if s.state is .Idle || s.state is .Asleep { return (status_text(s.state), "", c.soft) }
     if !(s.state is .Playing) { return (status_text(s.state), short_reason(status_reason(s.state)), c.blood) }
