@@ -29,7 +29,7 @@ priv fn pulse_player(slot: std.sync.Mutex<PulseSlot>, address: PulseAddress, des
 
 /// Runs the screen, or plays one station, on this thread.
 priv fn front(session: vamplifier.app.Session, watcher: std.sys.SignalWatcher, desk: vamplifier.app.Desk, wake: terminal.WakeChannel) -> u8
-    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Net, std.sys.Poll, http.Tls, http.HostLookup,
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.sys.Net, std.sys.Poll, http.Tls, http.HostLookup,
         std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.Tasks, vamplifier.app.Usage } {
     if session is .Play { station, volume, sleep } { return vamplifier.app.play(desk, watcher, station, volume, sleep) }
     let errands = vamplifier.app.Errands.new()

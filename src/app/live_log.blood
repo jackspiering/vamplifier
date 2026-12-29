@@ -1,0 +1,52 @@
+/// The live log, below the list of stations or tracks.
+namespace vamplifier.app
+
+/// Whether the log is on the screen now.
+pub fn Screen.shows_log(s: Screen) -> bool { s.settings.log && s.tab.has_list() && !s.covered() }
+
+/// The last lines of the log, with the newest at the bottom.
+priv fn live_log(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, height: u64) {
+    if height == 0 { return }
+    // Away from the list, when there is room.
+    let rows = if height >= 7 { height - 1 } else { height }
+    if rows < height { line(c, mut v, "") }
+    v.row(tui.Box { width: .Fill, height: .Fixed(1), gap: 2 }) { mut v =>
+        cell(c, mut v, "LIVE LOG", 8, tui.TextOptions { bold: true })
+        line(c, mut v, s.log_path, tui.TextOptions { foreground: c.soft, cut: .Left })
+        v.box_keyed("log", tui.Box { height: .Fixed(1) }) { mut v => v.text("c copies, g closes", painted(c, soft(c))) }
+        v.on_click(.ShowLog)
+    }
+    // Without the date when there is little room.
+    let when: u16 = if width >= 90 { 21 } else { 10 }
+    let before = when.to_u64() + LEVEL.to_u64() + AREA.to_u64()
+    let out: Vec<(str, str, str, str)> = []
+    let i = s.log_lines.len()
+    while i > 0 && out.len() + 1 < rows {
+        i -= 1
+        let (time, level, area, text) = split_line(s.log_lines[i])
+        if when < 20 && !time.is_empty() { time = time[11..].clone() }
+        let parts = wrap_words(text, width - std.num.min(width, before))
+        let n = parts.len()
+        // From the bottom up.
+        while n > 0 && out.len() + 1 < rows {
+            n -= 1
+            out.push((if n == 0 { time.clone() } else { "" }, level.clone(), if n == 0 { area.clone() } else { "" }, parts[n].clone()))
+        }
+    }
+    let n = out.len()
+    while n > 0 {
+        n -= 1
+        let (time, level, area, text) = out[n]
+        let colour = if level == "ERROR" { c.blood } else if level == "WARN" { c.accent } else { c.text }
+        v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
+            cell(c, mut v, time, when, soft(c))
+            cell(c, mut v, if area.is_empty() { "" } else { level }, LEVEL, tui.TextOptions { foreground: if level == "INFO" { c.soft } else { colour }, bold: level != "INFO" })
+            cell(c, mut v, area, AREA, soft(c))
+            line(c, mut v, text, tui.TextOptions { foreground: colour })
+        }
+    }
+}
+
+/// The columns of the log for the level and the area.
+priv const LEVEL: u16 = 7
+priv const AREA: u16 = 9

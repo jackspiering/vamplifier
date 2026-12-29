@@ -37,7 +37,7 @@ priv fn heights(levels: [f64; 32], count: u64) -> Vec<u64> {
 }
 
 /// A row of bars: how much of each cell is full, in eighths, or else its peak.
-priv fn bars(c: Ink, mut v: tui.View<Msg>, cells: Vec<u64>, caps: Vec<str>, colour: tui.Color, hangs: bool) {
+priv fn bars(c: Ink, mut v: tui.View<Msg>, cells: Vec<u64>, caps: Vec<str>, colour: ui.tokens.PackedColor, hangs: bool) {
     let bar = tui.Style { foreground: colour, background: c.paper }
     v.rich(tui.TextOptions { width: .Fill, foreground: colour, background: c.paper }) { mut v =>
         for i in 0..cells.len() {

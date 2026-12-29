@@ -71,14 +71,22 @@ vamp history
 | `/` | Search by name, genre, quality or source |
 | `t` | Sleep timer |
 | `n` | Nerd stats |
-| `l`, or a click on the sun or moon | Light or dark |
+| `g` | Live log, below the stations |
+| `c`, or drag with the mouse | Copy text |
+| `l` | Light or dark |
 | `o` | Choose the sound output |
 | `r` | Fetch the stations again |
 | `4` | Settings: sources of stations, sound output and options |
-| `5` | About: your version, and a live log with `g` |
+| `5` | About: your version and system, and where the log is |
 | `Esc` | Back to the stations |
 
-A crossed-out lock marks a station that can't play yet: its server asks for a kind of encryption that Vamplifier doesn't support. That waits for Blood. A red `x` marks a station that didn't work when you tried it. Select a station to see why, above the keys.
+A red `x` marks a station that can't play. Either it didn't work when you tried it, or its server asks for a kind of encryption that Vamplifier doesn't support yet. That waits for Blood. Select a station to see why, above the keys.
+
+### Copy text
+
+Hold the left mouse button and drag over what you want. When you let go, it's on your clipboard. A selection stays inside one panel, such as the nerd stats. `c` copies all of About, the nerd stats and the live log, whichever are open.
+
+Over SSH, or on Linux without `wl-copy` or `xclip`, Vamplifier asks your terminal to do it. Most can, but some want you to allow it first. In tmux, that is `set -g set-clipboard on`.
 
 ### Nerd stats
 
@@ -118,7 +126,7 @@ Nothing leaves your computer except these requests:
 ## Security
 
 > [!WARNING]
-> Vamplifier uses Blood's own encryption for `https` addresses. Its makers call it [early pre-alpha and unaudited](https://github.com/anomalyco/blood/blob/v0.0.25/pkg/http/tls/README.md), and say not to use it in production.
+> Vamplifier uses Blood's own encryption for `https` addresses. Its makers call it [early pre-alpha and unaudited](https://github.com/anomalyco/blood/blob/v0.0.26/pkg/http/tls/README.md), and say not to use it in production.
 
 So don't count on it to hide what you listen to, and don't add addresses with a password that matters to you. Vamplifier itself never asks for one.
 
@@ -126,7 +134,7 @@ If you find a security problem, please [report it privately](https://github.com/
 
 ## When something goes wrong
 
-Vamplifier writes problems with stations, sound outputs and files to `vamplifier.log`. It has at most 2 MB of them, and no track titles. To see what happens as it happens, press `5` and then `g`. [Open an issue](https://github.com/jackspiering/vamplifier/issues/new/choose) and paste the last part.
+Vamplifier writes problems with stations, sound outputs and files to `vamplifier.log`. It has at most 2 MB of them, and no track titles. To see what happens as it happens, press `g`, and `c` to copy that. [Open an issue](https://github.com/jackspiering/vamplifier/issues/new/choose) and paste the last part.
 
 ## What's next
 
@@ -138,7 +146,7 @@ The [design](docs/design.md) explains the choices behind Vamplifier.
 
 ## Build it yourself
 
-Install [Blood](https://github.com/anomalyco/blood) 0.0.25, then:
+Install [Blood](https://github.com/anomalyco/blood) 0.0.26, then:
 
 ```sh
 blood pkg fetch

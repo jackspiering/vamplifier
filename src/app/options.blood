@@ -12,6 +12,8 @@ pub enum Setting {
     Wave
     Light
     Nerd
+    Log
+    Fps
     Check
 }
 
@@ -23,6 +25,8 @@ pub fn Screen.options(s: Screen) -> Vec<Setting> {
     out.push(.Wave)
     out.push(.Light)
     out.push(.Nerd)
+    out.push(.Log)
+    out.push(.Fps)
     out.push(.Check)
     out
 }
@@ -109,6 +113,14 @@ pub fn Screen.change_option(mut s: Screen) -> Vec<Act> {
         }
         .Nerd => {
             s.settings.nerd = !s.settings.nerd
+            [.SaveSettings]
+        }
+        .Log => {
+            s.settings.log = !s.settings.log
+            [.SaveSettings]
+        }
+        .Fps => {
+            s.settings.fps = !s.settings.fps
             [.SaveSettings]
         }
         .Check => {

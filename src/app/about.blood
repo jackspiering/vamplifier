@@ -129,14 +129,58 @@ priv const COFFIN: u16 = 16
 priv const FACTS: u16 = 12
 priv const TAGLINE: str = "A hi-fi radio that only drinks FLAC"
 
+/// Where the coffin goes: beside the facts, or nowhere. With enough height it has
+/// its words below it, and then it stands a little lower than the facts.
+@derive(Copy)
+priv struct Grave { width: u64, words_below: bool, drop: u64 }
+
+priv const WORDS: u64 = 3
+priv const DROP_ROWS: u64 = 3
+
+priv fn has_logo(width: u64, rows: u64) -> bool { width >= LOGO[0].str_width() && rows >= 14 }
+
+priv fn grave(width: u64, rows: u64) -> Option<Grave> {
+    if width < 70 || rows < 9 { return .None }
+    if rows < 18 { return .Some(Grave { width: COFFIN.to_u64(), words_below: false, drop: 0 }) }
+    let above: u64 = 2 + (if has_logo(width, rows) { LOGO.len() } else { 0 })
+    let needed = above + CLOSED.len() + WORDS
+    .Some(Grave { width: COFFIN.to_u64() + 14, words_below: true, drop: std.num.min(rows - std.num.min(rows, needed), DROP_ROWS) })
+}
+
+/// How wide the facts are.
+priv fn facts_width(width: u64, rows: u64) -> u64 {
+    let .Some(g) = grave(width, rows) else { return width }
+    if width >= 100 { 62 } else { width - g.width - 2 }
+}
+
+/// Breaks an address or a path after a "/", and other texts between words.
+pub fn wrap_path(text: str, width: u64) -> Vec<str> {
+    if text.contains(" ") || !text.contains("/") { return wrap_words(text, width) }
+    let out: Vec<str> = []
+    let now = ""
+    let parts = text.split("/")
+    for i in 0..parts.len() {
+        let part = if i + 1 < parts.len() { "${parts[i]}/" } else { parts[i].clone() }
+        if now.str_width() + part.str_width() <= width {
+            now.push(part)
+            continue
+        }
+        if !now.is_empty() { out.push(now) }
+        // A part that is wider than a line goes on in the next.
+        let lines = wrap_words(part, width)
+        for l in lines.view_of()[..lines.len() - 1] { out.push(l.clone()) }
+        now = lines[lines.len() - 1].clone()
+    }
+    out.push(now)
+    out
+}
+
 priv fn about(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, rows: u64, now: u64) {
-    let has_logo = width >= LOGO[0].str_width() && rows >= 14
-    if has_logo { for l in LOGO { line(c, mut v, l, tui.TextOptions { foreground: c.blood }) } }
+    if has_logo(width, rows) { for l in LOGO { line(c, mut v, l, tui.TextOptions { foreground: c.blood }) } }
     let (art, first, second) = coffin(s, now)
-    let has_coffin = width >= 70 && rows >= 9
+    let place = grave(width, rows)
     // The words belong below the coffin. Without room there, they go above it.
-    let below = has_coffin && rows >= 18
-    if has_coffin && !below {
+    if place is .Some(g) && !g.words_below {
         let words = "$first $second".trim()
         let known = if TAGLINE.len() + words.str_width() + 2 > width { "" } else { TAGLINE }
         v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
@@ -148,29 +192,25 @@ priv fn about(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, rows: u64, no
         if rows >= 18 { line(c, mut v, "") }
     }
     v.row(tui.Box { width: .Fill, height: .Fill, gap: 2 }) { mut v =>
-        v.col(tui.Box { width: if width >= 100 { .Fixed(62) } else { .Fill }, height: .Fill, clip: true }) { mut v =>
+        let known = facts_width(width, rows)
+        v.col(tui.Box { width: .Fixed(known.to_u16()), height: .Fill, clip: true }) { mut v =>
             for (label, value) in about_facts(s) {
-                v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
-                    cell(c, mut v, label, FACTS, soft(c))
-                    line(c, mut v, value)
+                let lines = wrap_path(value, known - std.num.min(known, FACTS.to_u64()))
+                for i in 0..lines.len() {
+                    v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
+                        cell(c, mut v, if i == 0 { label.clone() } else { "" }, FACTS, soft(c))
+                        line(c, mut v, lines[i])
+                    }
                 }
-            }
-            if rows >= 18 { line(c, mut v, "") }
-            v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
-                cell(c, mut v, "", FACTS)
-                v.box_keyed("log", tui.Box { height: .Fixed(1), background: c.blood }) { mut v =>
-                    v.text(" Live log ", tui.TextOptions { foreground: c.on_blood, background: c.blood, bold: true })
-                }
-                v.on_click(.ShowLog)
-                line(c, mut v, "  or press g", soft(c))
             }
         }
-        if !has_coffin { return }
-        let wide = if below { COFFIN + 14 } else { COFFIN }
+        let .Some(g) = place else { return }
+        let wide = g.width.to_u16()
         v.box_keyed("coffin", tui.Box { width: .Fixed(wide), height: .Fill, clip: true }) { mut v =>
             v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+                for _ in 0..g.drop { line(c, mut v, "") }
                 for l in art { coffin_line(c, mut v, l, (wide - COFFIN) / 2) }
-                if below { for l in ["", first, second] { line(c, mut v, l, tui.TextOptions { align: .Center }) } }
+                if g.words_below { for l in ["", first, second] { line(c, mut v, l, tui.TextOptions { align: .Center }) } }
             }
         }
         v.on_click(.Knock)
@@ -187,46 +227,3 @@ priv fn coffin_line(c: Ink, mut v: tui.View<Msg>, text: str, left: u16) {
         }
     }
 }
-
-/// The last lines of the log, with the newest at the bottom.
-priv fn live_log(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, rows: u64) {
-    v.row(tui.Box { width: .Fill, height: .Fixed(1), gap: 2 }) { mut v =>
-        cell(c, mut v, "LIVE LOG", 8, tui.TextOptions { bold: true })
-        line(c, mut v, s.log_path, tui.TextOptions { foreground: c.soft, cut: .Left })
-        v.box_keyed("log", tui.Box { height: .Fixed(1) }) { mut v => v.text("g closes this", painted(c, soft(c))) }
-        v.on_click(.ShowLog)
-    }
-    // Without the date when there is little room.
-    let when: u16 = if width >= 90 { 21 } else { 10 }
-    let before = when.to_u64() + LEVEL.to_u64() + AREA.to_u64()
-    let out: Vec<(str, str, str, str)> = []
-    let i = s.log_lines.len()
-    while i > 0 && out.len() + 1 < rows {
-        i -= 1
-        let (time, level, area, text) = split_line(s.log_lines[i])
-        if when < 20 && !time.is_empty() { time = time[11..].clone() }
-        let parts = wrap_words(text, width - std.num.min(width, before))
-        let n = parts.len()
-        // From the bottom up.
-        while n > 0 && out.len() + 1 < rows {
-            n -= 1
-            out.push((if n == 0 { time.clone() } else { "" }, level.clone(), if n == 0 { area.clone() } else { "" }, parts[n].clone()))
-        }
-    }
-    let n = out.len()
-    while n > 0 {
-        n -= 1
-        let (time, level, area, text) = out[n]
-        let colour = if level == "ERROR" { c.blood } else if level == "WARN" { c.accent } else { c.text }
-        v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
-            cell(c, mut v, time, when, soft(c))
-            cell(c, mut v, if area.is_empty() { "" } else { level }, LEVEL, tui.TextOptions { foreground: if level == "INFO" { c.soft } else { colour }, bold: level != "INFO" })
-            cell(c, mut v, area, AREA, soft(c))
-            line(c, mut v, text, tui.TextOptions { foreground: colour })
-        }
-    }
-}
-
-/// The columns of the log for the level and the area.
-priv const LEVEL: u16 = 7
-priv const AREA: u16 = 9

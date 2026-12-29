@@ -22,7 +22,7 @@ priv fn cell(c: Ink, mut v: tui.View<Msg>, text: str, width: u16, options: tui.T
     v.text_untrusted(text, painted(c, tui.TextOptions { width: .Fixed(width), ..options }))
 }
 
-priv fn ink(c: Ink, mut v: tui.View<Msg>, text: str, foreground: tui.Color) { v.span(text, tui.Style { foreground, background: c.paper }) }
+priv fn ink(c: Ink, mut v: tui.View<Msg>, text: str, foreground: ui.tokens.PackedColor) { v.span(text, tui.Style { foreground, background: c.paper }) }
 
 priv fn soft(c: Ink) -> tui.TextOptions { tui.TextOptions { foreground: c.soft } }
 
@@ -40,8 +40,11 @@ pub fn draw(mut s: Screen, mut v: tui.View<Msg>, now: u64) {
     // The header, the search line, the messages and the keys take four more.
     let around = 4 + panel_rows
     let rows = if height > around { (height - around).to_u64() } else { 1 }
-    let titled = rows > 3 && !(s.tab is .Settings || s.tab is .About)
-    s.rows = if titled { rows - 1 } else { rows }
+    // The log takes the lower half of the list's place.
+    let log_rows = if s.settings.log && s.tab.has_list() { rows / 2 } else { 0 }
+    let list_rows = rows - log_rows
+    let titled = list_rows > 3 && s.tab.has_list()
+    s.rows = if titled { list_rows - 1 } else { list_rows }
     s.cursor.clamp(s.shown.len(), s.rows)
     let beside = width >= NERD_BESIDE
     let inner = std.num.max(width, 3) - 2
@@ -49,6 +52,14 @@ pub fn draw(mut s: Screen, mut v: tui.View<Msg>, now: u64) {
     let nerd_width = std.num.clamp(inner.to_u64() * 11 / 25, 48, 66).to_u16()
     let list_width = if s.settings.nerd && beside { inner - nerd_width - GUTTER.to_u16() } else { inner }
     s.nerd_from = if !s.settings.nerd { 65535 } else if beside { list_width + 1 } else { 0 }
+    s.mouse.width = width
+    s.mouse.height = height
+    s.mouse.measure = v.width_method
+    s.mouse.areas = areas(s, Shape { width: width.to_u64(), height: height.to_u64(), inner: inner.to_u64(), list_width: list_width.to_u64(), rows, log_rows, wave_rows: wave_rows.to_u64(), has_panel: panel_rows > 0 })
+    // A click that just came in, and this is the first moment to see where.
+    if s.mouse.click.is_some() && s.mouse.down.is_none() && v.mouse_col() >= 0 && v.mouse_row() >= 0 {
+        s.mouse.down = .Some(Spot { col: v.mouse_col().to_u64(), row: v.mouse_row().to_u64() })
+    }
     v.col(tui.Box { width: .Fill, height: .Fill, padding: tui.Insets.x(1), background: c.paper }) { mut v =>
         header(s, c, mut v, inner)
         v.row(tui.Box { width: .Fill, height: .Fixed(rows.to_u16()), gap: GUTTER }) { mut v =>
@@ -58,12 +69,11 @@ pub fn draw(mut s: Screen, mut v: tui.View<Msg>, now: u64) {
                         vampire(c, mut v, frame_since(at, now), list_width.to_u64(), rows)
                     } else if s.tab is .Settings {
                         settings(s, c, mut v, rows)
-                    } else if s.tab is .About && s.log_open {
-                        live_log(s, c, mut v, list_width.to_u64(), rows)
                     } else if s.tab is .About {
                         about(s, c, mut v, list_width.to_u64(), rows, now)
                     } else {
-                        list(s, c, mut v, list_width.to_u64(), titled)
+                        v.col(tui.Box { width: .Fill, height: .Fixed(list_rows.to_u16()), clip: true }) { mut v => list(s, c, mut v, list_width.to_u64(), titled) }
+                        live_log(s, c, mut v, list_width.to_u64(), log_rows)
                     }
                 }
             }
@@ -81,10 +91,55 @@ pub fn draw(mut s: Screen, mut v: tui.View<Msg>, now: u64) {
             panel(s, c, mut v, inner.to_u64())
         }
         messages(s, c, mut v, inner.to_u64(), now)
-        line(c, mut v, keys(s, width), soft(c))
+        let fps = if s.settings.fps { "${s.fps} fps" } else { "" }
+        v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
+            line(c, mut v, keys(s, width - std.num.min(width, fps.len().to_u16())), soft(c))
+            if !fps.is_empty() { cell(c, mut v, fps, fps.len().to_u16(), soft(c)) }
+        }
     }
     if s.mode is .Add || s.mode is .AddSource { add_box(s, c, mut v) }
     if s.mode is .Help { help_box(s, c, mut v) }
+    selection(s, c, mut v)
+}
+
+/// The sizes that `draw` decided on.
+@derive(Copy)
+priv struct Shape { width: u64, height: u64, inner: u64, list_width: u64, rows: u64, log_rows: u64, wave_rows: u64, has_panel: bool }
+
+/// The parts of the screen where a selection stays inside. Elsewhere, it stays in its
+/// row.
+priv fn areas(s: Screen, d: Shape) -> Vec<Area> {
+    if s.mode is .Help {
+        let wide = std.num.min(d.width, HELP_WIDTH)
+        let left = (d.width - wide) / 2 + 2
+        return [Area { left, top: 0, right: std.num.max(left + wide, left + 4) - 4, bottom: d.height }]
+    }
+    // Below the tabs and the search.
+    let top: u64 = 2
+    let bottom = top + d.rows
+    // The empty columns before the stats belong to what is left of them.
+    let edge = 1 + d.list_width + (if s.settings.nerd { GUTTER.to_u64() } else { 0 })
+    let out: Vec<Area> = []
+    if s.covered() {
+        out.push(Area { left: 1, top, right: 1 + d.inner, bottom })
+    } else {
+        if s.settings.nerd { out.push(Area { left: edge, top, right: 1 + d.inner, bottom }) }
+        if s.tab is .About {
+            let facts = std.num.min(1 + facts_width(d.list_width, d.rows), edge)
+            out.push(Area { left: 1, top, right: facts, bottom })
+            out.push(Area { left: facts, top, right: edge, bottom })
+        } else {
+            out.push(Area { left: 1, top, right: edge, bottom: bottom - d.log_rows })
+            out.push(Area { left: 1, top: bottom - d.log_rows, right: edge, bottom })
+        }
+    }
+    if d.has_panel {
+        let side = beside_button(d.inner)
+        let from = bottom + d.wave_rows
+        out.push(Area { left: 1, top: from, right: 1 + side, bottom: from + 3 })
+        out.push(Area { left: 1 + d.inner - side, top: from, right: 1 + d.inner, bottom: from + 3 })
+    }
+    out
 }
 
 priv fn header(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u16) {
@@ -95,11 +150,6 @@ priv fn header(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u16) {
         tab(s, c, mut v, .History, "History")
         tab(s, c, mut v, .Settings, "Settings")
         tab(s, c, mut v, .About, "About")
-        // What a click brings: the sun, or the moon. Neither is ever a wide emoji.
-        v.box_keyed("light", tui.Box { height: .Fixed(1) }) { mut v =>
-            v.text(if s.settings.light { "\u{263e} " } else { "\u{263c} " }, painted(c, tui.TextOptions { foreground: c.accent, bold: true }))
-        }
-        v.on_click(.Light)
         let only = if width < 64 || s.filter is .All || !(s.tab is .Stations || s.tab is .Favourites) { "" } else { "only ${s.filter.label()}" }
         line(c, mut v, only, tui.TextOptions { align: .End, foreground: c.soft })
         if width >= 64 {
@@ -159,11 +209,8 @@ priv fn divide(width: u64, widest: u64, mixed: bool, genres: bool) -> Columns {
     Columns { name: name.to_u16(), quality: quality.to_u16(), genre: (rest - name - GAP).to_u16(), source: source.to_u16() }
 }
 
-/// Room for the mark before a name: a lock is two cells wide.
-priv const MARK: u16 = 2
-/// Drawn with a line through it, because there is no sign for a lock that you
-/// can't open.
-priv const LOCK: str = "\u{1f512}"
+/// Room for the mark before a name.
+priv const MARK: u16 = 1
 
 /// Why a station can't play, for where there is little room.
 pub fn short_reason(why: str) -> str {
@@ -219,9 +266,8 @@ priv fn list(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, titled: bool) 
                     let on = s.station is .Some(p) && p.url == x.url && s.is_busy()
                     let why = if on { "" } else { s.trouble(x) }
                     let bad = !why.is_empty()
-                    let locked = why == vamplifier.radio.LOCKED
-                    let mark = if on { ">" } else if locked { LOCK } else if bad { "x" } else if s.is_favourite(x) { "*" } else { " " }
-                    cell(c, mut v, mark, MARK, tui.TextOptions { foreground: if here { c.on_blood } else if on { c.green } else { c.blood }, background, bold: true, strike: locked })
+                    let mark = if on { ">" } else if bad { "x" } else if s.is_favourite(x) { "*" } else { " " }
+                    cell(c, mut v, mark, MARK, tui.TextOptions { foreground: if here { c.on_blood } else if on { c.green } else { c.blood }, background, bold: true })
                     cell(c, mut v, x.name, w.name, if bad { faint } else { tui.TextOptions { bold: on, ..look } })
                     cell(c, mut v, if x.quality is .Some(q) { q.label() } else { "-" }, w.quality, faint)
                     if w.genre > 0 { cell(c, mut v, s.genre(x), w.genre, faint) }
@@ -301,6 +347,8 @@ priv fn option_text(s: Screen, choices: Vec<vamplifier.radio.Output>, o: Setting
         .Wave => tick_box(s.settings.animate, "Sound wave"),
         .Light => tick_box(s.settings.light, "Light colours"),
         .Nerd => tick_box(s.settings.nerd, "Nerd stats"),
+        .Log => tick_box(s.settings.log, "Live log below the stations"),
+        .Fps => tick_box(s.settings.fps, "Frames per second, at the bottom right"),
         .Check => tick_box(s.settings.check, "Ask stations for genre and encryption, once a week"),
     }
 }
@@ -342,7 +390,7 @@ priv fn playing_block(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64) {
 }
 
 /// The track, or why there is no sound, in two lines.
-priv fn now_text(s: Screen, c: Ink, width: u64) -> (str, str, tui.Color) {
+priv fn now_text(s: Screen, c: Ink, width: u64) -> (str, str, ui.tokens.PackedColor) {
     if s.station.is_none() { return ("Pick a station", "", c.soft) }
     if s.state is .Idle || s.state is .Asleep { return (status_text(s.state), "", c.soft) }
     if !(s.state is .Playing) { return (status_text(s.state), short_reason(status_reason(s.state)), c.blood) }
@@ -505,16 +553,16 @@ priv fn keys(s: Screen, width: u16) -> str {
         .Add | .AddSource => ["Enter add", "Esc cancel"],
         .Help => ["Any key goes back"],
         .Browse => if s.covered() {
-            ["n close the stats", "up/down scroll", "Space pause", "+/- volume", "? help", "q quit"]
+            ["n close the stats", "c copy", "up/down scroll", "Space pause", "+/- volume", "? help", "q quit"]
         } else if s.tab is .Settings {
             ["Enter change", "a add a source", "d remove a source", "Esc stations", "? help", "q quit"]
         } else if s.tab is .About {
-            [if s.log_open { "g close the log" } else { "g live log" }, if s.log_open { "Esc back" } else { "Esc stations" }, "Space pause", "+/- volume", "? help", "q quit"]
+            ["c copy", "Esc stations", "Space pause", "+/- volume", "? help", "q quit"]
         } else if s.tab is .History {
-            ["? help", "Enter play the station", "Space pause", "+/- volume", "/ search", "q quit", "Esc stations", "n nerd stats", "t sleep timer", "f favourite"]
+            ["? help", "Enter play the station", "Space pause", "+/- volume", "/ search", "q quit", "Esc stations", "n nerd stats", "g live log", "t sleep timer", "f favourite"]
         } else {
             // Those at the end go first when there is no room.
-            ["? help", "Enter play", "Space pause", "+/- volume", "/ search", "q quit", "f favourite", "n nerd stats", "t sleep timer", "h quality filter", "o output", "r refresh", if s.settings.light { "l dark" } else { "l light" }]
+            ["? help", "Enter play", "Space pause", "+/- volume", "/ search", "q quit", "f favourite", "n nerd stats", "g live log", "t sleep timer", "h quality filter", "o output", "r refresh", if s.settings.light { "l dark" } else { "l light" }]
         },
     }
     let out = ""
@@ -533,7 +581,7 @@ priv fn add_box(s: Screen, c: Ink, mut v: tui.View<Msg>) {
     }
 }
 
-priv const KEYS: [str; 18] = [
+priv const KEYS: [str; 20] = [
     "Enter     play the selected station (or click it)",
     "Space     pause, or play again",
     "+ and -   volume (left and right work too)",
@@ -550,12 +598,17 @@ priv const KEYS: [str; 18] = [
     "a         add a stream or playlist, or in Settings a source",
     "d         remove your own station, or in Settings a source",
     "b         sound wave on or off",
-    "g         live log, in About",
+    "g         live log below the stations: what goes wrong, as it happens",
+    "c         copy About, the log and the nerd stats, if they are open",
+    "Drag      select text with the mouse. Let go to copy it.",
     "q         quit",
 ]
 
+/// The help is at most this wide.
+priv const HELP_WIDTH: u64 = 80
+
 priv fn help_box(s: Screen, c: Ink, mut v: tui.View<Msg>) {
-    v.overlay("help", tui.Overlay { width: .Percent(100), max_width: 80, border: .Rounded, border_color: c.blood, background: c.paper, padding: tui.Insets.xy(1, 0) }) { mut v =>
+    v.overlay("help", tui.Overlay { width: .Percent(100), max_width: HELP_WIDTH.to_u16(), border: .Rounded, border_color: c.blood, background: c.paper, padding: tui.Insets.xy(1, 0) }) { mut v =>
         // First, because it may not all fit.
         if s.format is .Some(f) && is_resampled(f, s.output.rate) {
             line(c, mut v, "Why resampled to ${vamplifier.radio.khz(s.output.rate ?? 0)}?", tui.TextOptions { bold: true })
@@ -570,9 +623,7 @@ priv fn help_box(s: Screen, c: Ink, mut v: tui.View<Msg>) {
             ink(c, mut v, "*", c.blood)
             ink(c, mut v, " favourite  ", c.text)
             ink(c, mut v, "x", c.blood)
-            ink(c, mut v, " can't play  ", c.text)
-            v.span(LOCK, tui.Style { foreground: c.blood, background: c.paper, strike: true })
-            ink(c, mut v, " encryption not supported yet", c.text)
+            ink(c, mut v, " can't play. Select it to see why.", c.text)
         }
     }
 }

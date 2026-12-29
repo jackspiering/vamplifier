@@ -1,5 +1,16 @@
 # What changed
 
+## 0.13.0
+
+- Copy text from the player: drag over it with the mouse. It stays inside one panel, and `c` copies all of About, the nerd stats or the live log
+- The live log is now below the list of stations. Press `g`, or turn it on in Settings
+- Nerd stats without the explanation after every line. The connection only shows errors when there are any
+- Frames per second moved from the nerd stats to the bottom right. Turn it on in Settings
+- About: a long path to the log goes on in the next line, and the coffin stands lower
+- A station that can't play yet has a red `x` again, instead of a lock
+- The sun and moon are gone. `l` still switches between light and dark
+- Built with Blood 0.0.26
+
 ## 0.12.0
 
 The first public version.

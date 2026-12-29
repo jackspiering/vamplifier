@@ -23,7 +23,7 @@ Vamplifier writes down what goes wrong:
 - macOS: `~/Library/Logs/Vamplifier/vamplifier.log`
 - Linux: `~/.local/state/vamplifier/vamplifier.log`
 
-In the player, `5` and then `g` shows the end of it.
+In the player, `g` shows the end of it, and `c` copies that.
 
 Paste the last `start` line, which has your version and system, and everything after it:
 

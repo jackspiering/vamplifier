@@ -25,6 +25,7 @@ All of them share one playback core. The core fetches playlists, connects to sta
 - Choose the sound output
 - Nerd stats: numbers and graphs about the download, FLAC, the connection, the sound and Vamplifier itself
 - A log of what goes wrong, a live view of it, and an issue template that asks for it
+- Copying text, by dragging over it or with one key for a whole panel
 - A light look, next to the dark one
 - Play, pause, volume, track info and automatic reconnect
 - Favourites and track history
@@ -51,7 +52,10 @@ All of them share one playback core. The core fetches playlists, connects to sta
 - The line above the keys is for messages, which go away after 3 to 8 seconds. Without a message it has what you should know: the sleep timer, why the selected station can't play, and why the sound is resampled.
 - The list has a title above each column. A mark before the name says what plays, what is a favourite and what can't play. The reason only shows for the selected station.
 - Tabs for stations, favourites, history, settings and about. Escape goes back to the stations. The nerd stats take the right side, or the list's place on a narrow terminal.
-- The nerd stats use whole words and give every number its unit. One bar in a graph stands for two seconds, and its colour for the value: purple is low, red is in between and yellow is high. The live log is a page of the About tab.
+- The nerd stats use whole words and give every number its unit. One bar in a graph stands for two seconds, and its colour for the value: purple is low, red is in between and yellow is high.
+- The live log takes the lower half of the list's place, so you can choose a station and see what happens.
+- The mouse selects text inside one panel, because a terminal's own selection goes straight through all of them. What you copy is what you saw when you started, even when the numbers change meanwhile. A click counts when the button goes up, so that you can drag over a station too.
+- Copying uses the system's own tool. Over SSH, or without one, it asks the terminal, but not every terminal wants to.
 - 120 frames per second while something moves, and one per second when nothing does. The wave gets new levels 20 times per second and glides between them. On the Linux test machine, that took about 5% of one core with the stats open.
 - The volume in drops of blood
 - Plain labels, with the blood theme in status messages, empty screens and errors:

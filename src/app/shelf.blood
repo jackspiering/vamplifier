@@ -18,6 +18,10 @@ pub struct Settings {
     pub animate: bool = true
     pub light: bool = false
     pub nerd: bool = false
+    /// Whether the live log is below the stations.
+    pub log: bool = false
+    /// Whether to show the frames per second.
+    pub fps: bool = false
     /// Whether to ask stations what they play, and which encryption they need.
     pub check: bool = true
     /// The output to play on. Empty follows the system's own choice.

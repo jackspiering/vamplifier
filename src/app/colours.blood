@@ -6,20 +6,20 @@ namespace vamplifier.app
 @derive(Copy)
 pub struct Ink {
     pub light: bool
-    pub paper: tui.Color
-    pub text: tui.Color
+    pub paper: ui.tokens.PackedColor
+    pub text: ui.tokens.PackedColor
     /// Text that matters less. The terminal's own "dim" can be hard to read on a
     /// light background.
-    pub soft: tui.Color
-    pub blood: tui.Color
+    pub soft: ui.tokens.PackedColor
+    pub blood: ui.tokens.PackedColor
     /// Blood in the shade: the bottom of the sound wave.
-    pub dark_blood: tui.Color
+    pub dark_blood: ui.tokens.PackedColor
     /// Small highlights, and what the user should know.
-    pub accent: tui.Color
-    pub purple: tui.Color
-    pub green: tui.Color
+    pub accent: ui.tokens.PackedColor
+    pub purple: ui.tokens.PackedColor
+    pub green: ui.tokens.PackedColor
     /// Text on blood.
-    pub on_blood: tui.Color
+    pub on_blood: ui.tokens.PackedColor
 }
 
 pub const BLOOD: u32 = 0xdc1f3a
@@ -32,17 +32,17 @@ pub const BONE: u32 = 0xf6efe6
 pub fn dark_ink() -> Ink {
     Ink {
         light: false,
-        paper: tui.Color.hex(NIGHT), text: tui.Color.hex(BONE), soft: tui.Color.hex(0x9c948f), blood: tui.Color.hex(BLOOD),
-        dark_blood: tui.Color.hex(0x7a1528), accent: tui.Color.hex(YELLOW), purple: tui.Color.hex(PURPLE), green: tui.Color.hex(GREEN),
-        on_blood: tui.Color.hex(BONE),
+        paper: ui.tokens.PackedColor.hex(NIGHT), text: ui.tokens.PackedColor.hex(BONE), soft: ui.tokens.PackedColor.hex(0x9c948f), blood: ui.tokens.PackedColor.hex(BLOOD),
+        dark_blood: ui.tokens.PackedColor.hex(0x7a1528), accent: ui.tokens.PackedColor.hex(YELLOW), purple: ui.tokens.PackedColor.hex(PURPLE), green: ui.tokens.PackedColor.hex(GREEN),
+        on_blood: ui.tokens.PackedColor.hex(BONE),
     }
 }
 
 pub fn light_ink() -> Ink {
     Ink {
         light: true,
-        paper: tui.Color.hex(BONE), text: tui.Color.hex(NIGHT), soft: tui.Color.hex(0x6b6260), blood: tui.Color.hex(BLOOD),
-        dark_blood: tui.Color.hex(0x8f1a2c), accent: tui.Color.hex(PURPLE), purple: tui.Color.hex(PURPLE), green: tui.Color.hex(GREEN),
-        on_blood: tui.Color.hex(BONE),
+        paper: ui.tokens.PackedColor.hex(BONE), text: ui.tokens.PackedColor.hex(NIGHT), soft: ui.tokens.PackedColor.hex(0x6b6260), blood: ui.tokens.PackedColor.hex(BLOOD),
+        dark_blood: ui.tokens.PackedColor.hex(0x8f1a2c), accent: ui.tokens.PackedColor.hex(PURPLE), purple: ui.tokens.PackedColor.hex(PURPLE), green: ui.tokens.PackedColor.hex(GREEN),
+        on_blood: ui.tokens.PackedColor.hex(BONE),
     }
 }

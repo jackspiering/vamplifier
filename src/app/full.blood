@@ -149,7 +149,7 @@ priv fn load(shelf: Shelf) -> Screen needs { std.sys.Fs, std.sys.Clock } {
 
 /// Carries out what the screen asks for. True when it's time to go.
 priv fn perform(mut s: Screen, shelf: Shelf, log: Log, desk: Desk, errands: Errands, acts: Vec<Act>) -> bool
-    needs { std.sys.Fs, std.sys.Clock } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
     let quit = false
     for a in acts {
         let done = try perform_one(mut s, shelf, desk, errands, a)
@@ -163,7 +163,7 @@ priv fn perform(mut s: Screen, shelf: Shelf, log: Log, desk: Desk, errands: Erra
 }
 
 priv fn perform_one(mut s: Screen, shelf: Shelf, desk: Desk, errands: Errands, a: Act)
-    needs { std.sys.Fs, std.sys.Clock } fails { ShelfError } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { ShelfError } {
     match a {
         .Play(x) => desk.order(.Play(x.clone())),
         .Stop => desk.order(.Stop),
@@ -195,12 +195,16 @@ priv fn perform_one(mut s: Screen, shelf: Shelf, desk: Desk, errands: Errands, a
             s.tell(if list.len() == 1 { "Added ${list[0].name}" } else { "Added ${list.len()} stations" })
         }
         .RemoveStation(url) => s.set_own(shelf.remove_station(url)?),
+        .Copy(text) => {
+            copy_out(text)
+            s.tell(copied_text(text))
+        }
     }
 }
 
 /// Shows the screen until the user leaves. Returns the program's exit code.
 pub fn show_screen(desk: Desk, watcher: std.sys.SignalWatcher, wake: terminal.WakeChannel, errands: Errands)
-    -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, Usage } {
+    -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, Usage } {
     if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) {
         std.sys.Stdio.eprintln("vamp: the player needs a terminal. Try \"vamp help\" for the commands.")
         return 2
@@ -242,6 +246,11 @@ pub fn show_screen(desk: Desk, watcher: std.sys.SignalWatcher, wake: terminal.Wa
             s.clock = std.sys.Clock.now()
             let is_levels = m is .Heard(.Levels(_))
             if is_levels && !s.settings.animate { return tui.Action.None }
+            // The next frame tells where that was.
+            if m.is_click() {
+                s.press(m)
+                return tui.Action.Redraw
+            }
             if entry_about(s, m) is .Some(e) { s.log(log.write(e)) }
             let acts = s.hear(m, unix_now())
             if perform(mut s, shelf, log, desk, errands, acts) { return tui.Action.Quit }
