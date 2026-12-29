@@ -6,15 +6,25 @@ namespace vamplifier.radio
 pub struct FlacSplitter {
     priv table: Vec<u16>
     priv rx: std.bytes.Bytes
+    /// Whether `rx` begins with a frame.
     priv synced: bool = false
+    /// How far we have looked: for the end of the header, and then of each frame.
     priv scan: u64 = 0
     priv crc: u16 = 0
+    /// Longer than any frame of this stream.
+    priv longest: u64 = MAX_FRAME
     pub header: Vec<u8>
     pub ready: bool = false
     pub skipped: u64 = 0
 }
 
 priv const MAX_FRAME: u64 = 4_194_304
+/// The header may hold a picture, of up to 16 MB.
+priv const LARGEST_HEADER: u64 = 20 * 1024 * 1024
+/// This much more than one frame waits only when frame after frame breaks off.
+priv const LARGEST_PILE: u64 = 1024 * 1024
+/// The most bytes that the header of a frame takes.
+priv const FRAME_HEAD: u64 = 16
 
 priv fn flac_crc_table() -> Vec<u16> {
     let table: Vec<u16> = Vec.with_capacity(256)
@@ -36,47 +46,93 @@ priv fn is_sync(d: [u8], at: u64) -> bool {
     d[at] == 0xff && (d[at + 1] & 0xfe) == 0xf8
 }
 
-/// Length of the `fLaC` marker and metadata blocks, once all of it has arrived.
-priv fn header_len(d: [u8]) -> Option<u64> {
-    let at: u64 = 4
-    while at + 4 <= d.len() {
-        let last = (d[at] & 0x80) != 0
-        let size = (d[at + 1].to_u64() << 16) | (d[at + 2].to_u64() << 8) | d[at + 3].to_u64()
-        at += 4 + size
-        if at > d.len() { return .None }
-        if last { return .Some(at) }
+/// Whether a frame starts at the beginning of `d`, which holds at least `FRAME_HEAD`
+/// bytes. The sync code alone turns up by chance in a third of all frames, but the
+/// checksum of the header does not.
+priv fn is_frame_head(d: [u8]) -> bool {
+    if !is_sync(d, 0) { return false }
+    let size = d[2] >> 4
+    let rate = d[2] & 15
+    if size == 0 || rate == 15 || (d[3] >> 4) > 10 || (d[3] & 0x0e) == 6 || (d[3] & 1) != 0 { return false }
+    // The number of the frame: as many bytes as its first one starts with ones.
+    let at: u64 = 5
+    if d[4] >= 0xc0 {
+        let mark: u8 = 0x40
+        while mark > 1 && (d[4] & mark) != 0 {
+            at += 1
+            mark >>= 1
+        }
     }
-    .None
+    at += if size == 6 { 1 } else if size == 7 { 2 } else { 0 }
+    at += if rate == 12 { 1 } else if rate == 13 || rate == 14 { 2 } else { 0 }
+    let crc: u32 = 0
+    for i in 0..at {
+        crc ^= d[i].to_u32()
+        for _ in 0..8u32 { crc = if (crc & 0x80) != 0 { ((crc << 1) ^ 0x07) & 0xff } else { crc << 1 } }
+    }
+    crc == d[at].to_u32()
 }
 
-pub fn FlacSplitter.feed(mut s: FlacSplitter, chunk: [u8], mut out: Vec<Vec<u8>>) {
+/// Longer than any frame of the stream with this STREAMINFO. An encoder that can't
+/// make samples smaller stores them as they are. This is twice that.
+priv fn longest_frame(info: [u8]) -> u64 {
+    let samples = info[2].to_u64() * 256 + info[3].to_u64()
+    let channels = ((info[12] >> 1) & 7).to_u64() + 1
+    let bits = ((info[12] & 1) << 4).to_u64() + (info[13] >> 4).to_u64() + 1
+    std.num.min(samples * channels * (bits + 1) / 8 * 2 + 1024, MAX_FRAME)
+}
+
+/// Looks on for the end of the `fLaC` marker and the metadata blocks, from the block at
+/// `s.scan`. True when all of it has arrived. Then `s.scan` is where it ends.
+priv fn FlacSplitter.find_header_end(mut s: FlacSplitter) -> bool {
+    let d = s.rx.view_of()
+    let at = std.num.max(s.scan, 4)
+    let done = false
+    while !done && at + 4 <= d.len() {
+        let size = (d[at + 1].to_u64() << 16) | (d[at + 2].to_u64() << 8) | d[at + 3].to_u64()
+        if at + 4 + size > d.len() { break }
+        done = (d[at] & 0x80) != 0
+        at += 4 + size
+    }
+    s.scan = at
+    done
+}
+
+/// Appends the frames that are complete now to `out`. An empty one stands for a frame
+/// that broke off. Fails when the header never ends.
+pub fn FlacSplitter.feed(mut s: FlacSplitter, chunk: [u8], mut out: Vec<Vec<u8>>) fails { NotFlac } {
     s.rx.push_bytes(chunk)
     if !s.ready {
-        let found = header_len(s.rx.view_of())
-        let .Some(n) = found else { return }
-        s.header = s.rx.view_of()[..n].to_vec()
-        s.rx.consume(n)
+        if !s.find_header_end() {
+            if s.rx.len() > LARGEST_HEADER { fail NotFlac { what: "a damaged FLAC stream" } }
+            return
+        }
+        s.header = s.rx.view_of()[..s.scan].to_vec()
+        s.rx.consume(s.header.len())
+        if s.header.len() < 42 { fail NotFlac { what: "a damaged FLAC stream" } }
+        s.longest = longest_frame(s.header.view_of()[8..42])
         s.ready = true
     }
     while true {
-        let have = s.rx.len()
         if !s.synced {
             let at: u64 = 0
-            while at + 2 <= have && !is_sync(s.rx.view_of(), at) { at += 1 }
+            {
+                let d = s.rx.view_of()
+                while at + FRAME_HEAD <= d.len() && !is_frame_head(d[at..]) { at += 1 }
+            }
             s.skipped += at
             s.rx.consume(at)
-            if s.rx.len() < 2 { return }
+            if s.rx.len() < FRAME_HEAD { return }
             s.synced = true
             s.scan = 0
             s.crc = 0
-            continue
         }
         let end: u64 = 0
         {
             let d = s.rx.view_of()
             let i = s.scan
             let crc = s.crc.to_u32()
-            while i + 2 <= d.len() {
+            while i + 2 <= d.len() && i <= s.longest {
                 if i > 8 && crc == 0 && is_sync(d, i) {
                     end = i
                     break
@@ -90,16 +146,17 @@ pub fn FlacSplitter.feed(mut s: FlacSplitter, chunk: [u8], mut out: Vec<Vec<u8>>
         if end > 0 {
             out.push(s.rx.view_of()[..end].to_vec())
             s.rx.consume(end)
-            s.scan = 0
-            s.crc = 0
-            continue
-        }
-        if s.scan > MAX_FRAME {
-            // This was not a real frame start. Look for the next one.
-            s.rx.consume(1)
-            s.skipped += 1
             s.synced = false
             continue
+        }
+        if s.scan > s.longest {
+            // This one broke off, or never was a frame. Look for the next, but not before
+            // more has arrived: whoever reads this may want to give up by now.
+            out.push([])
+            let lost = if s.rx.len() > s.longest + LARGEST_PILE { s.rx.len() } else { 1 }
+            s.rx.consume(lost)
+            s.skipped += lost
+            s.synced = false
         }
         return
     }

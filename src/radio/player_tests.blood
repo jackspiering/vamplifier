@@ -503,3 +503,125 @@ priv fn count_seconds(diary: std.sync.Mutex<Vec<str>>) needs { std.sys.Clock, st
     }
     std.sync.Channel.release(q.pieces)
 }
+
+test "a few bytes that hold minutes of silence don't fill the memory" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let quiet: Vec<u8> = Vec.filled(8000 * 2 * 200, 0)
+        let whole = song(PLAIN, quiet, 7, "A", "Silence")?
+        assert whole.len() < 40_000
+        let o = session([[ok_head(""), .Send(whole), .Wait(5000)]], Tape { speed: 1 }, [Cue { when: "stats", act: .Volume(100) }], "stats")?
+        let most: u64 = 0
+        for line in o.diary {
+            if !line.starts_with("stats") { continue }
+            most = std.num.max(most, std.num.parse_u64(line.split(" ")[2])?)
+        }
+        // 20 seconds ahead, and what has played by now.
+        assert most > 8000 * 2 * 10 && most < 8000 * 2 * 30
+    }
+}
+
+test "titles without sound come to an end" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // The start of a song, without its sound.
+        let start: Vec<u8> = []
+        for i in 0..400u32 { start.push_bytes(song(PLAIN, [], i, "A", "Song $i")?) }
+        let script: Vec<Step> = [ok_head(""), .Send(start), .Wait(5000)]
+        let o = session([script.clone(), script.clone(), script.clone(), script], Tape {}, [], "failed")?
+        assert o.has("failed: the station sends titles, but no sound")
+    }
+}
+
+test "a flood of titles is thinned out, and the last one stays" {
+    provide { std.sys.Clock.Test } {
+        let diary = std.sync.Mutex.new<Vec<str>>([])
+        flood(diary)
+        let seen = std.sync.Mutex.into_inner(move diary).filter { x => x.starts_with("track") }
+        assert seen.len() == MOST_TITLES + 1
+        assert seen[0] == "track Song 0" && seen[MOST_TITLES] == "track Song 99"
+    }
+}
+
+priv fn flood(diary: std.sync.Mutex<Vec<str>>) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    let q = Queue.new()
+    provide { Listener.Diary(diary) } {
+        let d = Deck { started: std.sys.Clock.now(), stats_at: std.sys.Clock.now() + SECOND }
+        for i in 0..100u32 {
+            d.track = Track { title: "Song $i" }
+            tell_track(mut d)
+            count(mut d, q)
+        }
+        for _ in 0..3u32 {
+            std.sys.Clock.Test.advance(std.time.seconds(1))
+            count(mut d, q)
+        }
+    }
+    std.sync.Channel.release(q.pieces)
+}
+
+test "a sample rate that no music has is refused" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let f = flac.Format { sample_rate: 1, channels: 2, bits_per_sample: 16 }
+        let o = session([[ok_head(""), .Send(song(f, Vec.filled(40_000, 0u8), 7, "A", "B")?)]], Tape {}, [], "failed")?
+        assert o.has("failed: this station sends sound at 1 Hz")
+        assert o.tape.starts.is_empty()
+    }
+}
+
+/// A public address for one name, and for the others their own.
+priv layer Signpost: http.HostLookup {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } { [if host == "public.example" { "93.184.215.14" } else { host.clone() }] }
+}
+
+/// Leads every connection to this computer.
+priv layer std.sys.Net.Detour: std.sys.Net needs { std.sys.Net } {
+    fn connect(addr: std.sys.SocketAddr, timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } {
+        std.sys.Net.connect(std.sys.SocketAddr.localhost(addr.port()), timeout)?
+    }
+    fn connect_start(addr: std.sys.SocketAddr) -> std.os.TcpConnectStart fails { std.sys.IoError } {
+        std.sys.Net.connect_start(std.sys.SocketAddr.localhost(addr.port()))?
+    }
+    ..
+}
+
+/// Opens `from`, whose server sends us on to `to`, and says what happens.
+priv fn sent_on(from: str, to: str, own: bool) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener)?
+    let scripts: Vec<Vec<Step>> = [
+        [.Send(bytes("HTTP/1.1 302 Found\r\nLocation: http://$to:$port/b\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))],
+        [ok_head("")],
+    ]
+    let out = ""
+    scope {
+        let server = fork { broadcast(listener, scripts) }
+        provide { Signpost, std.sys.Net.Detour, http.tls.Live } {
+            let r = try open_station(Station { name: "", url: "http://$from:$port/a", own })
+            out = match move r {
+                .Ok(s) => {
+                    http.HttpStream.close(move s)
+                    "open"
+                },
+                .Err(f) => f.why.clone(),
+            }
+        }
+        std.tasks.Task.cancel(move server)
+    }
+    out
+}
+
+test "a server on the internet can't send us into the local network" {
+    let no = "this station's address is on a private network"
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for (from, to, own, want) in [
+            ("public.example", "127.0.0.1", true, no.clone()),
+            ("public.example", "192.168.1.1", true, no.clone()),
+            ("public.example", "192.168.1.1", false, no.clone()),
+            ("192.168.1.1", "192.168.1.2", false, no.clone()),
+            // Your own stations may be there, and may move around there.
+            ("192.168.1.1", "192.168.1.2", true, "open"),
+            ("192.168.1.1", "public.example", true, "open"),
+            ("public.example", "public.example", false, "open"),
+        ] { std.test.assert_eq("$from to $to, $own", sent_on(from, to, own)?, want.clone()) }
+    }
+}

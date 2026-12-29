@@ -63,3 +63,11 @@ test "titles lose the comma or the year that some stations put behind them" {
         std.test.assert_eq(sent, read_tags(tags(["TITLE=$sent"])).title, want.clone())
     }
 }
+
+test "a title without end is cut off" {
+    let long = "x".repeat(2_000_000)
+    let t = read_tags(tags(["ARTIST=$long", "TITLE=$long"]))
+    assert t.artist.len() <= LONGEST_TEXT && t.title.len() <= LONGEST_TEXT
+    let icy = read_icy("StreamTitle='$long - $long';") ?? Track {}
+    assert !icy.is_empty() && icy.label().len() <= LONGEST_TEXT
+}

@@ -46,6 +46,18 @@ pub fn clean(text: str) -> str {
     std.text.from_utf8_lossy(out).trim()
 }
 
+/// The longest name, title or genre to take from outside, in bytes. Real ones are far
+/// shorter. The screen works on them for every frame, and the history keeps a thousand.
+pub const LONGEST_TEXT: u64 = 500
+
+/// Like `clean`, but cuts off what is too long to be a name or a title.
+pub fn brief(text: str) -> str {
+    let t = clean(text)
+    if t.len() <= LONGEST_TEXT { return t }
+    // This leaves room for the dots.
+    "${t[..t.floor_char_boundary(LONGEST_TEXT - 3)].trim()}…"
+}
+
 /// Small letters without accents, so "frequence" finds "Fréquence".
 pub fn fold(text: str) -> str {
     let out = ""
@@ -84,6 +96,9 @@ pub fn cut(text: str, by: str) -> Option<(str, str)> {
     let .Some(pair) = (try text.split_once(by)).ok() else { return .None }
     .Some((pair.before, pair.after))
 }
+
+/// No server takes an address this long.
+priv const LONGEST_ADDRESS: u64 = 4096
 
 priv fn is_link(line: str) -> bool {
     let low = line.lower()
@@ -134,7 +149,7 @@ priv fn detail(details: str, names: [str]) -> str {
 /// Reads "Rock;Pop" as "Rock, Pop".
 priv fn read_genre(text: str) -> str {
     let out: Vec<str> = []
-    for x in text.replace(";", ",").split(",") {
+    for x in brief(text).replace(";", ",").split(",") {
         let one = x.trim()
         if !one.is_empty() && !out.contains(one) { out.push(one) }
     }
@@ -158,9 +173,18 @@ priv fn read_label(label: str) -> (str, str) {
     (read_genre(genre.replace("/", ",")), country)
 }
 
+/// Adds the stations of `more` whose address isn't in `out` yet.
+pub fn add_new(mut out: Vec<Station>, more: [Station]) {
+    // An ordered set, because an address can be made up to slow down a `Map`.
+    let known = std.BTreeSet.new<str>()
+    for s in out { let _ = known.insert(s.url.clone()) }
+    for s in more { if known.insert(s.url.clone()) { out.push(s.clone()) } }
+}
+
 /// Reads a playlist. Lines it can't use are skipped, and an address counts once.
 pub fn parse_m3u(text: str) -> Vec<Station> {
     let out: Vec<Station> = []
+    let known = std.BTreeSet.new<str>()
     let name = ""
     let quality: Option<Quality> = .None
     let genre = ""
@@ -175,8 +199,8 @@ pub fn parse_m3u(text: str) -> Vec<Station> {
             quality = .None
             name = title.trim()
             // BitDial puts it all at the end: "Name [Netherlands | Pop/Rock | FLAC 24-bit / 48 kHz]".
-            if title.ends_with("]") {
-                let open = title.split("[")
+            let open = title.split("[")
+            if title.ends_with("]") && open.len() > 1 {
                 let last = open[open.len() - 1].clone()
                 quality = read_quality(last)
                 if quality.is_some() {
@@ -189,9 +213,8 @@ pub fn parse_m3u(text: str) -> Vec<Station> {
             continue
         }
         if line.starts_with("#") || !is_link(line) { continue }
-        let known = out.any { s => s.url == line }
-        if !known {
-            let shown = if name.is_empty() { line.clone() } else { name.clone() }
+        if line.len() <= LONGEST_ADDRESS && known.insert(line.clone()) {
+            let shown = brief(if name.is_empty() { line.clone() } else { name.clone() })
             out.push(Station { name: shown, url: line, quality, genre, country })
         }
         name = ""

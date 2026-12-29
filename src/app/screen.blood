@@ -210,10 +210,7 @@ priv fn Screen.merged(s: Screen) -> Vec<vamplifier.radio.Station> {
     for source in s.sources {
         if !source.on { continue }
         for p in s.playlists {
-            if p.url != source.url { continue }
-            for x in p.stations {
-                if !out.any({ o => o.url == x.url }) { out.push(x.clone()) }
-            }
+            if p.url == source.url { vamplifier.radio.add_new(mut out, p.stations) }
         }
     }
     out
@@ -245,9 +242,7 @@ priv fn Screen.updated(s: Screen, x: vamplifier.radio.Station) -> vamplifier.rad
 pub fn Screen.stations(s: Screen) -> Vec<vamplifier.radio.Station> {
     if s.tab is .Favourites { return s.favourites.map { x => s.updated(x) } }
     let out = s.own.map { x => s.updated(x) }
-    for x in s.listed {
-        if !s.own.any({ o => o.url == x.url }) { out.push(x.clone()) }
-    }
+    vamplifier.radio.add_new(mut out, s.listed)
     out
 }
 

@@ -4,6 +4,7 @@ namespace vamplifier.radio
 pub enum Item {
     /// A new FLAC stream starts. Holds its 34-byte STREAMINFO.
     Header(Vec<u8>)
+    /// Empty when a frame broke off.
     Frame(Vec<u8>)
     Track(Track)
 }
@@ -74,11 +75,10 @@ pub fn Unpacker.feed(mut u: Unpacker, chunk: [u8], mut out: Vec<Item>) fails { N
 priv fn Unpacker.split(mut u: Unpacker, chunk: [u8], mut out: Vec<Item>) fails { NotFlac } {
     if u.packing is .Plain {
         u.frames.clear()
-        u.plain.feed(chunk, mut u.frames)
+        u.plain.feed(chunk, mut u.frames)?
         if u.plain.ready && !u.announced {
             u.announced = true
             let h = u.plain.header.view_of()
-            if h.len() < 42 { fail NotFlac { what: "a damaged FLAC stream" } }
             out.push(.Header(h[8..42].to_vec()))
             if plain_tags(h) is .Some(t) { out.push(.Track(t)) }
         }
