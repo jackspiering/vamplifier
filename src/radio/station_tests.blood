@@ -8,6 +8,27 @@ test "reads names, qualities and addresses from BitDial's playlist" {
     assert got[1].quality == .Some(Quality { bits: 24, rate: 44100 })
 }
 
+test "reads the country and the genres in BitDial's names" {
+    for (label, genre, country) in [
+        ("France | Eclectic/Funk/Soul/Jazz | ", "Eclectic, Funk, Soul, Jazz", "FR"),
+        ("United Kingdom | Drum & Bass | ", "Drum & Bass", "GB"),
+        ("Congo: Kinshasa | Soul; Funk | ", "Soul, Funk", "CD"),
+        // Only one of the two, or neither.
+        ("Folk | ", "Folk", ""),
+        ("Türkiye | ", "", "TR"),
+        ("", "", ""),
+        ("Transylvania | Goth/80s | ", "Goth, 80s", ""),
+    ] {
+        let got = parse_m3u("#EXTM3U\r\n#EXTINF:-1,Crypt [FM] (Germany only) [${label}FLAC 24-bit / 44.1 kHz]\r\nhttps://a.example/\r\n")
+        std.test.assert_eq(label, got, [Station { name: "Crypt [FM] (Germany only)", url: "https://a.example/", quality: .Some(Quality { bits: 24, rate: 44100 }), genre: genre.clone(), country: country.clone() }])
+    }
+    // The details in front go first.
+    let both = parse_m3u("#EXTINF:-1 tvg-country=\"NL\" genre=\"Pop\",One [France | Jazz | FLAC 16-bit / 48 kHz]\nhttp://a.example/\n")
+    assert both[0].genre == "Pop" && both[0].country == "NL"
+    // Only next to a quality, because others use brackets for something else.
+    assert parse_m3u("#EXTINF:-1,One [France | live]\nhttp://a.example/\n")[0].name == "One [France | live]"
+}
+
 test "copes with other people's playlists" {
     let got = parse_m3u("\r\nhttp://a.example/x.flac\r\n#EXTINF:-1 tvg-id=\"1\",Rock, Pop [live]\r\nHTTP://b.example/y\r\n#EXTVLCOPT:x\r\nrtsp://no.example/z\r\nhttp://a.example/x.flac\r\n#EXTINF:-1,\r\nhttp://c.example/\r\n")
     assert got.len() == 3

@@ -148,6 +148,16 @@ priv fn read_country(text: str) -> str {
     if b.len() == 2 && b[0] >= 'A' && b[0] <= 'Z' && b[1] >= 'A' && b[1] <= 'Z' { code } else { "" }
 }
 
+/// Reads what BitDial puts before the quality: "Netherlands | Pop/Rock | ", or only one
+/// of the two. Gives the genre and the country.
+priv fn read_label(label: str) -> (str, str) {
+    let parts = label.split("|").map { x => x.trim() }
+    if parts.len() < 2 { return ("", "") }
+    let country = country_code(parts[0])
+    let genre = if parts.len() > 2 { parts[1].clone() } else if country.is_empty() { parts[0].clone() } else { "" }
+    (read_genre(genre.replace("/", ",")), country)
+}
+
 /// Reads a playlist. Lines it can't use are skipped, and an address counts once.
 pub fn parse_m3u(text: str) -> Vec<Station> {
     let out: Vec<Station> = []
@@ -164,12 +174,17 @@ pub fn parse_m3u(text: str) -> Vec<Station> {
             country = read_country(detail(details, ["tvg-country", "country"]))
             quality = .None
             name = title.trim()
-            // BitDial puts the quality at the end: "Name [FLAC 24-bit / 48 kHz]".
+            // BitDial puts it all at the end: "Name [Netherlands | Pop/Rock | FLAC 24-bit / 48 kHz]".
             if title.ends_with("]") {
                 let open = title.split("[")
                 let last = open[open.len() - 1].clone()
                 quality = read_quality(last)
-                if quality.is_some() { name = title[..title.len() - last.len() - 1].trim() }
+                if quality.is_some() {
+                    name = title[..title.len() - last.len() - 1].trim()
+                    let (genres, from) = read_label(last)
+                    if genre.is_empty() { genre = genres }
+                    if country.is_empty() { country = from }
+                }
             }
             continue
         }

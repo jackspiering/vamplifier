@@ -100,17 +100,25 @@ It adds no features, and comes out as soon as the checks on real devices pass. I
 
 ### Genre and country in a playlist
 
-They are details of the line with the name, as in playlists for television:
+BitDial puts them after the name, [since 29 December 2026](https://github.com/crypt0rr/BitDial.nl/pull/297). Other players only show that part of a playlist:
+
+```
+#EXTINF:-1,Crypt FM [Romania | Rock/Pop | FLAC 24-bit / 48 kHz]
+```
+
+- An unknown country or genre is left out. With only one of them, it is the country if it is the name of one.
+- The country is its full English name. `src/radio/countries.blood` has the code for each. A name that isn't in there counts as unknown, and then the genre still shows.
+- Version 0.13 and older show the right name and quality, but no country.
+
+For your own playlists, details in front of the name work too, as in playlists for television. These go first when both are there:
 
 ```
 #EXTINF:-1 tvg-country="RO" group-title="Rock;Pop",Crypt FM [FLAC 24-bit / 48 kHz]
 ```
 
 - `country` and `genre` work as well.
-- A country is its two-letter code from ISO 3166. Anything else counts as unknown.
+- Here the country is its two-letter code. Anything else counts as unknown.
 - Several genres have a semicolon between them. Vamplifier can read commas there too, but version 0.13 and other players, such as VLC, start the name at the first comma.
-
-On 29 December 2026, BitDial had both for its stations, but not in its playlists yet.
 
 ## Desktop app
 
