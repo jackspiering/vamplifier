@@ -95,7 +95,7 @@ All of them share one playback core. The core fetches playlists, connects to sta
 ## Project
 
 - **Licence:** MIT.
-- **Platforms:** macOS 26 or newer on Apple Silicon, and Linux with glibc 2.34 or newer on x86-64 and ARM. Blood by default makes Linux programs for recent processors and glibc 2.36, so `release/build.sh` turns that off. A Raspberry Pi 4 and an old laptop then work too.
+- **Platforms:** macOS 15 or newer on Apple Silicon, and Linux with glibc 2.34 or newer on x86-64 and ARM. Blood by default makes Linux programs for recent processors and glibc 2.36, so `release/build.sh` turns that off. A Raspberry Pi 4 and an old laptop then work too.
 - **Encryption:** Blood's own TLS is early pre-alpha and unaudited. The README and every release say so.
 - **Blood version:** pinned, and updated only on purpose.
 - **When Blood can't do something:** report it to the Blood project and wait. Sound output is the exception, as described above.
@@ -113,7 +113,7 @@ Raising the version number on `main` starts a release. The number is in `package
 When something goes wrong:
 
 - **Nothing starts after a merge:** GitHub skips a commit if its message says "skip ci" between square brackets, and a merge can contain the messages of all its commits. Choose *Run workflow* on the Release workflow's page. It continues where the version is, and does nothing if that version is already out.
-- **GitHub has no Mac:** it gives up after about 15 minutes, and the release stops. The Retry workflow then starts it again from there, up to ten tries in total. It does the same for pull requests and the weekly checks, but not when something else failed too. After ten tries, choose *Re-run failed jobs*. To stop it earlier, cancel the run.
+- **GitHub has no Mac:** it gives up after about 15 minutes. The Retry workflow then goes on from there, up to ten tries in total. After that, choose *Re-run failed jobs*. To stop it earlier, cancel the run.
 - **Before the pre-release exists:** fix it on `main`, or choose *Re-run failed jobs* if it was only GitHub or the network.
 - **After that:** reject it, and fix it in a new version. A pre-release that nobody approves does no harm.
 - **After the release:** raise the version number for a fix. If that takes long, put the previous formula back in the tap, for people who don't have Vamplifier yet. That doesn't help those who upgraded already. They need the new version.
@@ -190,7 +190,7 @@ Maxxima was only checked with `curl` and `openssl`, which showed that it accepts
 - **Glitches:** the first run had five gaps of 11 to 30 ms at the two high rates. The second run, with the same player, had none. Later runs explained this. A busy Mac sometimes skips a program's turn to play or record about 10 ms of sound. macOS writes "skipping cycle due to overload" in its log then, and it also happened to Apple's own `afplay`. In the recording, that shows as a short silence, or as old sound that was still in a buffer, from exactly 1, 2 or 4 times 16,384 samples earlier. BlackHole's own buffer holds 65,536 samples, and none of Vamplifier's buffers has such a length. The sound after it is still in its place. So the test on macOS allows a little of that, but no sound that is changed, too late or too early, because that would be Vamplifier's fault. On Linux nothing may be missing.
 - **Sample rate:** Vamplifier switched the output to the station's rate each time and put the old rate back afterwards. macOS reports the real rate, so showing resampling works.
 - **For v1:** put the old rate back after Ctrl-C too, and handle the output changing while a station plays, for example when headphones are plugged in.
-- **Requirements:** macOS 26 or newer on Apple Silicon. Blood itself needs macOS 15, but we don't test on that.
+- **Requirements:** macOS 15 or newer on Apple Silicon.
 - **On a real Mac:** version 0.9.0 played stations at 44.1 and 96 kHz on the speakers of a MacBook Air with macOS 27.2.1. The speakers don't support 192 kHz, so macOS played that station at 48 kHz. With 0.11.0 they said that they support 44.1, 48, 88.2 and 96 kHz at 32 bits, and played a 96 kHz station without resampling.
 
 ## Still to prove

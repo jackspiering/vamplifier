@@ -1,9 +1,5 @@
 # What changed
 
-## Next version
-
-- On a Mac, Vamplifier now needs macOS 26 or newer. Every Mac with Apple Silicon can run that
-
 ## 0.13.0
 
 - Copy text from the player: drag over it with the mouse. It stays inside one panel, and `c` copies all of About, the nerd stats or the live log

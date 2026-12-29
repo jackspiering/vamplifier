@@ -63,7 +63,7 @@ That's all. Because you typed the full name, Homebrew adds the [tap](https://git
 
 | | You need |
 |---|---|
-| **macOS** | A Mac with Apple Silicon, and macOS 26 or newer |
+| **macOS** | A Mac with Apple Silicon, and macOS 15 or newer |
 | **Linux** | x86-64 or ARM (64-bit), PipeWire with `pipewire-pulse`, and glibc 2.34 or newer. Debian 12, Ubuntu 22.04, Fedora 35 and everything after them have that glibc. |
 
 ### Trust the tap
@@ -330,7 +330,7 @@ ln -s vamplifier vamp
 
 On Linux, `test/linux-sound.sh ./vamp 96000 24 10` checks that every sample survives the trip through PipeWire. It needs PipeWire and WirePlumber, but leaves your own sound alone.
 
-The logos and icons are in [`assets/`](assets/), and the [logo guide](docs/logos.md) says which one goes where.
+The logos and icons are in [`assets/`](assets/), and the [logo guide](docs/logos.md) says which one goes where. On Linux, `docs/images/screenshots.sh ./vamp` makes the pictures on this page again.
 
 ## Licence
 
