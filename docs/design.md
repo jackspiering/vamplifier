@@ -113,7 +113,7 @@ Raising the version number on `main` starts a release. The number is in `package
 When something goes wrong:
 
 - **Nothing starts after a merge:** GitHub skips a commit if its message says "skip ci" between square brackets, and a merge can contain the messages of all its commits. Choose *Run workflow* on the Release workflow's page. It continues where the version is, and does nothing if that version is already out.
-- **Before the pre-release exists:** fix it on `main`, or choose *Re-run failed jobs* if it was only GitHub or the network. GitHub sometimes has no Mac free for 15 minutes, and then gives up.
+- **Before the pre-release exists:** fix it on `main`, or choose *Re-run failed jobs* if it was only GitHub or the network. GitHub sometimes has no Mac free for 15 minutes, and then gives up. The release then stops, and goes on from there when you re-run it.
 - **After that:** reject it, and fix it in a new version. A pre-release that nobody approves does no harm.
 - **After the release:** raise the version number for a fix. If that takes long, put the previous formula back in the tap, for people who don't have Vamplifier yet. That doesn't help those who upgraded already. They need the new version.
 
