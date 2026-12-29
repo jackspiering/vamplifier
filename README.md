@@ -18,9 +18,10 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-DC1F3A?labelColor=140B10" alt="MIT licence"></a>
 </p>
 
+<!-- GitHub can only download docs/video/vamplifier.mp4. From this address, a browser plays it. -->
 <p align="center">
-  <a href="docs/video/vamplifier.mp4"><img src="docs/video/preview.webp" width="800" alt="A preview of the video: bats fly up around the Vamplifier logo, a bat presses Enter in the player and drinks from a blood bag with FLAC on it, and Dracula stands on the water without a reflection"></a><br>
-  <a href="docs/video/vamplifier.mp4"><b>▶ Watch the video</b></a>, 58 seconds, best with the sound on
+  <a href="https://cdn.jsdelivr.net/gh/jackspiering/vamplifier@main/docs/video/vamplifier.mp4"><img src="docs/video/preview.webp" width="800" alt="A preview of the video: bats fly up around the Vamplifier logo, a bat presses Enter in the player and drinks from a blood bag with FLAC on it, and Dracula stands on the water without a reflection"></a><br>
+  <a href="https://cdn.jsdelivr.net/gh/jackspiering/vamplifier@main/docs/video/vamplifier.mp4"><b>▶ Watch the video</b></a>, 58 seconds, best with the sound on
 </p>
 
 <p align="center">
