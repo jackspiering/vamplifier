@@ -113,10 +113,10 @@ pub fn Station.matches(s: Station, search: str) -> bool { holds(s.name, search) 
 
 /// Like `matches`, but the words may also be about the genre, the quality or the
 /// source: "paradise 44.1", "jazz 192khz", "bitdial 24-bit".
-pub fn Station.found_by(s: Station, search: str, genre: str) -> bool {
+pub fn Station.found_by(s: Station, search: str) -> bool {
     let quality = ""
     if s.quality is .Some(q) { quality = "${q.label()} ${q.bits}bit ${khz(q.rate).replace(" ", "")}" }
-    holds("${s.name} ${s.source} $quality $genre", search)
+    holds("${s.name} ${s.source} $quality ${s.genre}", search)
 }
 
 // ---- Playlists as sources ----
@@ -151,45 +151,4 @@ pub fn stations_of(source: Source, text: str) -> Vec<Station> {
         s.own = source.url != BITDIAL
     }
     out
-}
-
-// ---- Stations out of reach ----
-
-/// The server in an address, which decides about encryption.
-pub fn server_part(url: str) -> str {
-    let scheme = if url.lower().starts_with("https://") { "https://" } else { "http://" }
-    if url.len() < scheme.len() { return "" }
-    let rest = url[scheme.len()..].clone()
-    let host = rest.split("/")[0].lower()
-    "$scheme$host/"
-}
-
-/// What a station tells before you play it.
-pub struct Answer {
-    /// Whether its server needs encryption that Blood lacks.
-    pub locked: bool
-    /// "" when it doesn't say.
-    pub genre: str
-}
-
-/// Asks a station about itself, but not for its sound. `None` when its server
-/// can't be reached at all.
-pub fn ask(address: str) -> Option<Answer>
-    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } {
-    let limits = http.ClientTimeout { connect_ms: 5_000, headers_ms: 3_000, total_ms: 8_000, idle_ms: 3_000 }
-    let made = try http.HttpStream.open(http.ClientRequest.head(address).with_timeout(limits), http.StreamConfig { allow_http: true })
-    match move made {
-        .Ok(stream) => {
-            let genre = read_genre(stream.header("icy-genre") ?? "")
-            http.HttpStream.close(move stream)
-            .Some(Answer { locked: false, genre })
-        }
-        .Err(e) => match e {
-            .Request { kind: .Tls { .. }, .. } => .Some(Answer { locked: explain(e).locked, genre: "" }),
-            .Request { kind: .Dns { .. }, .. } | .Request { kind: .Connect { .. }, .. } | .Request { kind: .PrivateAddress { .. }, .. } => .None,
-            .Request { kind: .Timeout { .. }, .. } => .None,
-            // It got as far as talking to us.
-            _ => .Some(Answer { locked: false, genre: "" }),
-        },
-    }
 }

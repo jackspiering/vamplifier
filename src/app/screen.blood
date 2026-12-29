@@ -9,7 +9,7 @@ pub enum Tab { Stations, Favourites, History, Settings, About }
 pub enum Filter { All, Bits24, HighRate }
 
 @derive(Copy, Eq, Show)
-pub enum Mode { Browse, Search, Add, AddSource, Help }
+pub enum Mode { Browse, Search, Add, AddSource, Help, Country, Leave }
 
 /// Something for the outside world.
 @derive(Eq, Show)
@@ -19,6 +19,11 @@ pub enum Act {
     Volume(u8)
     Sleep(u32)
     SaveSettings
+    AddSource(vamplifier.radio.Source)
+    /// By address.
+    RemoveSource(str)
+    /// Whether the source at this address is on.
+    SwitchSource(str, bool)
     /// A source's address and what it sent.
     KeepPlaylist(str, str)
     ToggleFavourite(vamplifier.radio.Station)
@@ -27,10 +32,6 @@ pub enum Act {
     RemoveStation(str)
     Look(str)
     Fetch(Vec<vamplifier.radio.Source>)
-    KeepGenres
-    /// Ask the stations at these addresses about themselves.
-    Check(Vec<str>)
-    KeepChecks
     /// Play on the output with this ID.
     Output(str)
     /// Find out which outputs there are.
@@ -55,6 +56,7 @@ priv const QUIETEST: u32 = 30
 
 pub struct Screen {
     pub settings: Settings
+    pub sources: Vec<vamplifier.radio.Source>
     pub own: Vec<vamplifier.radio.Station>
     pub playlists: Vec<Playlist>
     /// The stations of all sources that are on.
@@ -66,6 +68,11 @@ pub struct Screen {
 
     pub tab: Tab = .Stations
     pub filter: Filter = .All
+    /// Only show stations from here, such as "NL". Empty shows all.
+    pub country: str = ""
+    /// The cursor in the menu with countries. The drawing sets how many rows fit.
+    pub country_cursor: tui.kit.TableState = tui.kit.TableState {}
+    pub country_rows: u64 = 10
     pub mode: Mode = .Browse
     pub search: str = ""
     pub address: str = ""
@@ -125,10 +132,6 @@ pub struct Screen {
     pub sleep_minutes: u32 = 0
     /// Why stations couldn't play, by address.
     pub dead: Map<str, str> = Map.new<str, str>()
-    /// Whether a server needs encryption that Blood lacks, by address.
-    pub checks: Map<str, bool> = Map.new<str, bool>()
-    /// When the checks started, in seconds since 1970. 0 for a new round.
-    pub checks_at: i64 = 0
     pub link: Option<vamplifier.radio.Link> = .None
     pub stats: vamplifier.radio.Stats = vamplifier.radio.Stats {}
     pub problem: Option<Trouble> = .None
@@ -141,8 +144,6 @@ pub struct Screen {
     /// How far the nerd panel is scrolled, and the column where it starts.
     pub nerd_skip: u64 = 0
     pub nerd_from: u16 = 65535
-    /// What stations play, by address.
-    pub genres: Map<str, str> = Map.new<str, str>()
     /// When the vampire took off.
     pub egg: Option<u64> = .None
     /// How often someone knocked on the coffin, and when it opened.
@@ -159,9 +160,9 @@ pub struct Screen {
 /// Whether a tab has a list of stations or tracks.
 pub fn Tab.has_list(t: Tab) -> bool { !(t is .Settings || t is .About) }
 
-pub fn Screen.new(settings: Settings, own: Vec<vamplifier.radio.Station>, move playlists: Vec<Playlist>,
-    favourites: Vec<vamplifier.radio.Station>) -> Screen {
-    let s = Screen { settings: settings.clone(), own: own.clone(), playlists, favourites: favourites.clone(), history: [] }
+pub fn Screen.new(settings: Settings, sources: Vec<vamplifier.radio.Source>, own: Vec<vamplifier.radio.Station>,
+    move playlists: Vec<Playlist>, favourites: Vec<vamplifier.radio.Station>) -> Screen {
+    let s = Screen { settings: settings.clone(), sources: sources.clone(), own: own.clone(), playlists, favourites: favourites.clone(), history: [] }
     s.listed = s.merged()
     s.refresh(settings.last)
     s
@@ -188,6 +189,13 @@ pub fn Screen.set_favourites(mut s: Screen, move list: Vec<vamplifier.radio.Stat
     s.refresh(here)
 }
 
+/// What the file has now. That differs when another Vamplifier changed it too.
+pub fn Screen.set_sources(mut s: Screen, move list: Vec<vamplifier.radio.Source>) {
+    if list == s.sources { return }
+    s.sources = list
+    s.merge()
+}
+
 /// Puts the playlists of all sources that are on together again.
 pub fn Screen.merge(mut s: Screen) {
     let here = if s.listed.is_empty() { s.settings.last.clone() } else { s.here() }
@@ -197,7 +205,7 @@ pub fn Screen.merge(mut s: Screen) {
 
 priv fn Screen.merged(s: Screen) -> Vec<vamplifier.radio.Station> {
     let out: Vec<vamplifier.radio.Station> = []
-    for source in s.settings.sources {
+    for source in s.sources {
         if !source.on { continue }
         for p in s.playlists {
             if p.url != source.url { continue }
@@ -211,26 +219,30 @@ priv fn Screen.merged(s: Screen) -> Vec<vamplifier.radio.Station> {
 
 /// Whether the list needs to say where each station comes from.
 pub fn Screen.is_mixed(s: Screen) -> bool {
-    s.settings.sources.filter({ x => x.on }).len() + (if s.own.is_empty() { 0 } else { 1 }) > 1
+    s.sources.filter({ x => x.on }).len() + (if s.own.is_empty() { 0 } else { 1 }) > 1
 }
 
-/// Why a station won't play, or "".
-pub fn Screen.trouble(s: Screen, x: vamplifier.radio.Station) -> str {
-    let why = s.dead.get(x.url) ?? ""
-    if !why.is_empty() { return why }
-    if s.checks.get(vamplifier.radio.server_part(x.url)) ?? false { vamplifier.radio.LOCKED } else { "" }
-}
-
-/// What a station plays, or "" when we don't know.
-pub fn Screen.genre(s: Screen, x: vamplifier.radio.Station) -> str { s.genres.get(x.url) ?? "" }
+/// Why a station didn't play when you tried it, or "".
+pub fn Screen.trouble(s: Screen, x: vamplifier.radio.Station) -> str { s.dead.get(x.url) ?? "" }
 
 /// The address of the station under the cursor, or "".
 pub fn Screen.here(s: Screen) -> str { if s.selected() is .Some(x) { x.url } else { "" } }
 
+/// Adds what the playlists say now about a station that you saved, maybe long ago.
+priv fn Screen.updated(s: Screen, x: vamplifier.radio.Station) -> vamplifier.radio.Station {
+    let out = x.clone()
+    for l in s.listed {
+        if l.url != x.url { continue }
+        if !l.genre.is_empty() { out.genre = l.genre.clone() }
+        if !l.country.is_empty() { out.country = l.country.clone() }
+    }
+    out
+}
+
 /// Puts the stations of the current tab together: your own first, then those of your sources.
 pub fn Screen.stations(s: Screen) -> Vec<vamplifier.radio.Station> {
-    if s.tab is .Favourites { return s.favourites.clone() }
-    let out = s.own.clone()
+    if s.tab is .Favourites { return s.favourites.map { x => s.updated(x) } }
+    let out = s.own.map { x => s.updated(x) }
     for x in s.listed {
         if !s.own.any({ o => o.url == x.url }) { out.push(x.clone()) }
     }
@@ -253,7 +265,8 @@ pub fn Screen.refresh(mut s: Screen, keep: str) {
         }
     } else {
         for i in 0..s.current.len() {
-            if s.current[i].found_by(s.search, s.genre(s.current[i])) && s.filter.lets(s.current[i]) { s.shown.push(i) }
+            let x = s.current[i]
+            if x.found_by(s.search) && s.filter.lets(x) && (s.country.is_empty() || x.country == s.country) { s.shown.push(i) }
         }
     }
     s.cursor.clamp(s.shown.len(), s.rows)
@@ -315,15 +328,9 @@ pub fn Screen.hear(mut s: Screen, move m: Msg, now: i64) -> Vec<Act> {
     match move m {
         .Quit => return [.Quit],
         .Listed(url, r) => return s.hear_source(url, r, now),
-        .Checked(url, answer) => {
-            let _ = s.checks.insert(vamplifier.radio.server_part(url), answer.locked)
-            if !answer.genre.is_empty() { s.genres.insert(url, answer.genre) }
-        }
-        .ChecksDone => {
-            if !s.search.is_empty() { s.refresh(s.here()) }
-            return [.KeepChecks, .KeepGenres]
-        }
         .Refresh => return s.ask_again(),
+        .Country(i) => s.pick_country(i),
+        .Stay => s.mode = .Browse,
         .Found(r) => match move r {
             .Ok(list) => return [.AddStations(list)],
             .Err(why) => s.tell("Can't add that: $why"),
@@ -371,11 +378,6 @@ priv fn Screen.follow(mut s: Screen, move u: vamplifier.radio.Update, now: i64) 
             if x is .Failed(why) && s.station is .Some(st) { s.dead.insert(st.url.clone(), why.clone()) }
             s.state = x
             if !(s.state is .Playing) { s.clear_levels() }
-            // It plays, whatever an earlier check said.
-            if s.state is .Playing && s.station is .Some(st) {
-                let server = vamplifier.radio.server_part(st.url)
-                if s.checks.contains(server) { let _ = s.checks.insert(server, false) }
-            }
         }
         .Format(f) => s.format = .Some(f),
         .Output(on) => {
@@ -408,15 +410,7 @@ priv fn Screen.follow(mut s: Screen, move u: vamplifier.radio.Update, now: i64) 
             }
         }
         .TooSlow => s.slow = true,
-        .Link(l) => {
-            let genre = vamplifier.radio.read_genre(l.genre)
-            s.link = .Some(l)
-            // Many stations only say so once you play them.
-            if s.station is .Some(st) && !genre.is_empty() && s.genre(st) != genre {
-                s.genres.insert(st.url.clone(), genre)
-                return [.KeepGenres]
-            }
-        }
+        .Link(l) => s.link = .Some(l),
         .Stats(n) => {
             // Connecting takes a moment, and would count as a speed of 0.
             if n.received > 0 && n.seconds >= 2 {
@@ -494,6 +488,10 @@ pub fn Screen.key(mut s: Screen, ev: terminal.Event, rx: [u8]) -> Vec<Act> {
     if ev is .Mouse { kind, button, col, row, .. } {
         let by: i64 = if kind == terminal.MOUSE_SCROLL_UP { -3 } else if kind == terminal.MOUSE_SCROLL_DOWN { 3 } else { 0 }
         if by == 0 { return s.point(kind, button, Spot { col: col.to_u64(), row: row.to_u64() }) }
+        if s.mode is .Country {
+            let _ = s.country_cursor.move_by(by, s.countries().len() + 1, s.country_rows)
+            return []
+        }
         if col >= s.nerd_from { s.scroll_nerd(by) } else { let _ = s.cursor.move_by(by, s.shown.len(), s.rows) }
         return []
     }
@@ -511,6 +509,17 @@ pub fn Screen.key(mut s: Screen, ev: terminal.Event, rx: [u8]) -> Vec<Act> {
         }
         .Search => s.key_in_search(ev, rx, held),
         .Add | .AddSource => s.key_in_add(ev, rx),
+        .Country => {
+            s.key_in_countries(ev)
+            []
+        }
+        .Leave => {
+            // Holding "q" counts once, where the terminal can tell.
+            if held { return [] }
+            if hit(ev, 'q') || hit(ev, 'y') || hit(ev, terminal.KEY_ENTER) { return [.Quit] }
+            s.mode = .Browse
+            []
+        }
         .Browse => s.key_in_list(ev),
     }
 }
@@ -609,9 +618,13 @@ priv fn Screen.key_in_add(mut s: Screen, ev: terminal.Event, rx: [u8]) -> Vec<Ac
     []
 }
 
+/// Whether the nerd stats are open. While you type a search they hide, because the
+/// key that closes them is a letter then.
+pub fn Screen.shows_nerd(s: Screen) -> bool { s.settings.nerd && !(s.mode is .Search) }
+
 /// Whether the stats take the place of the list, because there is no room for both.
 /// Keys shouldn't change what you can't see.
-pub fn Screen.covered(s: Screen) -> bool { s.settings.nerd && s.nerd_from == 0 }
+pub fn Screen.covered(s: Screen) -> bool { s.shows_nerd() && s.nerd_from == 0 }
 
 /// Closes the stats when they are in the way of what you ask for.
 priv fn Screen.uncover(mut s: Screen) { if s.covered() { s.settings.nerd = false } }
@@ -659,8 +672,74 @@ priv fn Screen.change_volume(mut s: Screen, by: i32) -> Vec<Act> {
     [.Volume(s.settings.volume)]
 }
 
+// ---- The menu with countries ----
+
+/// The countries of the stations in this tab, from A to Z, and how many stations
+/// each has.
+pub fn Screen.countries(s: Screen) -> Vec<(str, u64)> {
+    let count = Map.new<str, u64>()
+    for x in s.current { if !x.country.is_empty() { count.insert(x.country.clone(), (count.get(x.country) ?? 0) + 1) } }
+    let codes: Vec<str> = []
+    for code in count.keys() { codes.push(code.clone()) }
+    codes.sort()
+    let out: Vec<(str, u64)> = []
+    for code in codes { out.push((code.clone(), count.get(code) ?? 0)) }
+    out
+}
+
+pub fn Screen.has_countries(s: Screen) -> bool { s.current.any { x => !x.country.is_empty() } }
+
+/// Opens the menu, with the cursor on the country that you see now.
+priv fn Screen.open_countries(mut s: Screen) {
+    s.uncover()
+    if !(s.tab is .Stations || s.tab is .Favourites) { let _ = s.show(.Stations) }
+    let list = s.countries()
+    // With a country chosen, the menu is the only way back to all of them.
+    if list.is_empty() && s.country.is_empty() {
+        s.tell("The playlists don't say which countries these stations are from.")
+        return
+    }
+    s.mode = .Country
+    s.country_cursor = tui.kit.TableState {}
+    for i in 0..list.len() { if list[i].0 == s.country { s.country_cursor.select(i + 1, list.len() + 1, s.country_rows) } }
+}
+
+/// Chooses a line of the menu. The first one is for all countries.
+priv fn Screen.pick_country(mut s: Screen, line: u64) {
+    let list = s.countries()
+    let here = s.here()
+    s.mode = .Browse
+    if line > list.len() { return }
+    s.country = if line == 0 { "" } else { list[line - 1].0.clone() }
+    s.refresh(here)
+}
+
+priv fn Screen.key_in_countries(mut s: Screen, ev: terminal.Event) {
+    let list = s.countries()
+    if hit(ev, terminal.KEY_ESCAPE) {
+        s.mode = .Browse
+    } else if hit(ev, terminal.KEY_ENTER) {
+        s.pick_country(s.country_cursor.selected)
+    } else if ev is .Key { code, .. } && code >= 'a' && code <= 'z' && hit(ev, code) {
+        // A letter goes to the next country that starts with it.
+        let at = s.country_cursor.selected
+        for step in 0..list.len() {
+            let i = (at + step) % list.len()
+            if std.bytes.of_str(list[i].0)[0].to_u32() + 32 == code {
+                s.country_cursor.select(i + 1, list.len() + 1, s.country_rows)
+                return
+            }
+        }
+    } else {
+        let _ = s.country_cursor.handle_key(ev, list.len() + 1, s.country_rows)
+    }
+}
+
 priv fn Screen.key_in_list(mut s: Screen, ev: terminal.Event) -> Vec<Act> {
-    if hit(ev, 'q') { return [.Quit] }
+    if hit(ev, 'q') {
+        s.mode = .Leave
+        return []
+    }
     if s.covered() && (hit(ev, terminal.KEY_ENTER) || hit(ev, 'f') || hit(ev, 'd') || hit(ev, 'h')) { return [] }
     if s.tab is .Settings && s.key_in_settings(ev) is .Some(acts) { return acts }
     if hit(ev, terminal.KEY_ENTER) { return if s.tab is .About { s.knock() } else { s.play_selected() } }
@@ -708,6 +787,8 @@ priv fn Screen.key_in_list(mut s: Screen, ev: terminal.Event) -> Vec<Act> {
     if hit(ev, 'h') {
         s.filter = match s.filter { .All => .Bits24, .Bits24 => .HighRate, .HighRate => .All }
         s.refresh(s.here())
+    } else if hit(ev, 'w') {
+        s.open_countries()
     } else if hit(ev, '/') {
         s.uncover()
         if s.tab is .Settings || s.tab is .About { let _ = s.show(.Stations) }

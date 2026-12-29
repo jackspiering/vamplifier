@@ -23,16 +23,15 @@ The commands, the terminal player and the desktop app share one playback core. T
 
 It adds no features, and comes out as soon as the checks on real devices pass. It means that what is there has been proven, and that you can count on it:
 
-- **It works on real devices,** and not only on the virtual outputs of the tests. [Still to prove](#still-to-prove) lists what is missing.
+- **It works on real devices,** and not only on the virtual outputs of the tests. [Still to prove](#still-to-prove) lists what is missing, and [these checks](checks.md) are how to do it.
 - **It has no known fault** that stops the music, changes the sound or loses what you saved.
 - **Commands, their options and their exit codes** keep working until 2.0. What they print is for people, and may change. So may the keys and the look of the player.
-- **Your settings, favourites, history and stations** can be read by every later version.
-- **The playlists you add** get a file of their own first. They are in the settings file now, which the player overwrites when it quits. A playlist that you add in the desktop app while `vamp` is open would then be lost.
-- **It doesn't wait for Blood.** Stations that need encryption that Blood lacks keep their red `x`, and the warning about that encryption stays until Blood takes back its own.
+- **Your settings, favourites, history, stations and playlists** can be read by every later version.
+- **It doesn't wait for Blood.** Stations that need encryption that Blood lacks still get a red `x` when you try them, and the warning about that encryption stays until Blood takes back its own.
 
 ### Included
 
-- Browse BitDial's stations, search by name, genre, quality or source, and filter by quality
+- Browse BitDial's stations, search by name, genre, quality or source, and filter by quality and by country
 - Several M3U playlists as sources, each of which can be turned off
 - Add your own FLAC M3U or stream address. Anything that isn't FLAC gets a friendly refusal.
 - Choose the sound output
@@ -47,7 +46,6 @@ It adds no features, and comes out as soon as the checks on real devices pass. I
 
 ### Left out
 
-- Browsing by country
 - Media keys and the system's "now playing" controls
 - A background service. Closing the program stops the music, so `vamp play <station>` keeps its terminal busy and there is no `vamp stop`.
 
@@ -64,7 +62,9 @@ It adds no features, and comes out as soon as the checks on real devices pass. I
 - The bar has three rows of three blocks. On the left are the station with its genre, and the track. A long track goes on in the third row, if possible after the artist. The button is in the middle. On the right is a small table: volume, quality and output. The bar never changes height, so the list doesn't jump.
 - The line above the keys is for messages, which go away after 3 to 8 seconds. Without a message it has what you should know: the sleep timer, why the selected station can't play, and why the sound is resampled.
 - The list has a title above each column. A mark before the name says what plays, what is a favourite and what can't play. The reason only shows for the selected station.
-- Tabs for stations, favourites, history, settings and about. Escape goes back to the stations. The nerd stats take the right side, or the list's place on a narrow terminal.
+- Tabs for stations, favourites, history, settings and about, with the number of their key in front. Escape goes back to the stations. The nerd stats take the right side, or the list's place on a narrow terminal. They hide while you type a search, because the key that closes them is a letter then.
+- <kbd>q</kbd> asks whether you are sure, and a second <kbd>q</kbd> quits. Ctrl-C quits at once.
+- A country is its two-letter code. Some terminals show flags as two letters anyway, or give them the wrong width.
 - The nerd stats use whole words and give every number its unit. One bar in a graph stands for two seconds, and its colour for the value: purple is low, red is in between and yellow is high.
 - The live log takes the lower half of the list's place, so you can choose a station and see what happens.
 - The mouse selects text inside one panel, because a terminal's own selection goes straight through all of them. What you copy is what you saw when you started, even when the numbers change meanwhile. A click counts when the button goes up, so that you can drag over a station too.
@@ -82,13 +82,13 @@ It adds no features, and comes out as soon as the checks on real devices pass. I
 | No favourites | Your blood bank is empty |
 
 - A sound wave above the bar that follows the music: thin red bars with their reflection, and the low tones in the middle. It is a flat line when nothing plays. One key turns it off.
-- Two surprises: one behind a search, and one in the About tab. The coffin opens a little further with each of three knocks, without a wait.
+- Two surprises: one behind a search, and one in the About tab. The coffin is below the facts, or beside them when the terminal is too low. It opens a little further with each of three knocks, without a wait.
 
 ### Defaults
 
-- Stations that can't play stay in the list and say why when selected. Vamplifier finds out beforehand which servers need encryption that Blood lacks: it asks each station about itself once a week, but not for sound. A server that doesn't answer isn't marked, and is asked again at the next start.
+- Stations that didn't play when you tried them stay in the list and say why when selected, until you quit. Vamplifier doesn't ask stations anything beforehand. Until 0.13 it did so once a week, to see their genre and whether they need encryption that Blood lacks.
 - Plain HTTP stations are allowed.
-- Genres are the stations' own, from `icy-genre`. On 28 December 2026, 87 of 104 stations sent that field, though some only say "Various". 51 already do so when asked without sound, and the rest when they play. When no station has a genre, the column isn't there.
+- Genres and countries come from the playlist only, and not from the stations. When no station has one, the column isn't there. [Below](#genre-and-country-in-a-playlist) is how a playlist says them.
 - Some stations leave out the artist, mostly when the title already has a dash in it, such as "Heart - 2023 Remaster". Vamplifier shows what they send. Looking the artist up elsewhere would tell others what you listen to.
 - On macOS, an output that doesn't support the station's rate goes to the closest one that costs the least, such as 96 kHz for 192 kHz. On Linux, PipeWire decides.
 - The log never has track titles, passwords in addresses, or what follows a "?" in them.
@@ -96,6 +96,29 @@ It adds no features, and comes out as soon as the checks on real devices pass. I
 - If the chosen output isn't there, play on the system's output.
 - On start, the last station is selected but doesn't start playing.
 - Favourites, history and settings stay on the computer, in the standard folders for each system. History keeps the last 1,000 tracks.
+- The playlists you add have a file of their own, and every change starts from what is in it at that moment. Two Vamplifiers that are open then don't undo each other's changes, and later that goes for the desktop app too. Until 0.13 they were among the settings, which the player overwrites when it quits. They move before that happens for the first time.
+
+### Genre and country in a playlist
+
+BitDial puts them after the name, [since 29 December 2026](https://github.com/crypt0rr/BitDial.nl/pull/297). Other players only show that part of a playlist:
+
+```
+#EXTINF:-1,Crypt FM [Romania | Rock/Pop | FLAC 24-bit / 48 kHz]
+```
+
+- An unknown country or genre is left out. With only one of them, it is the country if it is the name of one.
+- The country is its full English name. `src/radio/countries.blood` has the code for each. A name that isn't in there counts as unknown, and then the genre still shows.
+- Version 0.13 and older show the right name and quality, but no country.
+
+For your own playlists, details in front of the name work too, as in playlists for television. These go first when both are there:
+
+```
+#EXTINF:-1 tvg-country="RO" group-title="Rock;Pop",Crypt FM [FLAC 24-bit / 48 kHz]
+```
+
+- `country` and `genre` work as well.
+- Here the country is its two-letter code. Anything else counts as unknown.
+- Several genres have a semicolon between them. Vamplifier can read commas there too, but version 0.13 and other players, such as VLC, start the name at the first comma.
 
 ## Desktop app
 
@@ -245,7 +268,6 @@ Maxxima was only checked with `curl` and `openssl`, which showed that it accepts
 - [ ] Playing for three minutes and through nine changes of format, on macOS
 - [ ] Linux sound output on a real sound card, including whether PipeWire reports its sample rate correctly
 - [ ] What a real Linux sound card says that it supports
-- [ ] Playlists in a file of their own, also for people who already added some
 
 ### For the desktop app
 
@@ -267,3 +289,4 @@ Maxxima was only checked with `curl` and `openssl`, which showed that it accepts
 - [x] Redirects and servers that reply with HTTP/1.0
 - [x] Plain FLAC streams
 - [x] Decoding 24-bit / 192 kHz in real time
+- [x] Playlists in a file of their own, also for people who added some in 0.13

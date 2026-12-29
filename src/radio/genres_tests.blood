@@ -1,7 +1,0 @@
-namespace vamplifier.radio
-
-test "a station's own words about its genre" {
-    for (sent, want) in [("Jazz", "Jazz"), ("rock; pop,Rock", "Rock, Pop"), ("Various", ""), ("Unspecified genre", ""), ("a,b,c,d,e", "A, B, C"), ("\u{e9}lectro", "\u{e9}lectro"), ("", "")] {
-        std.test.assert_eq(sent, read_genre(sent), want.clone())
-    }
-}

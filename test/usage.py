@@ -39,11 +39,11 @@ station = subprocess.Popen(
 )
 station.stdout.readline()
 
-# Only the test station, and nothing that asks it questions beforehand.
+# Only the test station.
 settings = f"{home.name}/Library/Application Support/Vamplifier" if mac else f"{home.name}/config/vamplifier"
 os.makedirs(settings)
 with open(f"{settings}/settings.json", "w") as f:
-    json.dump({"sources": [], "check": False, "nerd": True}, f)
+    json.dump({"sources": [], "nerd": True}, f)
 with open(f"{home.name}/test.m3u", "w") as f:
     f.write(f"#EXTM3U\n#EXTINF:-1,Test station\nhttp://127.0.0.1:{port}/test.flac\n")
 subprocess.run([vamp, "add", f"{home.name}/test.m3u"], env=env, check=True)
