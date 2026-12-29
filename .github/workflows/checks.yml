@@ -1,18 +1,13 @@
 # Builds and tests Vamplifier on every system, and tries the downloads. For every
 # pull request, and before every release. Only "All checks" is required to merge.
 #
-# A change to only the pictures or the text skips the builds. GitHub's own filter for
+# A pull request with only pictures or text skips the builds. GitHub's own filter for
 # files can't do that: "All checks" would never report, and nobody could merge.
 name: Checks
 
 on:
   pull_request:
   workflow_call:
-    inputs:
-      everything:
-        description: Build and test, whatever changed
-        type: boolean
-        default: true
   workflow_dispatch:
 
 permissions:
@@ -39,16 +34,15 @@ jobs:
       - id: look
         run: |
           build=yes
-          if [ "$EVERYTHING" != true ] && [ -n "$BEFORE" ]; then
+          if [ -n "$BEFORE" ]; then
             build=$(release/needs-build.sh "$BEFORE" HEAD)
           fi
           echo "Build: $build" >> "$GITHUB_STEP_SUMMARY"
           echo "build=$build" | tee -a "$GITHUB_OUTPUT"
         env:
-          EVERYTHING: ${{ inputs.everything }}
           # GitHub checks out a pull request as if it were merged, so the commit before
-          # that is `main`. The button has nothing to compare with.
-          BEFORE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+          # that is `main`. A release and the button always build.
+          BEFORE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
 
   linux:
     name: Build (${{ matrix.name }})

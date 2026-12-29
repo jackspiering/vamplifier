@@ -104,7 +104,7 @@ All of them share one playback core. The core fetches playlists, connects to sta
 
 Raising the version number on `main` starts a release. The number is in `package.blood` and `src/app/words.blood`, and `CHANGELOG.md` needs a section for it.
 
-1. **Checks:** every pull request, and every commit on `main`, is built and tested on macOS and on both kinds of Linux. A test station plays noise, and the samples that come out of the system have to be the same. The Linux build also plays on an emulated old processor and starts on old systems, and Homebrew installs all of them. The full player may use at most 25% of one processor core and 25 MB of memory on Linux, and 40% and 50 MB on macOS. That is well above what it needs, because GitHub's computers vary. A change to only `assets/`, `docs/` or `README.md` skips all this, except when there is a version to release.
+1. **Checks:** every pull request, and every new version on `main`, is built and tested on macOS and on both kinds of Linux. A test station plays noise, and the samples that come out of the system have to be the same. The Linux build also plays on an emulated old processor and starts on old systems, and Homebrew installs all of them. The full player may use at most 25% of one processor core and 25 MB of memory on Linux, and 40% and 50 MB on macOS. That is well above what it needs, because GitHub's computers vary. A pull request that changes only `assets/`, `docs/` or `README.md` skips all this. So does a merge without a new version.
 2. **Pre-release:** GitHub publishes exactly those files, with checksums. From then on nobody can change them, and the version number can't be used again.
 3. **Install from the internet,** with and without Homebrew, on every system.
 4. **Approval:** the run waits until the author has tried it and presses *Approve*. The run's page has the command to try it.
@@ -113,7 +113,8 @@ Raising the version number on `main` starts a release. The number is in `package
 When something goes wrong:
 
 - **Nothing starts after a merge:** GitHub skips a commit if its message says "skip ci" between square brackets, and a merge can contain the messages of all its commits. Choose *Run workflow* on the Release workflow's page. It continues where the version is, and does nothing if that version is already out.
-- **Before the pre-release exists:** fix it on `main`, or choose *Re-run failed jobs* if it was only GitHub or the network. GitHub sometimes has no Mac free for 15 minutes, and then gives up. The release then stops, and goes on from there when you re-run it.
+- **GitHub has no Mac:** it gives up after about 15 minutes, and the release stops. The Retry workflow then starts it again from there, up to ten tries in total. It does the same for pull requests and the weekly checks, but not when something else failed too. After ten tries, choose *Re-run failed jobs*. To stop it earlier, cancel the run.
+- **Before the pre-release exists:** fix it on `main`, or choose *Re-run failed jobs* if it was only GitHub or the network.
 - **After that:** reject it, and fix it in a new version. A pre-release that nobody approves does no harm.
 - **After the release:** raise the version number for a fix. If that takes long, put the previous formula back in the tap, for people who don't have Vamplifier yet. That doesn't help those who upgraded already. They need the new version.
 
