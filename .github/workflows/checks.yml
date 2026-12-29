@@ -116,7 +116,16 @@ jobs:
           exit 1
       - name: Compare what goes in with what comes out
         run: |
-          t() { test/mac-sound.sh "$PWD/mac-audio" "$@" || failed=1; echo; }
+          t() {
+            for _ in 1 2 3; do
+              code=0
+              test/mac-sound.sh "$PWD/mac-audio" "$@" || code=$?
+              echo
+              if [ "$code" != 75 ]; then break; fi
+              echo "This computer was too busy to say anything about it. Trying again."
+            done
+            if [ "$code" != 0 ]; then failed=1; fi
+          }
           vamp=$PWD/vamplifier/vamp
           t "$vamp" 44100 16 8 48000
           t "$vamp" 48000 24 8 44100
@@ -131,6 +140,7 @@ jobs:
           OUTPUT="BlackHole 2ch" t "$vamp" 44100 16 8 48000
           exit "${failed-0}"
       - name: Measure processor and memory
+        if: ${{ !cancelled() }}
         run: python3 test/usage.py vamplifier/vamp 25 50
 
   old-linux:

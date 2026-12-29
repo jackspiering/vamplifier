@@ -16,10 +16,13 @@
 #
 # A busy computer can't always keep up with high rates, whoever plays the sound.
 # So after a control at the same rate that lost some sound, Vamplifier may lose up
-# to twice as much, because no two runs are the same. Above
-# 48 kHz, a run in which macOS itself reports an overload may lose sound too. Nobody
-# may lose more than 100 ms: then something is really wrong. Otherwise, nothing may
-# be lost.
+# to twice as much, because no two runs are the same. Above 48 kHz, a run in which
+# macOS itself reports an overload may lose sound too, but never more than 100 ms.
+# Otherwise, nothing may be lost.
+#
+# Exits with 75 when Vamplifier lost more than that while macOS reported an overload.
+# That says nothing about Vamplifier, so try again. The control only fails when it
+# loses more than half, because then the recording doesn't work.
 set -eu
 audio=$1
 most=100
@@ -48,10 +51,11 @@ compare() { # RATE BITS ALLOWED_MS [LOSS_FILE]
   cat "$dir/record.log"
   may=$3
   if [ "$1" -gt 48000 ] && grep -q 'reported [1-9][0-9]* overloads' "$dir/record.log"; then
-    may=$most
+    busy=75
+    [ "$may" -gt $most ] || may=$most
     echo "macOS couldn't keep up, so up to $may ms is fine"
   fi
-  python3 -I "$here/compare.py" "$dir/sent.raw" "$dir/heard.raw" "$1" "$2" 24 "$may" ${4:+"$4"}
+  python3 -I "$here/compare.py" "$dir/sent.raw" "$dir/heard.raw" "$1" "$2" 24 "$may" ${4:+"$4"} || exit "${busy-1}"
 }
 
 if [ "$2" = control ]; then
@@ -70,7 +74,7 @@ PY
   record
   afplay "$dir/sent.wav"
   rm -f "$loss-$3"
-  compare "$3" 24 $most "$loss-$3"
+  compare "$3" 24 4000 "$loss-$3"
   exit
 fi
 
