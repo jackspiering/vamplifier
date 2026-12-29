@@ -36,7 +36,7 @@ The four letters “bite” in “biterate” are red in both themes. The pun is
 
 ## Asset index
 
-Each SVG size describes its scalable coordinate system. ICO dimensions are square pixel sizes. The ICNS contains both standard and double resolution entries for each point size. The [contact sheet](contact-sheet.png) shows Bone on the left and GitHub dark on the right. Transparent samples keep their original colours, including white on Bone and black on dark.
+Each SVG size describes its scalable coordinate system. The ICNS contains both standard and double resolution entries for each point size. The [contact sheet](contact-sheet.png) shows Bone on the left and GitHub dark on the right. Transparent samples keep their original colours, including white on Bone and black on dark.
 
 ### logo/
 
@@ -69,18 +69,6 @@ Each SVG size describes its scalable coordinate system. ICO dimensions are squar
 | [social-preview.png](github/social-preview.png) | 1280 × 640 px | Night | Repository social preview |
 | [avatar.png](github/avatar.png) | 1024 × 1024 px | Night | Round profile crop |
 
-### web/
-
-| File | Size | Background | Use |
-|---|---|---|---|
-| [favicon.svg](web/favicon.svg) | 16 × 16 viewBox | Transparent | Vector tab icon |
-| [favicon.ico](web/favicon.ico) | 16, 32, 48 px | Transparent | Multi-size tab icon |
-| [apple-touch-icon.png](web/apple-touch-icon.png) | 180 × 180 px | Night | Apple home screen |
-| [icon-192.png](web/icon-192.png) | 192 × 192 px | Transparent | Web app icon |
-| [icon-512.png](web/icon-512.png) | 512 × 512 px | Transparent | Web app icon |
-| [icon-maskable-512.png](web/icon-maskable-512.png) | 512 × 512 px | Night | Maskable web app icon |
-| [og-image.png](web/og-image.png) | 1200 × 630 px | Night | Open Graph preview |
-
 ### macos/
 
 | File | Size | Background | Use |
@@ -99,12 +87,6 @@ Each SVG size describes its scalable coordinate system. ICO dimensions are squar
 | [Vamplifier.icns](macos/Vamplifier.icns) | 16, 32, 128, 256, 512 pt at 1× and 2× | Transparent | macOS app bundle |
 | [layers/background.svg](macos/layers/background.svg) | 1024 × 1024 viewBox | Night | Icon Composer background |
 | [layers/foreground.svg](macos/layers/foreground.svg) | 1024 × 1024 viewBox | Transparent | Icon Composer foreground |
-
-### windows/
-
-| File | Size | Background | Use |
-|---|---|---|---|
-| [vamplifier.ico](windows/vamplifier.ico) | 16, 24, 32, 48, 64, 256 px | Transparent | Windows application icon |
 
 ### linux/
 
@@ -134,15 +116,15 @@ python3 source/build.py --check
 
 The build overwrites generated files here and writes `vamplifier-assets.zip` beside this folder. Use `--check` to validate existing files without writing. Use `--no-zip` to rebuild without packaging. The four SVG masters, font and licence are inputs. The horizontal lockup is an independent approved master. Keep it in sync when replacing the mark or the name.
 
-The script uses resvg for SVG rendering and FontTools for text outlines. It builds each ICO frame directly and assembles the ICNS from the iconset. The two smallest standard-resolution ICNS entries use separate RGB and alpha planes. The 16 px tile aligns all six bars to the pixel grid. The macOS 1024 px tile is 824 px wide with a 185 px radius. Icon Composer receives separate square layers.
+The script uses resvg for SVG rendering and FontTools for text outlines. It assembles the ICNS from the iconset. The two smallest standard-resolution ICNS entries use separate RGB and alpha planes. The 16 px tile aligns all six bars to the pixel grid. The macOS 1024 px tile is 824 px wide with a 185 px radius. Icon Composer receives separate square layers.
 
 ## Supporting files
 
 | Path | Size | Use |
 |---|---|---|
 | [README.md](README.md) | Markdown | Usage and file inventory |
-| [contact-sheet.png](contact-sheet.png) | 2400 × 5423 px | Paired light and dark previews |
-| [source/build.py](source/build.py) | 26,694 bytes | Build, verification and ZIP creation |
+| [contact-sheet.png](contact-sheet.png) | 2400 × 4523 px | Paired light and dark previews |
+| [source/build.py](source/build.py) | 24,632 bytes | Build, verification and ZIP creation |
 | [source/Rubik-Bold.ttf](source/Rubik-Bold.ttf) | 140,396 bytes | Openly licensed font |
 | [source/OFL.txt](source/OFL.txt) | 4,110 bytes | Font copyright and licence |
 | [source/masters/mark.svg](source/masters/mark.svg) | 460 bytes | Approved mark master |

@@ -311,9 +311,8 @@ For anything else, look in the log. Vamplifier writes problems with stations, so
 
 ## What's next
 
-1. The terminal player on Windows
-2. A web app in a Docker image, to listen in your browser at home
-3. A desktop app, planned for macOS first, and Windows and Linux later
+1. Version 1.0 of the terminal player and its commands, on macOS and Linux
+2. A desktop app for macOS and Linux
 
 The [design](docs/design.md) explains the choices behind Vamplifier.
 

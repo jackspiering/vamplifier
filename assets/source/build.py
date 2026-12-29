@@ -84,12 +84,9 @@ def tile(n,style):
         pad = 1 if n==16 else 100*n/1024
         bg = rect(pad,pad,n-2*pad,n-2*pad,NIGHT,185*n/1024)
         scale = .75 if n>32 else .6875
-    elif style=='rounded':
-        bg = rect(0,0,n,n,NIGHT,n*.22)
-        scale = .88 if n>32 else 1-4/n
     else:
         bg = rect(0,0,n,n,NIGHT)
-        scale = {'apple':.865,'avatar':.85,'mask':.72}[style]
+        scale = .85
     if n==16:
         # Fit the six bars of the approved small master to six device
         # columns. This preserves one full pixel of air between neighbours.
@@ -146,7 +143,6 @@ ART = {
     'light':(2560,640,1740,48,400,91,None,None,558,106,65),
     'dark': (2560,640,1740,48,400,91,None,None,558,106,65),
     'social':(1280,640,1020,96,350,60,413,31,570,106,55),
-    'og':(1200,630,950,99,340,56,404,30,560,106,52),
 }
 
 def artwork(kind,signal=True):
@@ -185,13 +181,6 @@ for theme in ('light','dark'):
     add(f'github/readme-banner-{theme}.png',(2560,640),theme,f'GitHub README in {theme} mode')
 add('github/social-preview.png',(1280,640),'social','Repository social preview',False)
 add('github/avatar.png',(1024,1024),'avatar','Round profile crop',False)
-add('web/favicon.svg',(16,16),'mark-small','Vector tab icon')
-add('web/favicon.ico',(16,32,48),'bare','Multi-size tab icon')
-add('web/apple-touch-icon.png',(180,180),'apple','Apple home screen',False)
-for n in (192,512):
-    add(f'web/icon-{n}.png',(n,n),'rounded','Web app icon')
-add('web/icon-maskable-512.png',(512,512),'mask','Maskable web app icon',False)
-add('web/og-image.png',(1200,630),'og','Open Graph preview',False)
 add('macos/icon-1024.png',(1024,1024),'mac','Full macOS tile')
 ICONSET = {}
 for point,small,retina in [(16,'icp4','ic11'),(32,'icp5','ic12'),(128,'ic07','ic13'),
@@ -203,12 +192,11 @@ for point,small,retina in [(16,'icp4','ic11'),(32,'icp5','ic12'),(128,'ic07','ic
 add('macos/Vamplifier.icns',tuple(v[1]*v[2] for v in ICONSET.values()),'icns','macOS app bundle')
 for part in ['background','foreground']:
     add(f'macos/layers/{part}.svg',(1024,1024),part,'Icon Composer '+part,part=='foreground')
-add('windows/vamplifier.ico',(16,24,32,48,64,256),'rounded','Windows application icon')
 for n in (16,22,24,32,48,64,128,256,512):
     add(f'linux/hicolor/{n}x{n}/apps/vamplifier.png',(n,n),'bare','Linux hicolor app icon')
 add('linux/hicolor/scalable/apps/vamplifier.svg',(512,512),'mark','Scalable Linux app icon')
 add('linux/hicolor/symbolic/apps/vamplifier-symbolic.svg',(16,16),'symbolic','Monochrome Linux icon')
-COUNTS = {'logo':17,'github':4,'web':7,'macos':14,'windows':1,'linux':11}
+COUNTS = {'logo':17,'github':4,'macos':14,'linux':11}
 
 def raster(kind,width):
     if kind in ART:
@@ -216,19 +204,6 @@ def raster(kind,width):
     if kind in V:
         return render(V[kind],width)
     return render(tile(width,kind),width)
-
-def ico(sizes,style):
-    # Write each resolution directly to avoid implicit resizing by ICO encoders.
-    header = struct.pack('<HHH',0,1,len(sizes))
-    payload = b''
-    for n in sizes:
-        stream = io.BytesIO()
-        raster(style,n).save(stream,format='PNG')
-        block = stream.getvalue()
-        offset = 6+16*len(sizes)+len(payload)
-        header += struct.pack('<BBBBHHII',n%256,n%256,0,0,1,32,len(block),offset)
-        payload += block
-    return header+payload
 
 def icns():
     chunks = []
@@ -255,8 +230,6 @@ def export():
         p.parent.mkdir(exist_ok=True,parents=True)
         if p.suffix=='.svg':
             p.write_text(V[key])
-        elif p.suffix=='.ico':
-            p.write_bytes(ico(size,key))
         elif p.suffix=='.icns':
             p.write_bytes(icns())
         else:
@@ -264,7 +237,7 @@ def export():
             metadata = PngImagePlugin.PngInfo()
             if key in ART:
                 metadata.add_text('Tagline',TAG)
-                if key in ('social','og'):
+                if key=='social':
                     metadata.add_text('Description',SUB)
             if not alpha:
                 assert im.getchannel('A').getextrema()==(255,255)
@@ -309,7 +282,7 @@ def check():
     actual={p.relative_to(ROOT).as_posix() for key in COUNTS for p in (ROOT/key).rglob('*')
             if p.is_file() and not p.name.startswith('.')}
     assert actual==set(FILES),(actual^set(FILES))
-    assert Counter(f.split('/')[0] for f in actual)==COUNTS and len(actual)==54
+    assert Counter(f.split('/')[0] for f in actual)==COUNTS and len(actual)==46
     assert TAG=='Maximize your biterate.' and SUB=='Hi-fi internet radio. Lossless only.'
     assert 'SIL OPEN FONT LICENSE Version 1.1' in (SOURCE/'OFL.txt').read_text()
     assert FACE['OS/2'].usWeightClass==700
@@ -324,15 +297,6 @@ def check():
             s=validate_svg(p)
             assert dim(s)==size and s==V[key],path
             verify_image(render(s),size,alpha,path)
-        elif p.suffix=='.ico':
-            with Image.open(p) as container:
-                assert container.format=='ICO'
-                assert container.ico.sizes()=={(n,n) for n in size} and len(container.ico.entry)==len(size)
-                for n in size:
-                    frame=container.ico.getimage((n,n))
-                    verify_image(frame,(n,n),True,path)
-                    same(frame,raster(key,n),path)
-            print(path, size)
         elif p.suffix=='.icns':
             with Image.open(p) as container:
                 assert container.format=='ICNS'
@@ -350,9 +314,9 @@ def check():
                 same(im,raster(key,size[0]),path)
                 if key=='mac' and size[0]==1024:
                     assert im.getbbox()==(100,100,924,924)
-                if key in ('mask','avatar'):
+                if key=='avatar':
                     n=size[0]
-                    radius=n*(.4 if key=='mask' else .5)
+                    radius=n*.5
                     # Compare all ink, including partially covered pixels, to the safe circle.
                     diff=ImageChops.difference(im.convert('RGB'),Image.new('RGB',size,NIGHT)).split()[0]
                     assert all((abs(x-n/2+.5)+.5)**2+(abs(y-n/2+.5)+.5)**2<=radius**2
@@ -369,7 +333,7 @@ def check():
                     peak,reflection=(PURPLE,DEEP) if key=='light' else (YELLOW,DIM)
                     signal={c[:3] for _,c in im.crop((0,y+int(.3*pt),*size)).getcolors(1000000)}
                     assert {rgb(peak),rgb(reflection),rgb(RED)}<=signal
-                    if key in ('og','social'):
+                    if key=='social':
                         assert im.info['Description']==SUB and p.stat().st_size<1_000_000
                         l,t,r,b=render(artwork(key,False)).getbbox()
                         safe=min(l,t,size[0]-r,size[1]-b)
@@ -380,8 +344,6 @@ def check():
 
 def display_size(path):
     size=FILES[path][0]
-    if path.endswith('.ico'):
-        return ', '.join(map(str,size))+' px'
     if path.endswith('.icns'):
         return '16, 32, 128, 256, 512 pt at 1× and 2×'
     return f'{size[0]} × {size[1]}'+(' viewBox' if path.endswith('.svg') else ' px')
@@ -408,15 +370,12 @@ def contact():
           +rows(logos[11:15],2,184)+[(250,logos[15:])])
     gh=take('github')
     group('GitHub',[(344,[gh[0]]),(344,[gh[1]]),(328,gh[2:])])
-    web=take('web')
-    group('Web',[(224,web[:4]),(272,web[4:])])
     mac=take('macos')
     group('macOS',[(240,[mac[0]]+mac[11:])]+rows(mac[1:11],5,214))
-    group('Windows',[(210,take('windows'))])
     linux=take('linux')
     group('Linux',rows(linux[:9],3,199)+[(216,linux[9:])])
     names=[p for _,lines in groups for _,row in lines for p in row]
-    assert len(names)==54 and set(names)==set(FILES)
+    assert len(names)==46 and set(names)==set(FILES)
     w=2400
     margin=60
     gap=24
@@ -431,7 +390,7 @@ def contact():
         draw.text((x,y),txt,fill=ink,font=f,anchor=anchor)
     brand=render(V['lockup-horizontal'],530)
     page.paste(brand,(margin,43),brand)
-    label(w-margin,65,'Fang V    /    54 assets',36,anchor='rm')
+    label(w-margin,65,'Fang V    /    46 assets',36,anchor='rm')
     label(w-margin,111,'Light and dark samples     •     Multi-size icons shown at their largest size',23,anchor='rm')
     y=top
     for i,(title,lines) in enumerate(groups,1):
@@ -480,7 +439,7 @@ def documentation(sheet_size):
         '</picture>','```','',
         'The four letters “bite” in “biterate” are red in both themes. The pun is intentional. The dark banner uses yellow peaks and the light banner uses purple.','',
         '## Asset index','',
-        'Each SVG size describes its scalable coordinate system. ICO dimensions are square pixel sizes. The ICNS contains both standard and double resolution entries for each point size. The [contact sheet](contact-sheet.png) shows Bone on the left and GitHub dark on the right. Transparent samples keep their original colours, including white on Bone and black on dark.','']
+        'Each SVG size describes its scalable coordinate system. The ICNS contains both standard and double resolution entries for each point size. The [contact sheet](contact-sheet.png) shows Bone on the left and GitHub dark on the right. Transparent samples keep their original colours, including white on Bone and black on dark.','']
     for group in COUNTS:
         md.extend([f'### {group}/','', '| File | Size | Background | Use |','|---|---|---|---|'])
         for path,(_,_,usage,alpha) in FILES.items():
@@ -493,7 +452,7 @@ def documentation(sheet_size):
         '```sh','python3 -m pip install Pillow fonttools resvg-py',
         'python3 source/build.py','python3 source/build.py --check','```','',
         'The build overwrites generated files here and writes `vamplifier-assets.zip` beside this folder. Use `--check` to validate existing files without writing. Use `--no-zip` to rebuild without packaging. The four SVG masters, font and licence are inputs. The horizontal lockup is an independent approved master. Keep it in sync when replacing the mark or the name.','',
-        'The script uses resvg for SVG rendering and FontTools for text outlines. It builds each ICO frame directly and assembles the ICNS from the iconset. The two smallest standard-resolution ICNS entries use separate RGB and alpha planes. The 16 px tile aligns all six bars to the pixel grid. The macOS 1024 px tile is 824 px wide with a 185 px radius. Icon Composer receives separate square layers.','',
+        'The script uses resvg for SVG rendering and FontTools for text outlines. It assembles the ICNS from the iconset. The two smallest standard-resolution ICNS entries use separate RGB and alpha planes. The 16 px tile aligns all six bars to the pixel grid. The macOS 1024 px tile is 824 px wide with a 185 px radius. Icon Composer receives separate square layers.','',
         '## Supporting files','', '| Path | Size | Use |','|---|---|---|'])
     for p,purpose in extras().items():
         if p=='README.md':

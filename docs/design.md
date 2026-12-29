@@ -1,6 +1,6 @@
 # Vamplifier design
 
-Agreed on 28 December 2026, and extended since. The player is in [`src/`](../src/). The experiments that came before it are gone, but the results below refer to them. Their code is in the history, at commit `5c86d5a`.
+Agreed on 28 December 2026, and extended since. On 29 December 2026 the web app and Windows were dropped, and the order below changed. The player is in [`src/`](../src/). The experiments that came before it are gone, but the results below refer to them. Their code is in the history, at commit `5c86d5a`.
 
 ## Purpose
 
@@ -8,14 +8,27 @@ A hi-fi internet radio player. It plays lossless FLAC only. The main source is t
 
 ## Order
 
-1. **Terminal player** for macOS and Linux: one program with a full-screen player and simple commands
-2. **The same for Windows,** if its sound can be tested. Blood calls its support for Windows experimental.
-3. **Web app** in a Docker image: listening in a browser
-4. **Desktop app:** a native window. For macOS first, and for Windows and Linux later, when Blood is more mature there.
+Vamplifier is three things: commands (CLI), a player in the terminal (TUI) and a desktop app. The first two are one program, `vamp`.
 
-All of them share one playback core. The core fetches playlists, connects to stations, unpacks and decodes FLAC and reads track info. It knows nothing about the interface or where the sound goes.
+1. **Commands and terminal player** for macOS and Linux, up to [version 1.0](#what-10-means)
+2. **[Desktop app](#desktop-app)** for macOS and Linux, working towards a 1.0 of its own
+
+There won't be a web app, a Docker image or a version for Windows.
+
+The commands, the terminal player and the desktop app share one playback core. The core fetches playlists, connects to stations, unpacks and decodes FLAC and reads track info. It knows nothing about the interface or where the sound goes.
 
 ## Terminal player
+
+### What 1.0 means
+
+It adds no features, and comes out as soon as the checks on real devices pass. It means that what is there has been proven, and that you can count on it:
+
+- **It works on real devices,** and not only on the virtual outputs of the tests. [Still to prove](#still-to-prove) lists what is missing.
+- **It has no known fault** that stops the music, changes the sound or loses what you saved.
+- **Commands, their options and their exit codes** keep working until 2.0. What they print is for people, and may change. So may the keys and the look of the player.
+- **Your settings, favourites, history and stations** can be read by every later version.
+- **The playlists you add** get a file of their own first. They are in the settings file now, which the player overwrites when it quits. A playlist that you add in the desktop app while `vamp` is open would then be lost.
+- **It doesn't wait for Blood.** Stations that need encryption that Blood lacks keep their red `x`, and the warning about that encryption stays until Blood takes back its own.
 
 ### Included
 
@@ -84,21 +97,53 @@ All of them share one playback core. The core fetches playlists, connects to sta
 - On start, the last station is selected but doesn't start playing.
 - Favourites, history and settings stay on the computer, in the standard folders for each system. History keeps the last 1,000 tracks.
 
-## Docker
+## Desktop app
 
-- Reachable only through a Tailscale sidecar that runs [Tailscale Serve](https://tailscale.com/kb/1312/serve).
-- Serve passes on the visitor's Tailscale login, which is their Vamplifier account. Each account has its own favourites and history, and Vamplifier stores no passwords.
-- Vamplifier listens on localhost only, inside the network it shares with the sidecar. Otherwise someone could reach it directly and pretend to be another user.
-- Visitors without a Tailscale login, such as tagged devices, share one guest account.
-- The container passes the station's audio on, and the browser decodes it.
+The same stations and the same sound, in a window, for macOS and Linux at the same time. Nothing of it is built before the terminal player's 1.0 is out.
+
+### Program
+
+- **A program of its own,** next to `vamp` in this repository. A window needs graphics libraries, and `vamp` has to stay small and keep working on an old laptop, on a Raspberry Pi and over SSH.
+- **A version number of its own,** which starts at 0.1. One number starts a release now, so the release workflow has to learn about the second one.
+- **Shared with `vamp`:** the playback core, the sound outputs, and the files with favourites, history, your own stations and playlists. The code for those files is now in `src/app/`, together with the terminal's screen, and has to move out of there first.
+- **Not shared:** the settings. Each has its own volume, look and output.
+- **Both can be open,** and then both can play, just like two terminals.
+- **Made with `ui`,** Blood's own package for windows. If that isn't good enough, the [usual rule](#project) counts: report it and wait.
+
+It starts with an experiment, as the sound did: a window that lists the stations and plays one, on a real Mac and on a real Linux desktop. That has to show how large the download is, how much memory and processor it takes, which libraries have to come along, and on which Linux systems it runs. We aim for current desktops on x86-64 and ARM. A Raspberry Pi 4 isn't promised.
+
+### What it does
+
+- **Its 1.0 does everything that the terminal player does.** The 0.x versions get there step by step.
+- **The layout is the terminal's:** tabs on top, the list below them, and the bar with what's playing along the bottom.
+- **Media keys and the system's "now playing" controls** come before its 1.0. Blood has nothing for them, so Vamplifier calls macOS and Linux directly, as it does for the sound.
+- **Keys:** the same as in the terminal, and the system's own, such as Cmd-Q and Cmd-F on macOS and Ctrl-Q and Ctrl-F on Linux.
+- **It starts dark,** with the light look one key away. Once Blood can see which look the system has, following that becomes the default.
+- **Closing the window stops the music,** as in the terminal.
+
+### Installing it
+
+- **The package is `vamplifier-desktop`,** in the same Homebrew tap. It doesn't need `vamp`. The app itself is called Vamplifier, and the [icons](logos.md#desktop-app) are ready.
+- **Everyone can try the 0.x versions.** The README and the app say that they are early.
+- **On macOS, only with Homebrew.** macOS refuses to open an app from a browser unless Apple has checked it, and that takes a paid membership of the [Apple Developer Program](https://developer.apple.com/developer-id/). We don't do that. It has to be a formula, like `vamp`, because Homebrew's casks for apps get the same refusal. A formula can't put an app in Applications, so Homebrew shows one line to paste that does.
+- **On Linux,** also as a download, like `vamp`.
+
+### What we know about `ui`
+
+Checked on 29 December 2026, with Blood 0.0.26:
+
+- **On Linux** it needs a Vulkan driver and the library `wgpu-native`. Its example builds on this Linux server, from a project of its own. No window opened, because the server doesn't have the libraries for one.
+- **On macOS** nobody has tried it for Vamplifier yet.
+- **It can't yet** follow the system's light or dark look ([#2553](https://github.com/anomalyco/blood/issues/2553), [#4315](https://github.com/anomalyco/blood/issues/4315)) or put an icon in the menu bar or tray ([#169](https://github.com/anomalyco/blood/issues/169)).
+- **On Linux it also can't** send notifications ([#171](https://github.com/anomalyco/blood/issues/171)), work with a screen reader, or type languages such as Chinese and Japanese under Wayland.
 
 ## Project
 
 - **Licence:** MIT.
-- **Platforms:** macOS 15 or newer on Apple Silicon, and Linux with glibc 2.34 or newer on x86-64 and ARM. Blood by default makes Linux programs for recent processors and glibc 2.36, so `release/build.sh` turns that off. A Raspberry Pi 4 and an old laptop then work too.
+- **Platforms:** macOS 15 or newer on Apple Silicon, and Linux with glibc 2.34 or newer on x86-64 and ARM. Nothing else. Blood by default makes Linux programs for recent processors and glibc 2.36, so `release/build.sh` turns that off. A Raspberry Pi 4 and an old laptop then work too.
 - **Encryption:** Blood's own TLS is early pre-alpha and unaudited. The README and every release say so.
 - **Blood version:** pinned, and updated only on purpose.
-- **When Blood can't do something:** report it to the Blood project and wait. Sound output is the exception, as described above.
+- **When Blood can't do something:** report it to the Blood project and wait. The exceptions are the sound output, and later the media keys, as described above.
 
 ## Releases
 
@@ -146,7 +191,7 @@ Maxxima was only checked with `curl` and `openssl`, which showed that it accepts
 - **Longer run:** 6 of 8 stations played for the full four minutes without a bad frame, through five track changes. SECTOR 90s and Radio Club 80 Retro were cut off within a minute.
 - **Speed:** decoding ran at least 560 times faster than real time, including 24-bit / 192 kHz.
 - **Start:** the first audio was ready about 0.3 seconds after connecting, and always within 0.9 seconds.
-- **Dropped connections:** several SECTOR streams and one Radio Club 80 stream were cut off after audio arrived slower than real time, while many stations were being tested at once. Tested again with only those two running, SECTOR 90s and Radio Club 80 Retro both kept up for 90 seconds. v1 still needs a generous buffer and a quick reconnect.
+- **Dropped connections:** several SECTOR streams and one Radio Club 80 stream were cut off after audio arrived slower than real time, while many stations were being tested at once. Tested again with only those two running, SECTOR 90s and Radio Club 80 Retro both kept up for 90 seconds. The player now keeps up to 20 seconds of sound in reserve, and reconnects by itself.
 - **Blocked names:** Blood refuses to connect if any of a name's addresses is private, even when another one works. That is what stopped GGRN.
 
 ### Linux sound experiment
@@ -170,7 +215,7 @@ Maxxima was only checked with `curl` and `openssl`, which showed that it accepts
 
 - **Other apps:** with that setting, Vamplifier switched PipeWire to 44.1 kHz by itself. When another app was already playing at 48 kHz, PipeWire stayed at 48 kHz and resampled Vamplifier.
 - **Start buffer:** without one, playback had gaps. Collecting 2 seconds of audio before playing removed them in these runs. Playback then started 1 to 2.6 seconds after connecting.
-- **Slow stations:** EBSsystems sent about 80 KB per second during this test, against 270 KB in the four-minute run earlier that day, which is what its audio needs. No start buffer can hide that, so v1 has to show that the station is too slow.
+- **Slow stations:** EBSsystems sent about 80 KB per second during this test, against 270 KB in the four-minute run earlier that day, which is what its audio needs. No start buffer can hide that, so the player now says that the station is too slow.
 - **Showing resampling:** through the PulseAudio protocol, PipeWire always reported 48 kHz for the virtual output, even while it ran at another rate. PipeWire's own `pw-top` did show the real rate. Whether a real sound card is reported correctly still has to be checked.
 
 ### macOS sound experiment
@@ -188,23 +233,37 @@ Maxxima was only checked with `curl` and `openssl`, which showed that it accepts
 - **Test length:** each run compared 8 to 10 seconds at 100% volume.
 - **Glitches:** the first run had five gaps of 11 to 30 ms at the two high rates. The second run, with the same player, had none. Later runs explained this. A busy Mac sometimes skips a program's turn to play or record about 10 ms of sound. macOS writes "skipping cycle due to overload" in its log then, and it also happened to Apple's own `afplay`. In the recording, that shows as a short silence, or as old sound that was still in a buffer, from exactly 1, 2 or 4 times 16,384 samples earlier. BlackHole's own buffer holds 65,536 samples, and none of Vamplifier's buffers has such a length. The sound after it is still in its place. So the test on macOS allows a little of that, but no sound that is changed, too late or too early, because that would be Vamplifier's fault. On Linux nothing may be missing.
 - **Sample rate:** Vamplifier switched the output to the station's rate each time and put the old rate back afterwards. macOS reports the real rate, so showing resampling works.
-- **For v1:** put the old rate back after Ctrl-C too, and handle the output changing while a station plays, for example when headphones are plugged in.
+- **Since then:** the player also puts the old rate back after Ctrl-C, which the test on macOS checks. It is also written to move along when the output changes while a station plays, for example when headphones are plugged in, but that [still has to be tried](#still-to-prove) on a real Mac.
 - **Requirements:** macOS 15 or newer on Apple Silicon.
 - **On a real Mac:** version 0.9.0 played stations at 44.1 and 96 kHz on the speakers of a MacBook Air with macOS 27.2.1. The speakers don't support 192 kHz, so macOS played that station at 48 kHz. With 0.11.0 they said that they support 44.1, 48, 88.2 and 96 kHz at 32 bits, and played a 96 kHz station without resampling.
 
 ## Still to prove
 
+### For 1.0 of the terminal player
+
+- [ ] Choosing another output on a real Mac, and plugging in headphones while a station plays. With virtual outputs, choosing one works.
+- [ ] Playing for three minutes and through nine changes of format, on macOS
+- [ ] Linux sound output on a real sound card, including whether PipeWire reports its sample rate correctly
+- [ ] What a real Linux sound card says that it supports
+- [ ] Playlists in a file of their own, also for people who already added some
+
+### For the desktop app
+
+- [ ] A window from Blood on a real Mac
+- [ ] The same on a real Linux desktop, with Wayland and with X11
+- [ ] Playing without gaps while the window moves, changes size or is hidden
+- [ ] An app from a Homebrew formula that opens from Applications without a warning
+- [ ] The app menu on Linux, after installing with Homebrew
+- [ ] Media keys from Blood, on macOS and on Linux
+
+### Proven
+
 - [x] Sound output from Blood on macOS
 - [x] macOS sound output on a real Mac's speakers
-- [ ] Choosing another output on macOS
 - [x] What a Mac's output says that it supports
-- [ ] What a real Linux sound card says that it supports
 - [x] Playing for three minutes and through nine changes of format, on Linux
-- [ ] The same on macOS
 - [x] Sound output from Blood on Linux, through PipeWire's PulseAudio socket
-- [ ] Linux sound output on a real sound card, including whether PipeWire reports its sample rate correctly
 - [x] Unpacking a live Ogg stream, including track changes
 - [x] Redirects and servers that reply with HTTP/1.0
 - [x] Plain FLAC streams
 - [x] Decoding 24-bit / 192 kHz in real time
-- [ ] Browsers playing these live Ogg FLAC streams (Docker only)
