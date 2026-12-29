@@ -797,6 +797,51 @@ test "q asks whether you are sure, and a second q means yes" {
     assert touch(mut s, mut app, "\x1b[<0;$x;${y}M\x1b[<0;$x;${y}m") == [.Quit]
 }
 
+test "d clears the history, after a question" {
+    let s = fresh()
+    // Your own station, which d removes elsewhere.
+    s.set_own([quiet("Belfry", 16, 48000)])
+    let _ = press(mut s, '3')
+    assert press(mut s, 'd').is_empty() && s.mode is .Browse
+    assert look(mut s, 80, 24).contains("The history is empty already.")
+    let list: Vec<Played> = []
+    for title in ["Dark Entries", "Bela Lugosi's Dead"] { list.push(Played { at: NOW, station: "Belfry", track: vamplifier.radio.Track { artist: "Bauhaus", title: title.clone() } }) }
+    s.set_history(list, ["", ""])
+    let text = look(mut s, 80, 24)
+    for key in ["d clear", "/ search", "q quit"] { std.test.assert_eq(key, text.contains(key), true) }
+    // A search shows only one of them, but all of them go.
+    s.search = "lugosi"
+    s.refresh("")
+    assert s.shown.len() == 1 && press(mut s, 'd').is_empty()
+    for size in [(80u16, 24u16), (30, 8), (4, 2)] { let _ = look(mut s, size.0, size.1) }
+    let text = look(mut s, 80, 24)
+    assert text.contains("Clear the whole history?") && text.contains("It has 2 tracks.")
+    assert press(mut s, terminal.KEY_ENTER) == [.ClearHistory] && s.mode is .Browse
+    let _ = press(mut s, 'd')
+    assert press(mut s, 'y') == [.ClearHistory]
+    // Any other key only closes the question. So does d, for a terminal that doesn't
+    // tell when you hold it.
+    for no in [terminal.KEY_ESCAPE, 'n', ' ', 'd', 'q'] {
+        let _ = press(mut s, 'd')
+        assert press(mut s, no).is_empty() && s.mode is .Browse && !s.settings.nerd && s.tab is .History
+    }
+    let _ = press(mut s, 'd')
+    assert s.key(terminal.Event.Key { code: 'd', mods: 0, kind: terminal.KEY_REPEAT }, "").is_empty() && s.mode is .Clear
+    // With the mouse.
+    let app = tui.TestApp.new<Msg>(80, 24)
+    let _ = touch(mut s, mut app, "")
+    let (x, y) = find(app, "Keep")
+    assert touch(mut s, mut app, "\x1b[<0;$x;${y}M\x1b[<0;$x;${y}m").is_empty() && s.mode is .Browse
+    let _ = press(mut s, 'd')
+    let _ = touch(mut s, mut app, "")
+    let (x, y) = find(app, "Enter  Clear")
+    assert touch(mut s, mut app, "\x1b[<0;$x;${y}M\x1b[<0;$x;${y}m") == [.ClearHistory] && s.mode is .Browse
+    // Not while the stats are in front of it.
+    s.settings.nerd = true
+    let _ = look(mut s, 80, 24)
+    assert press(mut s, 'd').is_empty() && s.mode is .Browse
+}
+
 test "the tabs have the numbers of their keys, where there is room" {
     let s = fresh()
     let tabs = "1 Stations  2 Favourites  3 History  4 Settings  5 About"
@@ -1185,11 +1230,30 @@ test "the About tab, and who lives there" {
     assert s.awake.is_none() && s.knocks == 0
 }
 
+test "About: both paths are there on a small terminal, also on a Mac" {
+    let s = fresh()
+    s.system = "macOS 27.2.1"
+    s.terminal = "ghostty 1.3.1"
+    s.favourites_path = "~/Library/Application Support/Vamplifier/favourites.json"
+    s.log_path = "~/Library/Logs/Vamplifier/vamplifier.log"
+    let _ = press(mut s, '5')
+    for height in 20u16..45 {
+        for width in [80u16, 100, 120] {
+            let text = look(mut s, width, height)
+            std.test.assert_eq("${width}x$height", text.contains("favourites.json") && text.contains("vamplifier.log"), true)
+        }
+    }
+    assert look(mut s, 100, 40).contains("Favourites  ~/Library/Application Support/Vamplifier/favourites.json")
+    assert copied(press(mut s, 'c')).contains("\nFavourites  ~/Library/Application Support/Vamplifier/favourites.json\n")
+    // It breaks after a "/", and not at the space.
+    assert wrap_path(s.favourites_path, 48) == ["~/Library/Application Support/Vamplifier/", "favourites.json"]
+}
+
 test "About: the coffin is below the log, where there is room" {
     let s = fresh()
     s.log_path = "~/Library/Logs/Vamplifier/vamplifier.log"
     let _ = press(mut s, '5')
-    for size in [(130u16, 54u16), (100, 38), (60, 40), (36, 45)] {
+    for size in [(130u16, 54u16), (100, 39), (60, 40), (36, 45)] {
         let rows = look(mut s, size.0, size.1).split("\n")
         let log = 0u64
         for y in 0..rows.len() { if rows[y].contains("vamplifier.log") { log = y } }

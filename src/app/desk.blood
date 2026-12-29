@@ -24,7 +24,9 @@ pub enum Msg {
     Refresh
     /// A click on a line of the menu with countries, counted from the top.
     Country(u64)
-    /// A click on the button that doesn't quit after all.
+    /// A click on the button that clears the history.
+    Clear
+    /// A click on the button that says no to a question.
     Stay
     /// The system asks us to stop.
     Quit
@@ -33,7 +35,7 @@ pub enum Msg {
 /// Whether it comes from the mouse.
 pub fn Msg.is_click(m: Msg) -> bool {
     match m {
-        .Row(_) | .Toggle | .Knock | .ShowLog | .Show(_) | .Refresh | .Country(_) | .Stay => true,
+        .Row(_) | .Toggle | .Knock | .ShowLog | .Show(_) | .Refresh | .Country(_) | .Clear | .Stay => true,
         _ => false,
     }
 }

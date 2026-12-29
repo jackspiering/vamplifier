@@ -101,6 +101,7 @@ pub fn draw(mut s: Screen, mut v: tui.View<Msg>, now: u64) {
     if s.mode is .Add || s.mode is .AddSource { add_box(s, c, mut v) }
     if s.mode is .Help { help_box(s, c, mut v) }
     if s.mode is .Country { country_box(mut s, c, mut v, height.to_u64()) }
+    if s.mode is .Clear { clear_box(s, c, mut v) }
     if s.mode is .Leave { leave_box(c, mut v) }
     selection(s, c, mut v)
 }
@@ -585,6 +586,7 @@ priv fn keys(s: Screen, width: u16) -> str {
         .Add | .AddSource => ["Enter add", "Esc cancel"],
         .Help => ["Any key goes back"],
         .Country => ["Enter choose", "Esc cancel", "up/down or a letter"],
+        .Clear => ["Enter clear the history", "Any other key goes back"],
         .Leave => ["q again quits", "Any other key goes back"],
         .Browse => if s.covered() {
             ["n close the stats", "c copy", "up/down scroll", "Space pause", "+/- volume", "? help", "q quit"]
@@ -593,7 +595,7 @@ priv fn keys(s: Screen, width: u16) -> str {
         } else if s.tab is .About {
             ["c copy", "Esc stations", "Space pause", "+/- volume", "? help", "q quit"]
         } else if s.tab is .History {
-            ["? help", "Enter play the station", "Space pause", "+/- volume", "/ search", "q quit", "Esc stations", "n nerd stats", "g live log", "t sleep timer", "f favourite"]
+            ["? help", "Enter play", "Space pause", "d clear", "+/- volume", "/ search", "q quit", "Esc stations", "n nerd stats", "g live log", "t sleep timer", "f favourite"]
         } else {
             // Those at the end go first when there is no room.
             ["? help", "Enter play", "Space pause", "+/- volume", "/ search", "q quit", "f favourite", "n nerd stats", "g live log", "t sleep timer", "h quality filter", if s.has_countries() || !s.country.is_empty() { "w country" } else { "" }, "o output", "r refresh", if s.settings.light { "l dark" } else { "l light" }]
@@ -632,7 +634,7 @@ priv const KEYS: [str; 21] = [
     "l         light or dark colours",
     "t         sleep timer: 15, 30, 60 minutes, off",
     "a         add a stream or playlist, or in Settings a source",
-    "d         remove your own station, or in Settings a source",
+    "d         remove your own station, a source in Settings, or the history",
     "b         sound wave on or off",
     "g         live log below the stations: what goes wrong, as it happens",
     "c         copy About, the log and the nerd stats, if they are open",
@@ -667,13 +669,24 @@ priv fn country_box(mut s: Screen, c: Ink, mut v: tui.View<Msg>, height: u64) {
 }
 
 priv fn leave_box(c: Ink, mut v: tui.View<Msg>) {
-    v.overlay("leave", tui.Overlay { width: .Fixed(36), border: .Rounded, border_color: c.blood, background: c.paper, padding: tui.Insets.xy(1, 0) }) { mut v =>
-        line(c, mut v, "Are you sure you want to quit?", tui.TextOptions { bold: true })
+    question(c, mut v, ["Are you sure you want to quit?"], " q  Quit ", .Quit, " Esc  Stay ")
+}
+
+/// Says how many there are, because a search may show only some of them.
+priv fn clear_box(s: Screen, c: Ink, mut v: tui.View<Msg>) {
+    let n = s.history.len()
+    question(c, mut v, ["Clear the whole history?", if n == 1 { "It has 1 track." } else { "It has $n tracks." }], " Enter  Clear ", .Clear, " Esc  Keep ")
+}
+
+/// A question with a button for yes and one for no.
+priv fn question(c: Ink, mut v: tui.View<Msg>, text: Vec<str>, yes: str, move does: Msg, no: str) {
+    v.overlay("question", tui.Overlay { width: .Fixed(36), border: .Rounded, border_color: c.blood, background: c.paper, padding: tui.Insets.xy(1, 0) }) { mut v =>
+        for i in 0..text.len() { line(c, mut v, text[i], tui.TextOptions { bold: i == 0 }) }
         line(c, mut v, "")
         v.row(tui.Box { width: .Fill, height: .Fixed(1), gap: 2 }) { mut v =>
-            v.box_keyed("quit", tui.Box { height: .Fixed(1), background: c.blood }) { mut v => v.text(" q  Quit ", tui.TextOptions { foreground: c.on_blood, background: c.blood, bold: true }) }
-            v.on_click(.Quit)
-            v.box_keyed("stay", tui.Box { height: .Fixed(1) }) { mut v => v.text(" Esc  Stay ", painted(c, tui.TextOptions {})) }
+            v.box_keyed("yes", tui.Box { height: .Fixed(1), background: c.blood }) { mut v => v.text(yes, tui.TextOptions { foreground: c.on_blood, background: c.blood, bold: true }) }
+            v.on_click(does)
+            v.box_keyed("no", tui.Box { height: .Fixed(1) }) { mut v => v.text(no, painted(c, tui.TextOptions {})) }
             v.on_click(.Stay)
         }
     }

@@ -9,7 +9,7 @@ pub enum Tab { Stations, Favourites, History, Settings, About }
 pub enum Filter { All, Bits24, HighRate }
 
 @derive(Copy, Eq, Show)
-pub enum Mode { Browse, Search, Add, AddSource, Help, Country, Leave }
+pub enum Mode { Browse, Search, Add, AddSource, Help, Country, Clear, Leave }
 
 /// Something for the outside world.
 @derive(Eq, Show)
@@ -28,6 +28,7 @@ pub enum Act {
     KeepPlaylist(str, str)
     ToggleFavourite(vamplifier.radio.Station)
     Remember(Played)
+    ClearHistory
     AddStations(Vec<vamplifier.radio.Station>)
     RemoveStation(str)
     Look(str)
@@ -150,6 +151,7 @@ pub struct Screen {
     pub knocks: u8 = 0
     pub awake: Option<u64> = .None
     pub log_path: str = ""
+    pub favourites_path: str = ""
     /// The last lines of the log, the newest last.
     pub log_lines: Vec<str> = []
     pub system: str = ""
@@ -330,6 +332,10 @@ pub fn Screen.hear(mut s: Screen, move m: Msg, now: i64) -> Vec<Act> {
         .Listed(url, r) => return s.hear_source(url, r, now),
         .Refresh => return s.ask_again(),
         .Country(i) => s.pick_country(i),
+        .Clear => {
+            s.mode = .Browse
+            return [.ClearHistory]
+        }
         .Stay => s.mode = .Browse,
         .Found(r) => match move r {
             .Ok(list) => return [.AddStations(list)],
@@ -512,6 +518,13 @@ pub fn Screen.key(mut s: Screen, ev: terminal.Event, rx: [u8]) -> Vec<Act> {
         .Country => {
             s.key_in_countries(ev)
             []
+        }
+        .Clear => {
+            // There is no way back, so "d" again isn't a yes: a terminal may not tell
+            // that you are holding it.
+            if held { return [] }
+            s.mode = .Browse
+            if hit(ev, 'y') || hit(ev, terminal.KEY_ENTER) { [.ClearHistory] } else { [] }
         }
         .Leave => {
             // Holding "q" counts once, where the terminal can tell.
@@ -759,6 +772,10 @@ priv fn Screen.key_in_list(mut s: Screen, ev: terminal.Event) -> Vec<Act> {
         }
         s.sleep_minutes = next
         return [.Sleep(next)]
+    }
+    if hit(ev, 'd') && s.tab is .History {
+        if s.history.is_empty() { s.tell("The history is empty already.") } else { s.mode = .Clear }
+        return []
     }
     if hit(ev, 'd') {
         let .Some(x) = s.selected() else { return [] }

@@ -59,6 +59,22 @@ test "the history skips repeats and forgets the oldest" {
     }
 }
 
+test "clearing the history leaves the rest alone" {
+    provide { std.sys.MemFs } {
+        let s = shelf("/home")
+        // Also when there is nothing to clear.
+        s.clear_history()?
+        let _ = s.toggle_favourite(radio("a"))?
+        let _ = s.remember(heard("One"))?
+        let _ = s.remember(heard("Two"))?
+        s.clear_history()?
+        assert s.history()?.is_empty() && s.favourites()?.len() == 1
+        assert std.sys.Fs.read_text(s.favourites_path())?.contains("https://")
+        // The same track counts again.
+        assert s.remember(heard("Two"))?.len() == 1
+    }
+}
+
 test "a damaged file is kept aside, not overwritten" {
     provide { std.sys.MemFs } {
         let s = shelf("/home")

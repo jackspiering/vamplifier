@@ -115,6 +115,7 @@ pub fn about_facts(s: Screen) -> Vec<(str, str)> {
         ("Terminal", s.terminal.clone()),
         ("Licence", "MIT"),
         ("Home", REPOSITORY),
+        ("Favourites", s.favourites_path.clone()),
         ("Log", s.log_path.clone()),
     ]
 }
@@ -135,33 +136,41 @@ priv const TAGLINE: str = "A hi-fi radio that only drinks FLAC"
 @derive(Copy)
 priv struct Grave { width: u64, below: bool, words_below: bool, drop: u64 }
 
-/// How the tab is divided: the rows above the facts, how wide the facts are, how many
-/// lines they take, and the coffin.
+/// How the tab is divided: whether the logo is there, the rows above the facts, how wide
+/// the facts are, how many lines they take, and the coffin.
 @derive(Copy)
-priv struct Plan { above: u64, facts: u64, lines: u64, grave: Option<Grave> }
+priv struct Plan { logo: bool, above: u64, facts: u64, lines: u64, grave: Option<Grave> }
 
 priv const WORDS: u64 = 3
 priv const DROP_ROWS: u64 = 3
 
-priv fn has_logo(width: u64, rows: u64) -> bool { width >= LOGO[0].str_width() && rows >= 14 }
-
 priv fn about_plan(s: Screen, width: u64, rows: u64) -> Plan {
-    let above: u64 = (if rows >= 18 { 2 } else { 1 }) + (if has_logo(width, rows) { LOGO.len() } else { 0 })
+    if width >= LOGO[0].str_width() && rows >= 14 {
+        let p = plan_below(s, width, rows, true)
+        // The facts matter more than the logo. They get longer when a path doesn't fit
+        // on one line.
+        if p.above + p.lines <= rows { return p }
+    }
+    plan_below(s, width, rows, false)
+}
+
+priv fn plan_below(s: Screen, width: u64, rows: u64, logo: bool) -> Plan {
+    let above: u64 = (if rows >= 18 { 2 } else { 1 }) + (if logo { LOGO.len() } else { 0 })
     let tall = CLOSED.len() + WORDS
     let wide = COFFIN.to_u64() + 14
     let lines = fact_lines(s, width)
     // With an empty line in between.
     if width >= wide && rows >= above + lines + 1 + tall {
-        return Plan { above, facts: width, lines, grave: .Some(Grave { width: wide, below: true, words_below: true, drop: 1 }) }
+        return Plan { logo, above, facts: width, lines, grave: .Some(Grave { width: wide, below: true, words_below: true, drop: 1 }) }
     }
-    if width < 70 || rows < 9 { return Plan { above, facts: width, lines, grave: .None } }
+    if width < 70 || rows < 9 { return Plan { logo, above, facts: width, lines, grave: .None } }
     let g = if rows < 18 {
         Grave { width: COFFIN.to_u64(), below: false, words_below: false, drop: 0 }
     } else {
         Grave { width: wide, below: false, words_below: true, drop: std.num.min(rows - std.num.min(rows, above + tall), DROP_ROWS) }
     }
     let facts = if width >= 100 { 62 } else { width - g.width - 2 }
-    Plan { above, facts, lines: fact_lines(s, facts), grave: .Some(g) }
+    Plan { logo, above, facts, lines: fact_lines(s, facts), grave: .Some(g) }
 }
 
 /// The room for what comes after a label.
@@ -174,9 +183,11 @@ priv fn fact_lines(s: Screen, width: u64) -> u64 {
     n
 }
 
-/// Breaks an address or a path after a "/", and other texts between words.
+/// Breaks an address or a path after a "/", and other texts between words. A path on
+/// a Mac can have a space, as in "Application Support".
 pub fn wrap_path(text: str, width: u64) -> Vec<str> {
-    if text.contains(" ") || !text.contains("/") { return wrap_words(text, width) }
+    let is_path = text.starts_with("/") || text.starts_with("~/")
+    if text.contains(" ") && !is_path || !text.contains("/") { return wrap_words(text, width) }
     let out: Vec<str> = []
     let now = ""
     let parts = text.split("/")
@@ -197,9 +208,9 @@ pub fn wrap_path(text: str, width: u64) -> Vec<str> {
 }
 
 priv fn about(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, rows: u64, now: u64) {
-    if has_logo(width, rows) { for l in LOGO { line(c, mut v, l, tui.TextOptions { foreground: c.blood }) } }
-    let (art, first, second) = coffin(s, now)
     let plan = about_plan(s, width, rows)
+    if plan.logo { for l in LOGO { line(c, mut v, l, tui.TextOptions { foreground: c.blood }) } }
+    let (art, first, second) = coffin(s, now)
     let place = plan.grave
     // The words belong below the coffin. Without room there, they go above it.
     if place is .Some(g) && !g.words_below {
