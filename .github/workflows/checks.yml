@@ -162,13 +162,13 @@ jobs:
           test/brew.sh "$(release/version.sh)" "file://$PWD/downloads" downloads/SHA256SUMS
 
   # One job for everything, because Macs are scarce: waiting for one can take longer
-  # than the work. This is the oldest macOS we support. The release is also tried on
-  # the newest.
+  # than the work. GitHub has more of them with macOS 26 than with macOS 15, the oldest
+  # we support. So nothing here runs on macOS 15.
   mac:
     name: macOS
     needs: changes
     if: needs.changes.outputs.build == 'yes'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
@@ -192,9 +192,11 @@ jobs:
           tar -xzf out/vamplifier-macos-arm64.tar.gz
         env:
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: It is still made for macOS 15 and newer
+        run: vtool -show-build vamplifier/vamplifier | tee /dev/stderr | grep -qE 'minos 15\.0( |$)'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: download-macos-15
+          name: download-macos-26
           path: out/*.tar.gz
           retention-days: 14
       - name: Install it with Homebrew, with a formula like the real one
