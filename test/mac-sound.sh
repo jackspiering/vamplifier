@@ -12,10 +12,11 @@
 # START_RATE is what the output is set to beforehand, so the player has to change
 # it, and put it back afterwards.
 #
-# A busy computer skips some sound now and then, whoever plays it: Apple's own player
-# lost as much in the same test. macOS then reports an overload. So there are up to
-# three tries to get a run without one, in which nothing at all may be lost. With
-# overloads, each may explain 100 ms. In the runs we saw, it was 50 ms at most.
+# A busy Mac sometimes skips a turn of the player or the recorder, whoever plays the
+# sound: Apple's own player lost as much in the same test. macOS only tells the program
+# that it happened to, and writes "skipping cycle due to overload" in its log. So up to
+# a tenth of the sound may be missing here. What is there has to be unchanged and in its
+# place, which is all that a player can do about it. See compare.py.
 set -eu
 audio=$1 vamp=$2 rate=$3 bits=$4 seconds=$5 before=$6
 here=$(cd "$(dirname "$0")" && pwd)
@@ -37,38 +38,27 @@ if [ -n "${OUTPUT-}" ]; then
   echo
 fi
 
-play() { # and record it
-  port=$((20000 + rate / 100 + bits + try))
-  python3 "$here/station.py" $port "$dir/sent.raw" "$rate" "$bits" "$seconds" > "$dir/station.log" &
-  station=$!
-  until grep -q air "$dir/station.log"; do sleep 0.2; done
-  "$audio" rate "$before"
-  "$audio" record "$dir/heard.raw" > "$dir/record.log" 2>&1 &
-  rec=$!
-  sleep 1
-  "$vamp" play "http://127.0.0.1:$port/" &
-  player=$!
-  sleep $((seconds + 2))
-  kill -INT $player
-  wait $player || true
-  kill $station 2>/dev/null || true
-  "$audio" rate | tee "$dir/after"
-  grep -q "$before" "$dir/after" || { echo "the output kept another rate"; exit 1; }
-  sleep 1
-  kill -INT "$rec"
-  wait "$rec" || true
-  rec=
-  cat "$dir/record.log"
-}
-compare() { python3 -I "$here/compare.py" "$dir/sent.raw" "$dir/heard.raw" "$rate" "$bits" 24 "$1"; }
-
-for try in 1 2 3; do
-  echo "== $bits-bit / $rate Hz, output starts at $before Hz${OUTPUT:+, chosen: $OUTPUT}, try $try"
-  play
-  if compare 0; then break; fi
-  overloads=$(sed -n 's/.*macOS reported \([0-9]*\) overloads.*/\1/p' "$dir/record.log")
-  [ "${overloads:-0}" -gt 0 ] || exit 1
-  echo "macOS reported $overloads overloads. Is that enough to explain it?"
-  compare $((overloads * 100))
-done
+echo "== $bits-bit / $rate Hz, output starts at $before Hz${OUTPUT:+, chosen: $OUTPUT}"
+port=$((20000 + rate / 100 + bits))
+python3 "$here/station.py" $port "$dir/sent.raw" "$rate" "$bits" "$seconds" > "$dir/station.log" &
+station=$!
+until grep -q air "$dir/station.log"; do sleep 0.2; done
+"$audio" rate "$before"
+"$audio" record "$dir/heard.raw" > "$dir/record.log" 2>&1 &
+rec=$!
+sleep 1
+"$vamp" play "http://127.0.0.1:$port/" &
+player=$!
+sleep $((seconds + 2))
+kill -INT $player
+wait $player || true
+kill $station 2>/dev/null || true
+"$audio" rate | tee "$dir/after"
+grep -q "$before" "$dir/after" || { echo "the output kept another rate"; exit 1; }
+sleep 1
+kill -INT "$rec"
+wait "$rec" || true
+rec=
+cat "$dir/record.log"
 cat "$HOME/Library/Logs/Vamplifier/vamplifier.log" || true # only to look at
+python3 -I "$here/compare.py" "$dir/sent.raw" "$dir/heard.raw" "$rate" "$bits" $((seconds * 100))

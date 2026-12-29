@@ -109,8 +109,11 @@ static int rate(const char *hz) {
 #define ROOM (192000u * 2 * 60)
 static float *heard;
 static _Atomic size_t count;
-static size_t jumps, overloads;
+static size_t clocks, skips;
 static double expected, missed;
+// Where the device's clock was at the sample heard[base].
+static size_t base;
+static double base_time;
 static volatile sig_atomic_t stopped;
 
 static void on_signal(int s) { (void)s; stopped = 1; }
@@ -119,22 +122,25 @@ static OSStatus tap(AudioObjectID d, const AudioTimeStamp *now, const AudioBuffe
                     const AudioTimeStamp *in_time, AudioBufferList *out, const AudioTimeStamp *out_time, void *user) {
   (void)d; (void)now; (void)out; (void)out_time; (void)user;
   if (!in || in->mNumberBuffers < 1 || !in->mBuffers[0].mData) return 0;
-  size_t n = in->mBuffers[0].mDataByteSize / sizeof(float), have = atomic_load(&count);
-  if (n > ROOM - have) n = ROOM - have;
-  // A jump in the device's own clock means this recorder missed something.
-  if (expected && in_time->mSampleTime != expected) {
-    jumps++;
-    missed += in_time->mSampleTime - expected;
+  size_t channels = in->mBuffers[0].mNumberChannels, n = in->mBuffers[0].mDataByteSize / sizeof(float);
+  size_t have = atomic_load(&count);
+  double time = in_time->mSampleTime, jump = time - expected;
+  if (!clocks || jump < 0 || jump > 48000) {
+    // A new clock, because the sample rate changed.
+    clocks++;
+    base = have;
+    base_time = time;
+  } else if (jump > 0) {
+    // macOS skipped this recorder's turn. Leave a hole, so that the rest stays in its place.
+    skips++;
+    missed += jump;
   }
-  expected = in_time->mSampleTime + in->mBuffers[0].mDataByteSize / sizeof(float) / in->mBuffers[0].mNumberChannels;
-  memcpy(heard + have, in->mBuffers[0].mData, n * sizeof(float));
-  atomic_store(&count, have + n);
-  return 0;
-}
-
-static OSStatus on_overload(AudioObjectID d, UInt32 n, const AudioObjectPropertyAddress *a, void *user) {
-  (void)d; (void)n; (void)a; (void)user;
-  overloads++;
+  expected = time + n / channels;
+  size_t to = base + (size_t)llrint(time - base_time) * channels;
+  if (to >= ROOM) { atomic_store(&count, ROOM); return 0; }
+  if (n > ROOM - to) n = ROOM - to;
+  memcpy(heard + to, in->mBuffers[0].mData, n * sizeof(float));
+  atomic_store(&count, to + n);
   return 0;
 }
 
@@ -147,8 +153,6 @@ static int record(const char *path) {
   AudioDeviceID d = output();
   AudioDeviceIOProcID id = NULL;
   CHECK(AudioDeviceCreateIOProcID(d, tap, NULL, &id), "opening the recorder");
-  AudioObjectPropertyAddress a = at(kAudioDeviceProcessorOverload, GLOBAL, 0);
-  AudioObjectAddPropertyListener(d, &a, on_overload, NULL);
   CHECK(AudioDeviceStart(d, id), "starting the recorder");
   while (!stopped && atomic_load(&count) < ROOM) usleep(50000);
   AudioDeviceStop(d, id);
@@ -169,7 +173,7 @@ static int record(const char *path) {
   }
   fclose(f);
   printf("recorded %zu samples: %zu not silent, %zu that aren't exact 24-bit values\n", total, loud, uneven);
-  printf("the recorder's clock jumped %zu times (%.0f samples), macOS reported %zu overloads\n", jumps, missed, overloads);
+  printf("the output had %zu clocks, and macOS skipped %zu turns of the recorder (%.0f samples)\n", clocks, skips, missed);
   return 0;
 }
 
