@@ -175,7 +175,7 @@ priv fn empty_text(s: Screen) -> str {
     match s.tab {
         .Stations => if s.waiting > 0 {
             "Fetching stations..."
-        } else if s.settings.sources.any({ x => x.on }) {
+        } else if s.sources.any({ x => x.on }) {
             "No stations"
         } else {
             "All sources are off. Press 4 for the settings."
@@ -336,7 +336,7 @@ priv fn tick_box(on: bool, text: str) -> str { "  [${if on { "x" } else { " " }}
 priv fn option_text(s: Screen, choices: Vec<vamplifier.radio.Output>, o: Setting) -> str {
     match o {
         .Source(i) => {
-            let source = s.settings.sources[i]
+            let source = s.sources[i]
             let count: u64 = 0
             for p in s.playlists { if p.url == source.url { count = p.stations.len() } }
             let known = if count == 0 { "" } else { "${count_text(count)}, " }

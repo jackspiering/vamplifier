@@ -1,5 +1,12 @@
 # What changed
 
+## 0.14.0
+
+This version is for trying everything on real devices, before 1.0.
+
+- The playlists you add in Settings now have a file of their own. When Vamplifier is open twice, closing one no longer undoes what you changed about them in the other
+- The ones you already have move along by themselves. If you go back to 0.13, you only see BitDial there, but your list stays safe for later
+
 ## 0.13.0
 
 - Copy text from the player: drag over it with the mouse. It stays inside one panel, and `c` copies all of About, the nerd stats or the live log

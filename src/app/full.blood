@@ -121,6 +121,10 @@ priv fn load(shelf: Shelf) -> Screen needs { std.sys.Fs, std.sys.Clock } {
         notice = why.clone()
         Settings {}
     } }
+    let sources: Vec<vamplifier.radio.Source> = shelf.sources() catch { ShelfError { why } => {
+        notice = why.clone()
+        [vamplifier.radio.bitdial()]
+    } }
     let own: Vec<vamplifier.radio.Station> = shelf.own_stations() catch { ShelfError { why } => {
         notice = why.clone()
         []
@@ -134,8 +138,8 @@ priv fn load(shelf: Shelf) -> Screen needs { std.sys.Fs, std.sys.Clock } {
         []
     } }
     let playlists: Vec<Playlist> = []
-    for source in settings.sources { playlists.push(Playlist { url: source.url.clone(), stations: shelf.playlist(source) }) }
-    let s = Screen.new(settings, own, playlists, favourites)
+    for source in sources { playlists.push(Playlist { url: source.url.clone(), stations: shelf.playlist(source) }) }
+    let s = Screen.new(settings, sources, own, playlists, favourites)
     s.clock = std.sys.Clock.now()
     let checks = shelf.checks(unix_now())
     s.checks_at = checks.at
@@ -183,6 +187,9 @@ priv fn perform_one(mut s: Screen, shelf: Shelf, desk: Desk, errands: Errands, a
             shelf.keep_checks(Checks { version: VERSION, at: s.checks_at, servers: s.checks.clone() })?
         }
         .SaveSettings | .Quit => shelf.save_settings(s.settings)?,
+        .AddSource(x) => s.set_sources(shelf.add_source(x)?),
+        .RemoveSource(url) => s.set_sources(shelf.remove_source(url)?),
+        .SwitchSource(url, on) => s.set_sources(shelf.switch_source(url, on)?),
         .KeepPlaylist(url, text) => shelf.keep_playlist(url, text)?,
         .ToggleFavourite(x) => s.set_favourites(shelf.toggle_favourite(x)?),
         .Remember(p) => {

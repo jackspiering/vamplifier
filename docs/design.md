@@ -23,11 +23,10 @@ The commands, the terminal player and the desktop app share one playback core. T
 
 It adds no features, and comes out as soon as the checks on real devices pass. It means that what is there has been proven, and that you can count on it:
 
-- **It works on real devices,** and not only on the virtual outputs of the tests. [Still to prove](#still-to-prove) lists what is missing.
+- **It works on real devices,** and not only on the virtual outputs of the tests. [Still to prove](#still-to-prove) lists what is missing, and [these checks](checks.md) are how to do it.
 - **It has no known fault** that stops the music, changes the sound or loses what you saved.
 - **Commands, their options and their exit codes** keep working until 2.0. What they print is for people, and may change. So may the keys and the look of the player.
-- **Your settings, favourites, history and stations** can be read by every later version.
-- **The playlists you add** get a file of their own first. They are in the settings file now, which the player overwrites when it quits. A playlist that you add in the desktop app while `vamp` is open would then be lost.
+- **Your settings, favourites, history, stations and playlists** can be read by every later version.
 - **It doesn't wait for Blood.** Stations that need encryption that Blood lacks keep their red `x`, and the warning about that encryption stays until Blood takes back its own.
 
 ### Included
@@ -96,6 +95,7 @@ It adds no features, and comes out as soon as the checks on real devices pass. I
 - If the chosen output isn't there, play on the system's output.
 - On start, the last station is selected but doesn't start playing.
 - Favourites, history and settings stay on the computer, in the standard folders for each system. History keeps the last 1,000 tracks.
+- The playlists you add have a file of their own, and every change starts from what is in it at that moment. Two Vamplifiers that are open then don't undo each other's changes, and later that goes for the desktop app too. Until 0.13 they were among the settings, which the player overwrites when it quits. They move before that happens for the first time.
 
 ## Desktop app
 
@@ -245,7 +245,6 @@ Maxxima was only checked with `curl` and `openssl`, which showed that it accepts
 - [ ] Playing for three minutes and through nine changes of format, on macOS
 - [ ] Linux sound output on a real sound card, including whether PipeWire reports its sample rate correctly
 - [ ] What a real Linux sound card says that it supports
-- [ ] Playlists in a file of their own, also for people who already added some
 
 ### For the desktop app
 
@@ -267,3 +266,4 @@ Maxxima was only checked with `curl` and `openssl`, which showed that it accepts
 - [x] Redirects and servers that reply with HTTP/1.0
 - [x] Plain FLAC streams
 - [x] Decoding 24-bit / 192 kHz in real time
+- [x] Playlists in a file of their own, also for people who added some in 0.13

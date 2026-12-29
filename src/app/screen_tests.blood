@@ -13,7 +13,7 @@ priv fn three() -> Vec<vamplifier.radio.Station> {
     [quiet("Crypt FM", 16, 44100), quiet("Mausoleum", 24, 48000), quiet("Belfry", 24, 192000)]
 }
 
-priv fn fresh() -> Screen { Screen.new(Settings {}, [], from_bitdial(three()), []) }
+priv fn fresh() -> Screen { Screen.new(Settings {}, [vamplifier.radio.bitdial()], [], from_bitdial(three()), []) }
 
 priv fn press(mut s: Screen, code: u32) -> Vec<Act> {
     s.key(terminal.Event.Key { code, mods: 0, kind: terminal.KEY_PRESS }, "")
@@ -67,7 +67,7 @@ test "enter plays the station under the cursor and remembers it" {
 }
 
 test "the last station is selected at the start, and nothing plays" {
-    let s = Screen.new(Settings { last: three()[2].url.clone() }, [], from_bitdial(three()), [])
+    let s = Screen.new(Settings { last: three()[2].url.clone() }, [vamplifier.radio.bitdial()], [], from_bitdial(three()), [])
     assert s.selected() == .Some(three()[2].clone())
     assert !s.is_busy()
 }
@@ -171,7 +171,7 @@ test "leaving the history starts at the top" {
 
 test "only your own stations can be removed" {
     let mine = quiet("My cellar", 16, 48000)
-    let s = Screen.new(Settings {}, [mine.clone()], from_bitdial(three()), [])
+    let s = Screen.new(Settings {}, [vamplifier.radio.bitdial()], [mine.clone()], from_bitdial(three()), [])
     assert names(s)[0] == "My cellar"
     assert press(mut s, 'd') == [.RemoveStation(mine.url)]
     let _ = press(mut s, terminal.KEY_DOWN)
@@ -320,7 +320,7 @@ test "the sleep timer in words" {
 }
 
 test "BitDial's list arrives, or doesn't" {
-    let s = Screen.new(Settings {}, [], [], [])
+    let s = Screen.new(Settings {}, [vamplifier.radio.bitdial()], [], [], [])
     assert s.fetch_all() == [.Fetch([vamplifier.radio.bitdial()])]
     assert look(mut s, 100, 24).contains("Fetching stations...")
     let text = "#EXTM3U\n#EXTINF:-1,Crypt FM [FLAC 24-bit / 96 kHz]\nhttps://example.org/crypt\n"
@@ -375,7 +375,7 @@ test "two times backspace in an empty search leaves it" {
 test "search looks at names, qualities and sources, and ignores accents" {
     let list = three()
     list.push(quiet("Fréquence 3", 16, 48000))
-    let s = Screen.new(Settings {}, [], from_bitdial(list), [])
+    let s = Screen.new(Settings {}, [vamplifier.radio.bitdial()], [], from_bitdial(list), [])
     for (what, want) in [("frequence", 1u64), ("FRÉ", 1), ("24-bit", 2), ("192khz", 1), ("bitdial 48", 2), ("bitdial 24 belf", 1), ("mp3", 0)] {
         s.search = what.clone()
         s.refresh("")
@@ -421,8 +421,9 @@ test "a second source: added, shown, turned off and removed" {
     let acts = press(mut s, terminal.KEY_ENTER)
     assert acts == [.Fetch([vamplifier.radio.Source { name: "10.0.0.2", url: "http://10.0.0.2/a.m3u" }])]
     // Nothing is saved before it turns out to be a playlist.
-    assert s.settings.sources.len() == 1
-    let _ = s.hear(.Listed("http://10.0.0.2/a.m3u", .Ok("#EXTM3U\n#PLAYLIST:The cellar\n#EXTINF:-1,Coffin FM\nhttp://10.0.0.2/coffin\n")), NOW)
+    assert s.sources.len() == 1
+    let added = s.hear(.Listed("http://10.0.0.2/a.m3u", .Ok("#EXTM3U\n#PLAYLIST:The cellar\n#EXTINF:-1,Coffin FM\nhttp://10.0.0.2/coffin\n")), NOW)
+    assert added[0] == .AddSource(vamplifier.radio.Source { name: "The cellar", url: "http://10.0.0.2/a.m3u" })
     assert s.notice == "Added The cellar with 1 station"
     assert look(mut s, 120, 40).contains("[x] The cellar  (1 station, http://10.0.0.2/a.m3u)")
     let _ = press(mut s, '1')
@@ -431,15 +432,25 @@ test "a second source: added, shown, turned off and removed" {
     assert text.contains("BitDial") && text.contains("The cellar")
     // Turn BitDial off, and remove the cellar.
     let _ = press(mut s, '4')
-    assert press(mut s, terminal.KEY_ENTER) == [.SaveSettings]
+    assert press(mut s, terminal.KEY_ENTER) == [.SwitchSource(vamplifier.radio.BITDIAL, false)]
     assert s.listed.len() == 1
     let _ = press(mut s, 'd')
-    assert s.settings.sources.len() == 2
+    assert s.sources.len() == 2
     let _ = press(mut s, terminal.KEY_DOWN)
-    assert press(mut s, 'd') == [.SaveSettings]
-    assert s.settings.sources == [vamplifier.radio.Source { name: "BitDial", url: vamplifier.radio.BITDIAL, on: false }]
+    assert press(mut s, 'd') == [.RemoveSource("http://10.0.0.2/a.m3u")]
+    assert s.sources == [vamplifier.radio.Source { name: "BitDial", url: vamplifier.radio.BITDIAL, on: false }]
     let _ = press(mut s, '1')
     assert look(mut s, 120, 40).contains("All sources are off")
+}
+
+test "a source that another Vamplifier added shows up with the next change" {
+    let s = fresh()
+    let theirs = vamplifier.radio.Source { name: "The attic", url: "http://10.0.0.3/a.m3u" }
+    s.set_sources([vamplifier.radio.Source { on: false, ..vamplifier.radio.bitdial() }, theirs])
+    assert s.listed.is_empty()
+    let _ = press(mut s, '4')
+    let text = look(mut s, 120, 40)
+    assert text.contains("[ ] BitDial") && text.contains("[x] The attic")
 }
 
 test "a new source that is no playlist isn't added" {
@@ -449,7 +460,7 @@ test "a new source that is no playlist isn't added" {
     type_text(mut s, "http://a/")
     let _ = press(mut s, terminal.KEY_ENTER)
     let _ = s.hear(.Listed("http://a/", .Err("there are no stations in the playlist")), NOW)
-    assert s.settings.sources.len() == 1
+    assert s.sources.len() == 1
     assert s.notice == "Can't add that: there are no stations in the playlist"
 }
 
@@ -677,7 +688,7 @@ test "a station you can't play yet has the same mark as one that failed" {
 
 test "names from outside can't send codes to the terminal" {
     let evil = vamplifier.radio.Station { name: "Evil\x1b[2J FM", ..quiet("evil", 16, 48000) }
-    let s = Screen.new(Settings {}, [], from_bitdial([evil.clone(), three()[1].clone()]), [])
+    let s = Screen.new(Settings {}, [vamplifier.radio.bitdial()], [], from_bitdial([evil.clone(), three()[1].clone()]), [])
     s.genres.insert(evil.url.clone(), "Goth\x1b[2J")
     let _ = hear(mut s, .Station(evil.clone()))
     let _ = hear(mut s, .State(.Failed("the station doesn't answer")))

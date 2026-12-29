@@ -19,6 +19,11 @@ pub enum Act {
     Volume(u8)
     Sleep(u32)
     SaveSettings
+    AddSource(vamplifier.radio.Source)
+    /// By address.
+    RemoveSource(str)
+    /// Whether the source at this address is on.
+    SwitchSource(str, bool)
     /// A source's address and what it sent.
     KeepPlaylist(str, str)
     ToggleFavourite(vamplifier.radio.Station)
@@ -55,6 +60,7 @@ priv const QUIETEST: u32 = 30
 
 pub struct Screen {
     pub settings: Settings
+    pub sources: Vec<vamplifier.radio.Source>
     pub own: Vec<vamplifier.radio.Station>
     pub playlists: Vec<Playlist>
     /// The stations of all sources that are on.
@@ -159,9 +165,9 @@ pub struct Screen {
 /// Whether a tab has a list of stations or tracks.
 pub fn Tab.has_list(t: Tab) -> bool { !(t is .Settings || t is .About) }
 
-pub fn Screen.new(settings: Settings, own: Vec<vamplifier.radio.Station>, move playlists: Vec<Playlist>,
-    favourites: Vec<vamplifier.radio.Station>) -> Screen {
-    let s = Screen { settings: settings.clone(), own: own.clone(), playlists, favourites: favourites.clone(), history: [] }
+pub fn Screen.new(settings: Settings, sources: Vec<vamplifier.radio.Source>, own: Vec<vamplifier.radio.Station>,
+    move playlists: Vec<Playlist>, favourites: Vec<vamplifier.radio.Station>) -> Screen {
+    let s = Screen { settings: settings.clone(), sources: sources.clone(), own: own.clone(), playlists, favourites: favourites.clone(), history: [] }
     s.listed = s.merged()
     s.refresh(settings.last)
     s
@@ -188,6 +194,13 @@ pub fn Screen.set_favourites(mut s: Screen, move list: Vec<vamplifier.radio.Stat
     s.refresh(here)
 }
 
+/// What the file has now. That differs when another Vamplifier changed it too.
+pub fn Screen.set_sources(mut s: Screen, move list: Vec<vamplifier.radio.Source>) {
+    if list == s.sources { return }
+    s.sources = list
+    s.merge()
+}
+
 /// Puts the playlists of all sources that are on together again.
 pub fn Screen.merge(mut s: Screen) {
     let here = if s.listed.is_empty() { s.settings.last.clone() } else { s.here() }
@@ -197,7 +210,7 @@ pub fn Screen.merge(mut s: Screen) {
 
 priv fn Screen.merged(s: Screen) -> Vec<vamplifier.radio.Station> {
     let out: Vec<vamplifier.radio.Station> = []
-    for source in s.settings.sources {
+    for source in s.sources {
         if !source.on { continue }
         for p in s.playlists {
             if p.url != source.url { continue }
@@ -211,7 +224,7 @@ priv fn Screen.merged(s: Screen) -> Vec<vamplifier.radio.Station> {
 
 /// Whether the list needs to say where each station comes from.
 pub fn Screen.is_mixed(s: Screen) -> bool {
-    s.settings.sources.filter({ x => x.on }).len() + (if s.own.is_empty() { 0 } else { 1 }) > 1
+    s.sources.filter({ x => x.on }).len() + (if s.own.is_empty() { 0 } else { 1 }) > 1
 }
 
 /// Why a station won't play, or "".

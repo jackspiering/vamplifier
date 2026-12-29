@@ -287,7 +287,7 @@ Vamplifier keeps its files here:
 | | Linux | macOS |
 |---|---|---|
 | Settings | `~/.config/vamplifier` | `~/Library/Application Support/Vamplifier` |
-| Favourites, history, your stations | `~/.local/share/vamplifier` | `~/Library/Application Support/Vamplifier` |
+| Favourites, history, your stations and playlists | `~/.local/share/vamplifier` | `~/Library/Application Support/Vamplifier` |
 | The last playlists, genres, and which servers can be reached | `~/.cache/vamplifier` | `~/Library/Caches/Vamplifier` |
 | The log | `~/.local/state/vamplifier` | `~/Library/Logs/Vamplifier` |
 

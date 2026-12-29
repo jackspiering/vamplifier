@@ -152,11 +152,11 @@ priv fn all_stations(shelf: Shelf) -> Vec<vamplifier.radio.Station>
         let _ = complain(why)
         []
     } }
-    let settings = shelf.settings() catch { ShelfError { why } => {
+    let sources: Vec<vamplifier.radio.Source> = shelf.sources() catch { ShelfError { why } => {
         let _ = complain(why)
-        Settings {}
+        [vamplifier.radio.bitdial()]
     } }
-    for source in settings.sources {
+    for source in sources {
         if !source.on { continue }
         let fresh = try vamplifier.radio.fetch_playlist(source)
         let list = match fresh {

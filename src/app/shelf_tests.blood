@@ -86,7 +86,70 @@ test "a settings file of an older version keeps working" {
         std.sys.Fs.make_dir_all(s.settings_dir)?
         std.sys.Fs.write("${s.settings_dir}/settings.json", std.bytes.of_str("{\"volume\": 40, \"last\": \"http://a/\", \"animate\": false}"))?
         assert s.settings()? == Settings { volume: 40, last: "http://a/", animate: false }
-        assert s.settings()?.sources == [vamplifier.radio.bitdial()]
+        assert s.sources()? == [vamplifier.radio.bitdial()]
+    }
+}
+
+priv fn cellar() -> vamplifier.radio.Source { vamplifier.radio.Source { name: "The cellar", url: "http://10.0.0.2/a.m3u" } }
+
+priv fn attic() -> vamplifier.radio.Source { vamplifier.radio.Source { name: "The attic", url: "http://10.0.0.3/a.m3u" } }
+
+/// As version 0.13 wrote it, with BitDial off and another source.
+priv const OLD_FILE: str = "{\"volume\": 40, \"sources\": [{\"name\": \"BitDial\", \"url\": \"https://bitdial.nl/playlists/Lossless-Radio.m3u\", \"on\": false}, {\"name\": \"The cellar\", \"url\": \"http://10.0.0.2/a.m3u\", \"on\": true}]}"
+
+priv fn old_shelf(settings: str) -> Shelf needs { std.sys.Fs } fails { std.sys.IoError } {
+    let s = shelf("/home")
+    std.sys.Fs.make_dir_all(s.settings_dir)?
+    std.sys.Fs.write("${s.settings_dir}/settings.json", std.bytes.of_str(settings))?
+    s
+}
+
+test "sources move out of the settings, and saving those doesn't lose them" {
+    provide { std.sys.MemFs } {
+        let s = old_shelf(OLD_FILE)?
+        let both = [vamplifier.radio.Source { on: false, ..vamplifier.radio.bitdial() }, cellar()]
+        assert s.sources()? == both
+        // Nobody asked for the sources before the settings are saved.
+        let again = old_shelf(OLD_FILE)?
+        again.save_settings(Settings { volume: 50 })?
+        assert !std.sys.Fs.read_text("${s.settings_dir}/settings.json")?.contains("sources")
+        assert s.sources()? == both
+        s.save_settings(Settings { volume: 60 })?
+        assert s.sources()? == both && s.settings()?.volume == 60
+    }
+}
+
+test "someone without any source keeps it that way" {
+    provide { std.sys.MemFs } {
+        let s = old_shelf("{\"sources\": []}")?
+        assert s.sources()?.is_empty()
+        s.save_settings(Settings {})?
+        assert s.sources()?.is_empty()
+    }
+}
+
+test "when the sources can't move, the settings stay as they were" {
+    provide { std.sys.MemFs } {
+        let s = old_shelf(OLD_FILE)?
+        // A file where the folder should be.
+        std.sys.Fs.write(s.data_dir, std.bytes.of_str(""))?
+        let r = try s.save_settings(Settings { volume: 50 })
+        assert r is .Err(_)
+        assert std.sys.Fs.read_text("${s.settings_dir}/settings.json")? == OLD_FILE
+    }
+}
+
+test "two that are open at once don't undo each other's sources" {
+    provide { std.sys.MemFs } {
+        let one = shelf("/home")
+        let other = shelf("/home")
+        assert one.add_source(cellar())? == [vamplifier.radio.bitdial(), cellar()]
+        assert other.add_source(attic())?.len() == 3
+        assert one.add_source(attic())?.len() == 3
+        assert one.switch_source(cellar().url, false)?[1] == vamplifier.radio.Source { on: false, ..cellar() }
+        assert other.remove_source(attic().url)?.len() == 2
+        one.save_settings(Settings {})?
+        assert other.sources()? == [vamplifier.radio.bitdial(), vamplifier.radio.Source { on: false, ..cellar() }]
     }
 }
 

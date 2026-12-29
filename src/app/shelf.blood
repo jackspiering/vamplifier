@@ -1,5 +1,6 @@
-/// What Vamplifier remembers: settings, favourites, your own stations, the tracks
-/// you heard and the last playlist of each source. All of it stays on this computer.
+/// What Vamplifier remembers: settings, favourites, your own stations, the sources
+/// of the others, the tracks you heard and the last playlist of each source. All of
+/// it stays on this computer.
 namespace vamplifier.app
 
 pub struct Shelf {
@@ -28,8 +29,11 @@ pub struct Settings {
     pub output: str = ""
     /// What that output is called, for when it isn't there.
     pub output_name: str = ""
-    pub sources: Vec<vamplifier.radio.Source> = [vamplifier.radio.bitdial()]
 }
+
+/// Until version 0.13, the sources were among the settings.
+@derive(std.Json)
+priv struct OldSettings { sources: Vec<vamplifier.radio.Source> = [vamplifier.radio.bitdial()] }
 
 /// Which servers need encryption that Blood lacks, by address. True means they do.
 @derive(std.Json)
@@ -85,7 +89,47 @@ pub fn Shelf.settings(s: Shelf) -> Settings needs { std.sys.Fs } fails { ShelfEr
 }
 
 pub fn Shelf.save_settings(s: Shelf, value: Settings) needs { std.sys.Fs } fails { ShelfError } {
+    // The file may still be the only place with the sources. They must be safe first.
+    if s.kept_sources()?.is_none() { write(s.data_dir, "sources.json", s.sources()?)? }
     write(s.settings_dir, "settings.json", value)?
+}
+
+// ---- Sources ----
+
+// Vamplifier can be open more than once. So these change one thing in the file as it
+// is now, instead of writing what this one remembers over it.
+
+priv fn Shelf.kept_sources(s: Shelf) -> Option<Vec<vamplifier.radio.Source>> needs { std.sys.Fs } fails { ShelfError } {
+    read<Vec<vamplifier.radio.Source>>("${s.data_dir}/sources.json")?
+}
+
+/// Where the stations come from, apart from your own.
+pub fn Shelf.sources(s: Shelf) -> Vec<vamplifier.radio.Source> needs { std.sys.Fs } fails { ShelfError } {
+    if s.kept_sources()? is .Some(list) { return list }
+    let old = read<OldSettings>("${s.settings_dir}/settings.json")? ?? OldSettings {}
+    old.sources
+}
+
+/// Adds a source, unless it is there. Returns the new list, and so do the next two.
+pub fn Shelf.add_source(s: Shelf, x: vamplifier.radio.Source) -> Vec<vamplifier.radio.Source> needs { std.sys.Fs } fails { ShelfError } {
+    let list = s.sources()?
+    if !list.any({ y => y.url == x.url }) { list.push(x.clone()) }
+    write(s.data_dir, "sources.json", list)?
+    list
+}
+
+pub fn Shelf.remove_source(s: Shelf, url: str) -> Vec<vamplifier.radio.Source> needs { std.sys.Fs } fails { ShelfError } {
+    let list = s.sources()?.filter { x => x.url != url }
+    write(s.data_dir, "sources.json", list)?
+    list
+}
+
+/// Turns a source on or off.
+pub fn Shelf.switch_source(s: Shelf, url: str, on: bool) -> Vec<vamplifier.radio.Source> needs { std.sys.Fs } fails { ShelfError } {
+    let list = s.sources()?
+    for x in mut list { if x.url == url { x.on = on } }
+    write(s.data_dir, "sources.json", list)?
+    list
 }
 
 // ---- Stations ----
