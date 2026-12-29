@@ -550,6 +550,29 @@ test "the volume in drops" {
     }
 }
 
+test "space changes an option in the settings, and the music goes on" {
+    let s = fresh()
+    playing(mut s)
+    let _ = press(mut s, '4')
+    let _ = look(mut s, 140, 40)
+    for i in 0..s.options().len() { if s.options()[i] == .Wave { s.cursor.select(i, s.shown.len(), s.rows) } }
+    let was = s.settings.animate
+    assert press(mut s, ' ') == [.SaveSettings] && s.settings.animate != was
+    assert press(mut s, ' ') == [.SaveSettings] && s.settings.animate == was
+    assert look(mut s, 140, 40).contains(" Space change ")
+    // A source and an output too.
+    s.cursor.select(0, s.shown.len(), s.rows)
+    assert press(mut s, ' ') == [.SwitchSource(vamplifier.radio.BITDIAL, false)]
+    assert s.is_busy()
+    // Where the stats cover the options, it pauses, and so it does on the other tabs.
+    s.settings.nerd = true
+    let _ = look(mut s, 80, 24)
+    assert press(mut s, ' ') == [.Stop]
+    s.settings.nerd = false
+    let _ = press(mut s, '5')
+    assert press(mut s, ' ') == [.Stop]
+}
+
 test "the settings scroll on a low terminal" {
     let s = fresh()
     let _ = press(mut s, '4')
@@ -1043,7 +1066,7 @@ test "selecting works everywhere, also around wide characters" {
     let _ = press(mut s, '?')
     let _ = touch(mut s, mut app, "")
     let (x, y) = find(app, "Space")
-    assert drag(mut s, mut app, (x, y), (100, y)) == [.Copy("Space     pause, or play again")]
+    assert drag(mut s, mut app, (x, y), (100, y)) == [.Copy("Space     pause, or play again. In Settings, change an option.")]
     for size in [1u16, 2, 5, 12, 20] {
         let app = tui.TestApp.new<Msg>(size * 5, size)
         for _ in 0..2u32 {

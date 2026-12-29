@@ -589,7 +589,7 @@ priv fn keys(s: Screen, width: u16) -> str {
         .Browse => if s.covered() {
             ["n close the stats", "c copy", "up/down scroll", "Space pause", "+/- volume", "? help", "q quit"]
         } else if s.tab is .Settings {
-            ["Enter change", "a add a source", "d remove a source", "Esc stations", "? help", "q quit"]
+            ["Space change", "a add a source", "d remove a source", "Esc stations", "? help", "q quit"]
         } else if s.tab is .About {
             ["c copy", "Esc stations", "Space pause", "+/- volume", "? help", "q quit"]
         } else if s.tab is .History {
@@ -618,7 +618,7 @@ priv fn add_box(s: Screen, c: Ink, mut v: tui.View<Msg>) {
 
 priv const KEYS: [str; 21] = [
     "Enter     play the selected station (or click it)",
-    "Space     pause, or play again",
+    "Space     pause, or play again. In Settings, change an option.",
     "+ and -   volume (left and right work too)",
     "f         add to your favourites, or remove",
     "Tab       next tab. 1 to 5 pick one.",

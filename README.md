@@ -179,7 +179,7 @@ Type `vamp` to open the player, choose a station with the arrow keys and press <
 | Key | What it does |
 |---|---|
 | <kbd>Enter</kbd>, or a click | Play a station |
-| <kbd>Space</kbd>, or a click on the button | Pause, and play again |
+| <kbd>Space</kbd>, or a click on the button | Pause, and play again. In Settings, <kbd>Space</kbd> changes an option. |
 | <kbd>+</kbd> <kbd>-</kbd> | Volume |
 | <kbd>/</kbd> | Search by name, genre, quality or source |
 | <kbd>f</kbd> | Add a station to your favourites, or remove it |

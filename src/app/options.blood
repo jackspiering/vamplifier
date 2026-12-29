@@ -56,7 +56,9 @@ priv fn Screen.option_here(s: Screen) -> Option<Setting> {
 
 /// Handles the keys that mean something else here. `None` leaves the key to the list.
 pub fn Screen.key_in_settings(mut s: Screen, ev: terminal.Event) -> Option<Vec<Act>> {
-    if hit(ev, terminal.KEY_ENTER) { return .Some(s.change_option()) }
+    // Space ticks a box, as it does elsewhere. It only pauses when the stats are in the
+    // place of the options.
+    if hit(ev, terminal.KEY_ENTER) || hit(ev, ' ') && !s.covered() { return .Some(s.change_option()) }
     if hit(ev, 'a') {
         s.mode = .AddSource
         return .Some([])
