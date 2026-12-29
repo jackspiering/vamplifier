@@ -41,7 +41,7 @@ Open Apple's app *Audio MIDI Setup*, which shows the rate of every output.
 
 | | Do this | This should happen |
 |---|---|---|
-| 6 | Look at the rate of your output, play a station with another rate, and quit with <kbd>q</kbd> | The rate changes to the station's, and back when you quit |
+| 6 | Look at the rate of your output, play a station with another rate, and quit by pressing <kbd>q</kbd> twice | The rate changes to the station's, and back when you quit |
 | 7 | The same with `vamp play` and a part of the station's name, and stop with <kbd>Ctrl</kbd>-<kbd>C</kbd> | The same |
 
 ## Only on Linux

@@ -98,14 +98,7 @@ columns=110 rows=32
 term new-session -d -x $columns -y $rows \
   "env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME HOME='$dir/home' COLORTERM=truecolor '$vamp'"
 
-# At its first start, Vamplifier asks every station for its genre. That also shows which
-# ones can't play.
-await "^    Station  .*Genre"
-n=0
-until [ -s "$dir/home/.cache/vamplifier/checks.json" ] || [ $n -ge 60 ]; do
-  sleep 1
-  n=$((n + 1))
-done
+await "^    Station  .*Quality"
 
 echo "$favourites" | tr , '\n' > "$dir/favourites"
 while read -r name; do

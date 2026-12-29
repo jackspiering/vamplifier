@@ -21,8 +21,6 @@ pub struct Link {
     pub security: str
     /// What the server calls itself, or "".
     pub server: str
-    /// What the station says it plays, or "".
-    pub genre: str
     pub in_ogg: bool
 }
 
@@ -54,8 +52,6 @@ pub struct Failure {
     pub detail: str = ""
     /// True when trying again is no use.
     pub lasting: bool = false
-    /// True when it is about encryption that Blood lacks.
-    pub locked: bool = false
 }
 
 pub const LOCKED: str = "this station needs a kind of encryption that Vamplifier doesn't support yet"
@@ -80,7 +76,7 @@ priv fn plainly(e: http.ClientError) -> Failure {
     match e {
         .Request { kind, .. } => match kind {
             .Tls { kind: tls, detail } => if detail.contains("code: 40") || detail.contains("code: 70") {
-                Failure { why: LOCKED, lasting: true, locked: true }
+                Failure { why: LOCKED, lasting: true }
             } else if tls is .Expired {
                 Failure { why: "the station's security certificate has expired" }
             } else {
@@ -168,7 +164,7 @@ priv fn visit(station: Station, q: Queue, mut played: bool)
     let stream = open_station(station)?
     let link = Link {
         host: address_host(stream.url()), security: security_text(stream.is_tls(), Handshake.cipher()),
-        server: clean(stream.header("server") ?? ""), genre: clean(stream.header("icy-genre") ?? ""), in_ogg: false,
+        server: clean(stream.header("server") ?? ""), in_ogg: false,
     }
     let r = try listen(mut stream, link, q, mut played)
     http.HttpStream.close(move stream)

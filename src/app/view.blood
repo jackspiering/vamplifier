@@ -50,8 +50,9 @@ pub fn draw(mut s: Screen, mut v: tui.View<Msg>, now: u64) {
     let inner = std.num.max(width, 3) - 2
     // The stats get wider with the terminal, up to a point.
     let nerd_width = std.num.clamp(inner.to_u64() * 11 / 25, 48, 66).to_u16()
-    let list_width = if s.settings.nerd && beside { inner - nerd_width - GUTTER.to_u16() } else { inner }
-    s.nerd_from = if !s.settings.nerd { 65535 } else if beside { list_width + 1 } else { 0 }
+    let nerdy = s.shows_nerd()
+    let list_width = if nerdy && beside { inner - nerd_width - GUTTER.to_u16() } else { inner }
+    s.nerd_from = if !nerdy { 65535 } else if beside { list_width + 1 } else { 0 }
     s.mouse.width = width
     s.mouse.height = height
     s.mouse.measure = v.width_method
@@ -63,7 +64,7 @@ pub fn draw(mut s: Screen, mut v: tui.View<Msg>, now: u64) {
     v.col(tui.Box { width: .Fill, height: .Fill, padding: tui.Insets.x(1), background: c.paper }) { mut v =>
         header(s, c, mut v, inner)
         v.row(tui.Box { width: .Fill, height: .Fixed(rows.to_u16()), gap: GUTTER }) { mut v =>
-            if beside || !s.settings.nerd {
+            if beside || !nerdy {
                 v.col(tui.Box { width: .Fill, height: .Fill, clip: true }) { mut v =>
                     if s.egg is .Some(at) {
                         vampire(c, mut v, frame_since(at, now), list_width.to_u64(), rows)
@@ -77,7 +78,7 @@ pub fn draw(mut s: Screen, mut v: tui.View<Msg>, now: u64) {
                     }
                 }
             }
-            if s.settings.nerd {
+            if nerdy {
                 let wide = if beside { nerd_width } else { inner }
                 v.col(tui.Box { width: .Fixed(wide), height: .Fill, clip: true }) { mut v => nerd(mut s, c, mut v, wide.to_u64(), rows) }
             }
@@ -99,6 +100,8 @@ pub fn draw(mut s: Screen, mut v: tui.View<Msg>, now: u64) {
     }
     if s.mode is .Add || s.mode is .AddSource { add_box(s, c, mut v) }
     if s.mode is .Help { help_box(s, c, mut v) }
+    if s.mode is .Country { country_box(mut s, c, mut v, height.to_u64()) }
+    if s.mode is .Leave { leave_box(c, mut v) }
     selection(s, c, mut v)
 }
 
@@ -118,16 +121,22 @@ priv fn areas(s: Screen, d: Shape) -> Vec<Area> {
     let top: u64 = 2
     let bottom = top + d.rows
     // The empty columns before the stats belong to what is left of them.
-    let edge = 1 + d.list_width + (if s.settings.nerd { GUTTER.to_u64() } else { 0 })
+    let edge = 1 + d.list_width + (if s.shows_nerd() { GUTTER.to_u64() } else { 0 })
     let out: Vec<Area> = []
     if s.covered() {
         out.push(Area { left: 1, top, right: 1 + d.inner, bottom })
     } else {
-        if s.settings.nerd { out.push(Area { left: edge, top, right: 1 + d.inner, bottom }) }
+        if s.shows_nerd() { out.push(Area { left: edge, top, right: 1 + d.inner, bottom }) }
         if s.tab is .About {
-            let facts = std.num.min(1 + facts_width(d.list_width, d.rows), edge)
-            out.push(Area { left: 1, top, right: facts, bottom })
-            out.push(Area { left: facts, top, right: edge, bottom })
+            let p = about_plan(s, d.list_width, d.rows)
+            if p.grave is .Some(g) && g.below {
+                out.push(Area { left: 1, top, right: edge, bottom: top + p.above + p.lines })
+                out.push(Area { left: 1, top: top + p.above + p.lines, right: edge, bottom })
+            } else {
+                let facts = std.num.min(1 + p.facts, edge)
+                out.push(Area { left: 1, top, right: facts, bottom })
+                out.push(Area { left: facts, top, right: edge, bottom })
+            }
         } else {
             out.push(Area { left: 1, top, right: edge, bottom: bottom - d.log_rows })
             out.push(Area { left: 1, top: bottom - d.log_rows, right: edge, bottom })
@@ -142,36 +151,57 @@ priv fn areas(s: Screen, d: Shape) -> Vec<Area> {
     out
 }
 
+priv const TABS: [(Tab, str); 5] = [(.Stations, "Stations"), (.Favourites, "Favourites"), (.History, "History"), (.Settings, "Settings"), (.About, "About")]
+/// How wide the tabs are, with their numbers and the gaps between them.
+priv const TABS_WIDTH: u16 = 56
+
 priv fn header(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u16) {
     v.row(tui.Box { width: .Fill, height: .Fixed(1), gap: 2 }) { mut v =>
-        v.text(if width < 72 { "VAMP" } else { "VAMPLIFIER" }, painted(c, tui.TextOptions { foreground: c.blood, bold: true }))
-        tab(s, c, mut v, .Stations, "Stations")
-        tab(s, c, mut v, .Favourites, "Favourites")
-        tab(s, c, mut v, .History, "History")
-        tab(s, c, mut v, .Settings, "Settings")
-        tab(s, c, mut v, .About, "About")
-        let only = if width < 64 || s.filter is .All || !(s.tab is .Stations || s.tab is .Favourites) { "" } else { "only ${s.filter.label()}" }
-        line(c, mut v, only, tui.TextOptions { align: .End, foreground: c.soft })
-        if width >= 64 {
-            v.box_keyed("refresh", tui.Box { height: .Fixed(1) }) { mut v => v.text(if s.waiting > 0 { "Refreshing..." } else { "Refresh" }, painted(c, soft(c))) }
-            v.on_click(.Refresh)
+        // On a narrow terminal, first the name gets shorter. Then the button goes, the
+        // name, and at last the numbers.
+        let name = if width >= TABS_WIDTH + 27 { "VAMPLIFIER" } else if width >= TABS_WIDTH + 6 { "VAMP" } else { "" }
+        if !name.is_empty() { v.text(name, painted(c, tui.TextOptions { foreground: c.blood, bold: true })) }
+        for i in 0..TABS.len() { tab(s, c, mut v, TABS[i].0, TABS[i].1, if width >= TABS_WIDTH { "${i + 1} " } else { "" }) }
+        if width >= TABS_WIDTH + 21 {
+            v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
+                line(c, mut v, "")
+                v.box_keyed("refresh", tui.Box { height: .Fixed(1) }) { mut v => v.text(if s.waiting > 0 { "Refreshing..." } else { "Refresh" }, painted(c, soft(c))) }
+                v.on_click(.Refresh)
+            }
         }
     }
     let looking = s.mode is .Search
     let text = if looking { "/${s.search}_" } else if !s.search.is_empty() && !(s.tab is .Settings || s.tab is .About) { "/${s.search}  (Esc shows all)" } else { "" }
-    line(c, mut v, text, tui.TextOptions { bold: looking })
+    let only = only_text(s)
+    v.row(tui.Box { width: .Fill, height: .Fixed(1), gap: 2 }) { mut v =>
+        line(c, mut v, text, tui.TextOptions { bold: looking })
+        if !only.is_empty() { cell(c, mut v, only, only.len().to_u16(), soft(c)) }
+    }
 }
 
-priv fn tab(s: Screen, c: Ink, mut v: tui.View<Msg>, t: Tab, label: str) {
+/// What the filters leave over, such as "only 24-bit, NL", or "" without any.
+priv fn only_text(s: Screen) -> str {
+    if !(s.tab is .Stations || s.tab is .Favourites) { return "" }
+    let parts: Vec<str> = []
+    if !(s.filter is .All) { parts.push(s.filter.label()) }
+    if !s.country.is_empty() { parts.push(s.country.clone()) }
+    if parts.is_empty() { "" } else { "only ${std.text.join(parts, ", ")}" }
+}
+
+/// A tab, with the key that opens it in front.
+priv fn tab(s: Screen, c: Ink, mut v: tui.View<Msg>, t: Tab, label: str, number: str) {
     let here = s.tab == t
     v.box_keyed(label, tui.Box { height: .Fixed(1) }) { mut v =>
-        v.text(label, painted(c, tui.TextOptions { underline: here, foreground: if here { c.text } else { c.soft } }))
+        v.row(tui.Box { height: .Fixed(1) }) { mut v =>
+            if !number.is_empty() { v.text(number, painted(c, tui.TextOptions { foreground: c.blood })) }
+            v.text(label, painted(c, tui.TextOptions { underline: here, foreground: if here { c.text } else { c.soft } }))
+        }
     }
     v.on_click(.Show(t))
 }
 
 priv fn empty_text(s: Screen) -> str {
-    if !s.search.is_empty() || !(s.filter is .All) && !(s.tab is .History) { return "Nothing matches" }
+    if !s.search.is_empty() || !only_text(s).is_empty() { return "Nothing matches" }
     match s.tab {
         .Stations => if s.waiting > 0 {
             "Fetching stations..."
@@ -191,22 +221,23 @@ priv fn empty_text(s: Screen) -> str {
 /// How wide each column is. A column without room is 0, and the last one with
 /// room takes what is left.
 @derive(Copy)
-priv struct Columns { name: u16, quality: u16, genre: u16, source: u16 }
+priv struct Columns { name: u16, quality: u16, country: u16, genre: u16, source: u16 }
 
 priv const GAP: u64 = 2
 
-/// Divides `width` cells. `widest` is the longest name. Genres only get a column
-/// when a station has one.
-priv fn divide(width: u64, widest: u64, mixed: bool, genres: bool) -> Columns {
+/// Divides `width` cells. `widest` is the longest name. Genres and countries only get
+/// a column when a station has one.
+priv fn divide(width: u64, widest: u64, mixed: bool, genres: bool, countries: bool) -> Columns {
     let quality: u64 = 18
-    let source: u64 = if mixed && width >= 84 { 14 } else { 0 }
-    let after: u64 = if source > 0 { source + GAP } else { 0 }
+    let country: u64 = if countries && width >= 72 { 7 } else { 0 }
+    let source: u64 = if mixed && width >= 84 + country { 14 } else { 0 }
+    let after: u64 = (if country > 0 { country + GAP } else { 0 }) + (if source > 0 { source + GAP } else { 0 })
     // The mark, and a gap after each column.
     let before = MARK.to_u64() + GAP
     let rest = std.num.max(width, before + quality + GAP + after + 8) - before - quality - GAP - after
-    if width < 64 || !genres { return Columns { name: std.num.min(widest, rest).to_u16(), quality: quality.to_u16(), genre: 0, source: source.to_u16() } }
+    if width < 64 || !genres { return Columns { name: std.num.min(widest, rest).to_u16(), quality: quality.to_u16(), country: country.to_u16(), genre: 0, source: source.to_u16() } }
     let name = std.num.min(widest, rest - 18 - GAP)
-    Columns { name: name.to_u16(), quality: quality.to_u16(), genre: (rest - name - GAP).to_u16(), source: source.to_u16() }
+    Columns { name: name.to_u16(), quality: quality.to_u16(), country: country.to_u16(), genre: (rest - name - GAP).to_u16(), source: source.to_u16() }
 }
 
 /// Room for the mark before a name.
@@ -228,7 +259,7 @@ priv fn list(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, titled: bool) 
     let past = s.tab is .History
     let widest: u64 = 7
     for x in s.current { widest = std.num.max(widest, x.name.str_width()) }
-    let w = divide(width, widest, s.is_mixed(), s.current.any({ x => !s.genre(x).is_empty() }))
+    let w = divide(width, widest, s.is_mixed(), s.current.any({ x => !x.genre.is_empty() }), s.has_countries())
     // In the history: when, what and where.
     let where = (width / 4).to_u16()
     if titled {
@@ -242,6 +273,7 @@ priv fn list(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, titled: bool) 
                 cell(c, mut v, "", MARK)
                 cell(c, mut v, "Station", w.name, title)
                 cell(c, mut v, "Quality", w.quality, title)
+                if w.country > 0 { cell(c, mut v, "Country", w.country, title) }
                 if w.genre > 0 { cell(c, mut v, "Genre", w.genre, title) }
                 if w.source > 0 { cell(c, mut v, "Source", w.source, title) }
             }
@@ -270,7 +302,8 @@ priv fn list(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, titled: bool) 
                     cell(c, mut v, mark, MARK, tui.TextOptions { foreground: if here { c.on_blood } else if on { c.green } else { c.blood }, background, bold: true })
                     cell(c, mut v, x.name, w.name, if bad { faint } else { tui.TextOptions { bold: on, ..look } })
                     cell(c, mut v, if x.quality is .Some(q) { q.label() } else { "-" }, w.quality, faint)
-                    if w.genre > 0 { cell(c, mut v, s.genre(x), w.genre, faint) }
+                    if w.country > 0 { cell(c, mut v, x.country, w.country, faint) }
+                    if w.genre > 0 { cell(c, mut v, x.genre, w.genre, faint) }
                     if w.source > 0 { cell(c, mut v, if x.source.is_empty() { "Yours" } else { x.source.clone() }, w.source, faint) }
                 }
             }
@@ -349,7 +382,6 @@ priv fn option_text(s: Screen, choices: Vec<vamplifier.radio.Output>, o: Setting
         .Nerd => tick_box(s.settings.nerd, "Nerd stats"),
         .Log => tick_box(s.settings.log, "Live log below the stations"),
         .Fps => tick_box(s.settings.fps, "Frames per second, at the bottom right"),
-        .Check => tick_box(s.settings.check, "Ask stations for genre and encryption, once a week"),
     }
 }
 
@@ -380,7 +412,7 @@ priv fn playing_block(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64) {
     v.rich(painted(c, tui.TextOptions { width: .Fill })) { mut v =>
         let name = if s.station is .Some(x) { shorten(x.name, width) } else { "Nothing on" }
         v.span(vamplifier.radio.clean(name), tui.Style { foreground: c.text, background: c.paper, bold: true })
-        let genre = if s.station is .Some(x) { s.genre(x) } else { "" }
+        let genre = if s.station is .Some(x) { x.genre.clone() } else { "" }
         let used = name.str_width() + PIPE.str_width()
         if !genre.is_empty() && used + 5 <= width { ink(c, mut v, "$PIPE${shorten(vamplifier.radio.clean(genre), width - used)}", c.soft) }
     }
@@ -552,6 +584,8 @@ priv fn keys(s: Screen, width: u16) -> str {
         .Search => if s.backs == 0 { ["Enter to the results", "Esc leave the search"] } else { ["Backspace again to leave the search"] },
         .Add | .AddSource => ["Enter add", "Esc cancel"],
         .Help => ["Any key goes back"],
+        .Country => ["Enter choose", "Esc cancel", "up/down or a letter"],
+        .Leave => ["q again quits", "Any other key goes back"],
         .Browse => if s.covered() {
             ["n close the stats", "c copy", "up/down scroll", "Space pause", "+/- volume", "? help", "q quit"]
         } else if s.tab is .Settings {
@@ -562,11 +596,12 @@ priv fn keys(s: Screen, width: u16) -> str {
             ["? help", "Enter play the station", "Space pause", "+/- volume", "/ search", "q quit", "Esc stations", "n nerd stats", "g live log", "t sleep timer", "f favourite"]
         } else {
             // Those at the end go first when there is no room.
-            ["? help", "Enter play", "Space pause", "+/- volume", "/ search", "q quit", "f favourite", "n nerd stats", "g live log", "t sleep timer", "h quality filter", "o output", "r refresh", if s.settings.light { "l dark" } else { "l light" }]
+            ["? help", "Enter play", "Space pause", "+/- volume", "/ search", "q quit", "f favourite", "n nerd stats", "g live log", "t sleep timer", "h quality filter", if s.has_countries() { "w country" } else { "" }, "o output", "r refresh", if s.settings.light { "l dark" } else { "l light" }]
         },
     }
     let out = ""
     for k in list {
+        if k.is_empty() { continue }
         let next = if out.is_empty() { k.clone() } else { "$out$PIPE$k" }
         if next.str_width() + 2 > width.to_u64() { break }
         out = next
@@ -581,7 +616,7 @@ priv fn add_box(s: Screen, c: Ink, mut v: tui.View<Msg>) {
     }
 }
 
-priv const KEYS: [str; 20] = [
+priv const KEYS: [str; 21] = [
     "Enter     play the selected station (or click it)",
     "Space     pause, or play again",
     "+ and -   volume (left and right work too)",
@@ -590,6 +625,7 @@ priv const KEYS: [str; 20] = [
     "Esc       back to the stations",
     "/         search by name, genre, quality or source",
     "h         show only 24-bit, only above 48 kHz, or all",
+    "w         show only the stations from one country, or all",
     "r         refresh the list of stations",
     "o         choose the sound output",
     "n         nerd stats: numbers and graphs",
@@ -601,8 +637,47 @@ priv const KEYS: [str; 20] = [
     "g         live log below the stations: what goes wrong, as it happens",
     "c         copy About, the log and the nerd stats, if they are open",
     "Drag      select text with the mouse. Let go to copy it.",
-    "q         quit",
+    "q         quit, and once more if you are sure",
 ]
+
+/// The menu with countries: a line for all of them, and then one for each.
+priv fn country_box(mut s: Screen, c: Ink, mut v: tui.View<Msg>, height: u64) {
+    let list = s.countries()
+    let lines = list.len() + 1
+    // The title and the border take three rows, and the keys below it stay in sight.
+    s.country_rows = std.num.clamp(height - std.num.min(height, 7), 1, lines)
+    s.country_cursor.clamp(lines, s.country_rows)
+    let (first, end) = s.country_cursor.visible_bounds(lines, s.country_rows)
+    v.overlay("countries", tui.Overlay { width: .Fixed(32), border: .Rounded, border_color: c.blood, background: c.paper, padding: tui.Insets.xy(1, 0) }) { mut v =>
+        line(c, mut v, "Show stations from:", tui.TextOptions { bold: true })
+        for i in first..end {
+            let (code, count) = if i == 0 { ("All countries", s.current.len()) } else { list[i - 1].clone() }
+            let here = i == s.country_cursor.selected
+            let background = if here { c.blood } else { c.paper }
+            let look = tui.TextOptions { background, foreground: if here { c.on_blood } else { c.text } }
+            v.indexed(i) { mut v =>
+                v.row_keyed("country", tui.Box { width: .Fill, height: .Fixed(1), background }) { mut v =>
+                    line(c, mut v, " $code", look)
+                    cell(c, mut v, "$count ", 6, tui.TextOptions { align: .End, ..look })
+                }
+                v.on_click(.Country(i))
+            }
+        }
+    }
+}
+
+priv fn leave_box(c: Ink, mut v: tui.View<Msg>) {
+    v.overlay("leave", tui.Overlay { width: .Fixed(36), border: .Rounded, border_color: c.blood, background: c.paper, padding: tui.Insets.xy(1, 0) }) { mut v =>
+        line(c, mut v, "Are you sure you want to quit?", tui.TextOptions { bold: true })
+        line(c, mut v, "")
+        v.row(tui.Box { width: .Fill, height: .Fixed(1), gap: 2 }) { mut v =>
+            v.box_keyed("quit", tui.Box { height: .Fixed(1), background: c.blood }) { mut v => v.text(" q  Quit ", tui.TextOptions { foreground: c.on_blood, background: c.blood, bold: true }) }
+            v.on_click(.Quit)
+            v.box_keyed("stay", tui.Box { height: .Fixed(1) }) { mut v => v.text(" Esc  Stay ", painted(c, tui.TextOptions {})) }
+            v.on_click(.Stay)
+        }
+    }
+}
 
 /// The help is at most this wide.
 priv const HELP_WIDTH: u64 = 80

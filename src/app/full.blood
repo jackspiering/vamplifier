@@ -11,33 +11,27 @@ pub enum Job {
 /// What the screen leaves to tasks, so it never waits for the network.
 pub struct Errands {
     pub jobs: std.sync.Channel<Job>
-    /// Addresses of stations to ask about themselves.
-    pub checks: std.sync.Channel<str>
     /// A message here says that something starts to move.
     pub beats: std.sync.Channel<bool>
     /// Whether something still moves.
     pub lively: std.sync.Atomic<bool>
-    /// How many of them are left.
-    pub unchecked: std.sync.Atomic<u64>
     /// Set when the user leaves.
     pub over: std.sync.Atomic<bool>
 }
 
 pub fn Errands.new() -> Errands {
-    Errands { jobs: std.sync.Channel.new(0), checks: std.sync.Channel.new(0), beats: std.sync.Channel.new(0), lively: std.sync.Atomic.new(false), unchecked: std.sync.Atomic.new(0), over: std.sync.Atomic.new(false) }
+    Errands { jobs: std.sync.Channel.new(0), beats: std.sync.Channel.new(0), lively: std.sync.Atomic.new(false), over: std.sync.Atomic.new(false) }
 }
 
 /// Lets the tasks end.
 pub fn Errands.close(e: Errands) {
     e.over.store(true, .Release)
     std.sync.Channel.close(e.jobs)
-    std.sync.Channel.close(e.checks)
     std.sync.Channel.close(e.beats)
 }
 
 pub fn Errands.release(move e: Errands) {
     std.sync.Channel.release(e.jobs)
-    std.sync.Channel.release(e.checks)
     std.sync.Channel.release(e.beats)
 }
 
@@ -93,21 +87,6 @@ priv fn pace(s: Screen, e: Errands) {
     if now { let _ = e.beats.send(true) }
 }
 
-/// How many tasks ask stations at the same time.
-pub const CHECKERS: u64 = 8
-
-/// Asks stations what they play, and which encryption they need. Runs in several
-/// tasks.
-pub fn run_checks(e: Errands, desk: Desk)
-    needs { std.sys.Clock, std.sys.Net, std.sys.Poll, http.Tls, http.HostLookup, terminal.TermWakeSys } {
-    loop {
-        let .Ok(url) = (try e.checks.recv()) else { return }
-        if e.over.load(.Acquire) { return }
-        if vamplifier.radio.ask(url) is .Some(answer) { desk.post(.Checked(url, answer)) }
-        if e.unchecked.fetch_sub(1, .AcqRel) == 1 { desk.post(.ChecksDone) }
-    }
-}
-
 priv fn clocks(list: Vec<Played>) -> Vec<str> needs { std.sys.Clock } {
     let out: Vec<str> = []
     for p in list { out.push(local_time(p.at, "%d %b %H:%M")) }
@@ -141,10 +120,6 @@ priv fn load(shelf: Shelf) -> Screen needs { std.sys.Fs, std.sys.Clock } {
     for source in sources { playlists.push(Playlist { url: source.url.clone(), stations: shelf.playlist(source) }) }
     let s = Screen.new(settings, sources, own, playlists, favourites)
     s.clock = std.sys.Clock.now()
-    let checks = shelf.checks(unix_now())
-    s.checks_at = checks.at
-    s.checks = checks.servers
-    s.genres = shelf.genres()
     let times = clocks(history)
     s.set_history(history, times)
     if !notice.is_empty() { s.tell(notice) }
@@ -176,16 +151,7 @@ priv fn perform_one(mut s: Screen, shelf: Shelf, desk: Desk, errands: Errands, a
         .Output(id) => desk.order(.Output(id.clone())),
         .Outputs => desk.order(.Outputs),
         .Look(what) => { let _ = errands.jobs.send(.Look(what.clone())) }
-        .KeepGenres => shelf.keep_genres(s.genres)?,
         .Fetch(sources) => for x in sources { let _ = errands.jobs.send(.List(x.clone())) },
-        .Check(urls) => {
-            let _ = errands.unchecked.fetch_add(urls.len(), .AcqRel)
-            for x in urls { let _ = errands.checks.send(x.clone()) }
-        }
-        .KeepChecks => {
-            if s.checks_at == 0 { s.checks_at = unix_now() }
-            shelf.keep_checks(Checks { version: VERSION, at: s.checks_at, servers: s.checks.clone() })?
-        }
         .SaveSettings | .Quit => shelf.save_settings(s.settings)?,
         .AddSource(x) => s.set_sources(shelf.add_source(x)?),
         .RemoveSource(url) => s.set_sources(shelf.remove_source(url)?),

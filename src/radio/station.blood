@@ -14,6 +14,10 @@ pub struct Station {
     pub own: bool = false
     /// The name of the playlist it came from. Empty when the user added it.
     pub source: str = ""
+    /// What the playlist says that it plays, such as "Rock, Pop". May be empty.
+    pub genre: str = ""
+    /// Where the playlist says that it is from: two capitals, or empty.
+    pub country: str = ""
 }
 
 /// Such as "24-bit / 44.1 kHz".
@@ -105,15 +109,59 @@ pub fn read_quality(label: str) -> Option<Quality> {
     .Some(Quality { bits: bits.to_u8(), rate: rate.to_u32() })
 }
 
+/// Splits what follows "#EXTINF:" at the comma before the name. The details in front
+/// of it look like `tvg-country="NL"`, and may have commas between their quotes.
+priv fn split_details(line: str) -> (str, str) {
+    let b = std.bytes.of_str(line)
+    let quoted = false
+    for i in 0..b.len() {
+        if b[i] == '"' { quoted = !quoted }
+        if b[i] == ',' && !quoted { return (line[..i].clone(), line[i + 1..].clone()) }
+    }
+    // A quote that never ends.
+    cut(line, ",") ?? (line.clone(), "")
+}
+
+/// The value of the first of these names that the details have, or "".
+priv fn detail(details: str, names: [str]) -> str {
+    for name in names {
+        let .Some((_, rest)) = cut(" $details", " $name=\"") else { continue }
+        if cut(rest, "\"") is .Some((value, _)) && !value.trim().is_empty() { return value.trim() }
+    }
+    ""
+}
+
+/// Reads "Rock;Pop" as "Rock, Pop".
+priv fn read_genre(text: str) -> str {
+    let out: Vec<str> = []
+    for x in text.replace(";", ",").split(",") {
+        let one = x.trim()
+        if !one.is_empty() && !out.contains(one) { out.push(one) }
+    }
+    std.text.join(out, ", ")
+}
+
+/// Such as "NL". Anything but two letters counts as unknown.
+priv fn read_country(text: str) -> str {
+    let code = text.upper()
+    let b = std.bytes.of_str(code)
+    if b.len() == 2 && b[0] >= 'A' && b[0] <= 'Z' && b[1] >= 'A' && b[1] <= 'Z' { code } else { "" }
+}
+
 /// Reads a playlist. Lines it can't use are skipped, and an address counts once.
 pub fn parse_m3u(text: str) -> Vec<Station> {
     let out: Vec<Station> = []
     let name = ""
     let quality: Option<Quality> = .None
+    let genre = ""
+    let country = ""
     for raw in text.split("\n") {
         let line = clean(raw)
         if line.starts_with("#EXTINF:") {
-            let title = if cut(line, ",") is .Some((_, t)) { t.clone() } else { "" }
+            let (details, title) = split_details(line[8..].clone())
+            // The names that players for television use, and the plain ones.
+            genre = read_genre(detail(details, ["group-title", "genre"]))
+            country = read_country(detail(details, ["tvg-country", "country"]))
             quality = .None
             name = title.trim()
             // BitDial puts the quality at the end: "Name [FLAC 24-bit / 48 kHz]".
@@ -129,10 +177,12 @@ pub fn parse_m3u(text: str) -> Vec<Station> {
         let known = out.any { s => s.url == line }
         if !known {
             let shown = if name.is_empty() { line.clone() } else { name.clone() }
-            out.push(Station { name: shown, url: line, quality })
+            out.push(Station { name: shown, url: line, quality, genre, country })
         }
         name = ""
         quality = .None
+        genre = ""
+        country = ""
     }
     out
 }

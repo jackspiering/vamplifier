@@ -6,7 +6,7 @@ pub fn Screen.fetch_all(mut s: Screen) -> Vec<Act> {
     let on = s.sources.filter { x => x.on }
     s.waiting += on.len()
     s.silent.clear()
-    if on.is_empty() { s.check_servers(false) } else { [.Fetch(on)] }
+    if on.is_empty() { [] } else { [.Fetch(on)] }
 }
 
 /// The user wants to refresh. The outcome becomes a notice.
@@ -65,11 +65,8 @@ pub fn Screen.hear_source(mut s: Screen, url: str, r: Result<str, str>, now: i64
         }
     }
     if s.waiting > 0 { return acts }
-    let asked = s.before.is_some()
     if !fresh { s.sum_up() }
     s.before = .None
-    if asked { s.checks_at = 0 }
-    for a in move s.check_servers(asked) { acts.push(a) }
     acts
 }
 
@@ -86,18 +83,4 @@ priv fn Screen.sum_up(mut s: Screen) {
     let gone = before.filter({ x => !now.contains(x) }).len()
     let change = if added + gone == 0 { "nothing changed" } else { "$added new, $gone gone" }
     s.tell("Refreshed: ${count_text(now.len())}, $change.")
-}
-
-/// Asks stations what they play, and which encryption they need. `again` also asks
-/// those whose server we know already.
-pub fn Screen.check_servers(s: Screen, again: bool) -> Vec<Act> {
-    if !s.settings.check { return [] }
-    let all: Vec<str> = []
-    for x in s.own { all.push(x.url.clone()) }
-    for x in s.listed { all.push(x.url.clone()) }
-    let urls: Vec<str> = []
-    for url in all {
-        if !urls.contains(url) && (again || !s.checks.contains(vamplifier.radio.server_part(url))) { urls.push(url.clone()) }
-    }
-    if urls.is_empty() { [] } else { [.Check(urls)] }
 }

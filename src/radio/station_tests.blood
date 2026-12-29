@@ -16,6 +16,26 @@ test "copes with other people's playlists" {
     assert got[2].name == "http://c.example/"
 }
 
+test "genres and countries, for playlists that have them" {
+    for (details, genre, country) in [
+        (" tvg-country=\"NL\" group-title=\"Pop;Rock\"", "Pop, Rock", "NL"),
+        (" genre=\"Rock, Pop ; Rock\" country=\"nl\"", "Rock, Pop", "NL"),
+        (" group-title=\"\" genre=\"R&B\"", "R&B", ""),
+        (" tvg-country=\"Netherlands\" tvg-id=\"1\"", "", ""),
+        (" tvg-country=\"4!\" x-genre=\"No\"", "", ""),
+        ("", "", ""),
+        // A quote that never ends.
+        (" group-title=\"Pop", "", ""),
+    ] {
+        let s = parse_m3u("#EXTINF:-1$details,Rock, Pop [FLAC 16-bit / 48 kHz]\nhttp://a.example/\n")[0].clone()
+        std.test.assert_eq(details, (s.name.clone(), s.genre.clone(), s.country.clone()), ("Rock, Pop", genre.clone(), country.clone()))
+        assert s.quality == .Some(Quality { bits: 16, rate: 48000 })
+    }
+    // They are about one station, and not about the next.
+    let two = parse_m3u("#EXTINF:-1 tvg-country=\"NL\" genre=\"Pop\",One\nhttp://a.example/\nhttp://b.example/\n")
+    assert two[1].genre.is_empty() && two[1].country.is_empty()
+}
+
 test "an empty or unrelated file has no stations" {
     assert parse_m3u("").is_empty()
     assert parse_m3u("<html><body>Not found</body></html>").is_empty()
@@ -35,9 +55,9 @@ test "labels" {
 }
 
 test "search folds accents and case, and wants every word" {
-    let s = Station { name: "Radio Fréquence Näive", url: "", source: "BitDial", quality: .Some(Quality { bits: 24, rate: 96000 }) }
-    for yes in ["frequence", "FRÉQ naive", "96khz", "96 kHz", "24-bit", "24bit radio", "bitdial", "frequence rock", ""] { std.test.assert_eq(yes, s.found_by(yes, "Pop, Rock"), true) }
-    for no in ["frequence 16-bit", "mausoleum"] { std.test.assert_eq(no, s.found_by(no, "Pop, Rock"), false) }
+    let s = Station { name: "Radio Fréquence Näive", url: "", source: "BitDial", quality: .Some(Quality { bits: 24, rate: 96000 }), genre: "Pop, Rock", country: "DE" }
+    for yes in ["frequence", "FRÉQ naive", "96khz", "96 kHz", "24-bit", "24bit radio", "bitdial", "frequence rock", ""] { std.test.assert_eq(yes, s.found_by(yes), true) }
+    for no in ["frequence 16-bit", "mausoleum", "de"] { std.test.assert_eq(no, s.found_by(no), false) }
     // `vamp play bitdial` is about names only.
     assert s.matches("frequence") && !s.matches("bitdial")
 }
@@ -61,10 +81,4 @@ test "an output runs at the station's rate, or the closest that costs the least"
     assert best_rate(44100, [48000]) == .Some(48000)
     assert best_rate(48000, [8000, 16000, 44100]) == .Some(44100)
     assert best_rate(44100, []) == .None
-}
-
-test "the server in an address" {
-    assert server_part("https://Example.org:8443/a/b?c") == "https://example.org:8443/"
-    assert server_part("https://example.org") == "https://example.org/"
-    assert server_part("http://example.org:8000/a") == "http://example.org:8000/"
 }

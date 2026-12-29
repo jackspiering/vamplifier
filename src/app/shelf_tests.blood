@@ -153,21 +153,6 @@ test "two that are open at once don't undo each other's sources" {
     }
 }
 
-test "checks of servers count for a week, and for one version" {
-    provide { std.sys.MemFs } {
-        let s = shelf("/home")
-        let then: i64 = 1_798_000_000
-        let servers = Map.new<str, bool>()
-        let _ = servers.insert("https://a/", true)
-        s.keep_checks(Checks { version: VERSION, at: then, servers: servers.clone() })?
-        assert s.checks(then + 60).servers.get("https://a/")?
-        assert s.checks(then + 60).at == then
-        assert !s.checks(then + 8 * 24 * 3600).servers.contains("https://a/")
-        s.keep_checks(Checks { version: "0.1", at: then, servers })?
-        assert !s.checks(then + 60).servers.contains("https://a/")
-    }
-}
-
 test "the standard folders" {
     if std.os.target() is .MacOs { return }
     provide { std.sys.Env.Test } {

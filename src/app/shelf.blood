@@ -23,8 +23,6 @@ pub struct Settings {
     pub log: bool = false
     /// Whether to show the frames per second.
     pub fps: bool = false
-    /// Whether to ask stations what they play, and which encryption they need.
-    pub check: bool = true
     /// The output to play on. Empty follows the system's own choice.
     pub output: str = ""
     /// What that output is called, for when it isn't there.
@@ -34,18 +32,6 @@ pub struct Settings {
 /// Until version 0.13, the sources were among the settings.
 @derive(std.Json)
 priv struct OldSettings { sources: Vec<vamplifier.radio.Source> = [vamplifier.radio.bitdial()] }
-
-/// Which servers need encryption that Blood lacks, by address. True means they do.
-@derive(std.Json)
-pub struct Checks {
-    /// Another version may bring another Blood, so its results don't count.
-    pub version: str
-    pub at: i64
-    pub servers: Map<str, bool>
-}
-
-/// After this long, ask the stations again.
-priv const CHECKS_LAST_S: i64 = 7 * 24 * 60 * 60
 
 @derive(Eq, Show, std.Json)
 pub struct Played {
@@ -207,37 +193,6 @@ pub fn Shelf.playlist(s: Shelf, source: vamplifier.radio.Source) -> Vec<vamplifi
 /// Keeps a playlist. The caller has checked that it holds stations.
 pub fn Shelf.keep_playlist(s: Shelf, url: str, text: str) needs { std.sys.Fs } fails { ShelfError } {
     put(s.cache_dir, playlist_file(url), std.bytes.of_str(text))?
-}
-
-// ---- Servers out of reach ----
-
-/// The checks that still count. Losing them is no problem: they are done again.
-pub fn Shelf.checks(s: Shelf, now: i64) -> Checks needs { std.sys.Fs } {
-    let fresh = Checks { version: VERSION, at: now, servers: Map.new<str, bool>() }
-    let r = try std.sys.Fs.read_regular_bounded("${s.cache_dir}/checks.json", LARGEST_FILE)
-    let .Ok(b) = r else { return fresh }
-    let old = try std.json.decode<Checks>(std.text.from_utf8_lossy(b))
-    match move old {
-        .Ok(c) => if c.version == VERSION && now >= c.at && now - c.at < CHECKS_LAST_S { c } else { fresh },
-        .Err(_) => fresh,
-    }
-}
-
-pub fn Shelf.keep_checks(s: Shelf, checks: Checks) needs { std.sys.Fs } fails { ShelfError } {
-    write(s.cache_dir, "checks.json", checks)?
-}
-
-// ---- Genres ----
-
-/// What stations said that they play, by address. Losing it is no problem either.
-pub fn Shelf.genres(s: Shelf) -> Map<str, str> needs { std.sys.Fs } {
-    let r = try std.sys.Fs.read_regular_bounded("${s.cache_dir}/genres.json", LARGEST_FILE)
-    let .Ok(b) = r else { return Map.new<str, str>() }
-    (try std.json.decode<Map<str, str>>(std.text.from_utf8_lossy(b))).ok() ?? Map.new<str, str>()
-}
-
-pub fn Shelf.keep_genres(s: Shelf, genres: Map<str, str>) needs { std.sys.Fs } fails { ShelfError } {
-    write(s.cache_dir, "genres.json", genres)?
 }
 
 // ---- Files ----
