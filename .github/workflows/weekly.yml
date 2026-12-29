@@ -1,5 +1,6 @@
-# Once a week: does the latest release still play real stations, and does Vamplifier
-# work with the newest Blood? Opens an issue if not.
+# Once a week: does the latest release still play real stations, does its memory stay
+# the same for an hour, and does Vamplifier work with the newest Blood? Opens an issue
+# if not.
 name: Weekly
 
 on:
@@ -66,6 +67,35 @@ jobs:
           brew install jackspiering/tap/vamplifier
           test/stations.sh "$(brew --prefix)/bin/vamp"
 
+  hour:
+    name: Play for an hour (${{ matrix.name }})
+    needs: find
+    if: needs.find.outputs.release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-24.04, container: "debian:13", file: linux-x86_64 }
+          - { name: macOS, os: macos-15, container: "", file: macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          apt-get -qq update
+          apt-get -qq install -y --no-install-recommends ca-certificates curl pipewire wireplumber pipewire-pulse pulseaudio-utils python3 > /dev/null
+      - run: curl -fsSL --retry 3 "https://github.com/$GH_REPO/releases/latest/download/vamplifier-$FILE.tar.gz" | tar -xz
+        env:
+          FILE: ${{ matrix.file }}
+      - if: runner.os == 'Linux'
+        run: test/linux-usage.sh vamplifier/vamp 25 25 60
+      - if: runner.os == 'macOS'
+        run: python3 test/usage.py vamplifier/vamp 25 50 60
+
   newest-blood:
     name: Try Blood ${{ needs.find.outputs.blood }} (${{ matrix.name }})
     needs: find
@@ -97,7 +127,7 @@ jobs:
 
   tell:
     name: Open an issue
-    needs: [find, linux-stations, mac-stations, newest-blood]
+    needs: [find, linux-stations, mac-stations, hour, newest-blood]
     if: failure()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -116,6 +146,13 @@ jobs:
         env:
           LINUX: ${{ needs.linux-stations.result }}
           MAC: ${{ needs.mac-stations.result }}
+      - name: It uses too much
+        if: needs.hour.result == 'failure'
+        run: |
+          title="Vamplifier uses too much memory or processor when it plays for an hour"
+          text="See [the run]($RUN)."
+          issue=$(gh issue list --state open --json number,title --jq "map(select(.title == \"$title\"))[0].number // empty")
+          if [ -n "$issue" ]; then gh issue comment "$issue" --body "$text"; else gh issue create --title "$title" --body "$text"; fi
       - name: The newest Blood needs changes
         if: needs.newest-blood.result == 'failure'
         run: |

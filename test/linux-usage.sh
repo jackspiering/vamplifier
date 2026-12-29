@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs usage.py with a private PipeWire.
 #
-# usage: linux-usage.sh VAMP MOST_CPU MOST_MB
+# usage: linux-usage.sh VAMP MOST_CPU MOST_MB [MINUTES]
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 dir=$(mktemp -d /tmp/vamp.XXXXXX)

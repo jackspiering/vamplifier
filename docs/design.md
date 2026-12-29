@@ -114,7 +114,7 @@ When something goes wrong:
 
 Only the last step can write to the tap, with a key that works for nothing else and that GitHub only gives out after the approval.
 
-Once a week, a workflow plays some real stations with the latest version, and tries the newest Blood. It opens an issue when that fails, but only one for each version of Blood.
+Once a week, a workflow plays some real stations with the latest version, plays a test station for an hour to see whether the memory grows, and tries the newest Blood. It opens an issue when that fails, but only one for each version of Blood.
 
 ## What we know about the stations
 
