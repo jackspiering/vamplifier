@@ -22,7 +22,7 @@ It is written in [Blood](https://github.com/anomalyco/blood), a new programming 
 
 | | You need |
 |---|---|
-| **macOS** | A Mac with Apple Silicon, and macOS 15 or newer |
+| **macOS** | A Mac with Apple Silicon, and macOS 26 or newer |
 | **Linux** | x86-64 or ARM (64-bit), PipeWire with `pipewire-pulse`, and glibc 2.34 or newer. Debian 12, Ubuntu 22.04, Fedora 35 and everything after them have that glibc. |
 
 ### With Homebrew

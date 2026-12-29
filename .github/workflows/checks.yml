@@ -162,8 +162,7 @@ jobs:
           test/brew.sh "$(release/version.sh)" "file://$PWD/downloads" downloads/SHA256SUMS
 
   # One job for everything, because Macs are scarce: waiting for one can take longer
-  # than the work. GitHub has more of them with macOS 26 than with macOS 15, the oldest
-  # we support. So nothing here runs on macOS 15.
+  # than the work. This is the oldest macOS we support.
   mac:
     name: macOS
     needs: changes
@@ -192,8 +191,6 @@ jobs:
           tar -xzf out/vamplifier-macos-arm64.tar.gz
         env:
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: It is still made for macOS 15 and newer
-        run: vtool -show-build vamplifier/vamplifier | tee /dev/stderr | grep -qE 'minos 15\.0( |$)'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: download-macos-26
