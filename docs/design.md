@@ -176,12 +176,13 @@ Raising the version number on `main` starts a release. The number is in `package
 2. **Pre-release:** GitHub publishes exactly those files, with checksums. From then on nobody can change them, and the version number can't be used again.
 3. **Install from the internet,** with and without Homebrew, on every system.
 4. **Approval:** the run waits until the author has tried it and presses *Approve*. The run's page has the command to try it.
-5. **Release:** the pre-release becomes the latest version, and the [tap](https://github.com/jackspiering/homebrew-tap) gets the new formula. Nothing is built again.
+5. **Release:** the pre-release becomes the latest version, and the [tap](https://github.com/jackspiering/homebrew-tap) gets the new formula. Nothing is built again. A Linux computer then installs it like everyone else. On a Mac, the weekly run does that.
 
 When something goes wrong:
 
 - **Nothing starts after a merge:** GitHub skips a commit if its message says "skip ci" between square brackets, and a merge can contain the messages of all its commits. Choose *Run workflow* on the Release workflow's page. It continues where the version is, and does nothing if that version is already out.
-- **Before the pre-release exists:** fix it on `main`, or choose *Re-run failed jobs* if it was only GitHub or the network. GitHub sometimes has no Mac free for 15 minutes, and then gives up. The release then stops, and goes on from there when you re-run it.
+- **GitHub has no Mac:** it gives up after about 15 minutes, and the release stops. The Retry workflow then goes on from there, up to ten tries in total. After that, choose *Re-run failed jobs*. To stop it earlier, cancel the run.
+- **Before the pre-release exists:** fix it on `main`, or choose *Re-run failed jobs* if it was only GitHub or the network.
 - **After that:** reject it, and fix it in a new version. A pre-release that nobody approves does no harm.
 - **After the release:** raise the version number for a fix. If that takes long, put the previous formula back in the tap, for people who don't have Vamplifier yet. That doesn't help those who upgraded already. They need the new version.
 

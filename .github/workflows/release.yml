@@ -157,25 +157,19 @@ jobs:
           TAP_KEY: ${{ secrets.TAP_KEY }}
 
   done:
-    name: Install it like everyone else (${{ matrix.name }})
+    name: Install it like everyone else
     needs: [version, approve]
     if: ${{ !cancelled() && needs.approve.result == 'success' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: Linux, os: ubuntu-24.04 }
-          - { name: macOS, os: macos-26 }
-    runs-on: ${{ matrix.os }}
+    # Not on a Mac, because those are scarce. The weekly run installs it there.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
       - name: As the README says
         run: |
-          if [ -d /home/linuxbrew ]; then PATH=/home/linuxbrew/.linuxbrew/bin:$PATH; fi
+          PATH=/home/linuxbrew/.linuxbrew/bin:$PATH
           brew install jackspiering/tap/vamplifier
           "$(brew --prefix)/bin/vamp" version | grep -F "Vamplifier $VERSION "
-          file=vamplifier-$(uname -sm | sed "s/Darwin /macos-/; s/Linux /linux-/").tar.gz
-          curl -fL "https://github.com/$GH_REPO/releases/latest/download/$file" | tar -xz
+          curl -fL "https://github.com/$GH_REPO/releases/latest/download/vamplifier-linux-x86_64.tar.gz" | tar -xz
           vamplifier/vamp version | grep -F "Vamplifier $VERSION "
