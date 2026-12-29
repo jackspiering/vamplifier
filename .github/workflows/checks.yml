@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  linux:
     name: Build (${{ matrix.name }})
     strategy:
       fail-fast: false
@@ -25,7 +25,6 @@ jobs:
         include:
           - { name: Linux x86-64, os: ubuntu-24.04 }
           - { name: Linux ARM, os: ubuntu-24.04-arm }
-          - { name: macOS, os: macos-15 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -51,9 +50,9 @@ jobs:
           path: out/*.tar.gz
           retention-days: 14
 
-  linux-sound:
+  sound:
     name: Sound (${{ matrix.name }})
-    needs: build
+    needs: linux
     strategy:
       fail-fast: false
       matrix:
@@ -88,11 +87,58 @@ jobs:
       - name: Measure processor and memory
         run: test/linux-usage.sh vamplifier/vamp 25 25
 
-  mac-sound:
-    name: Sound (macOS)
-    needs: build
-    runs-on: macos-15
+  old-linux:
+    name: Start on older Linux systems (${{ matrix.name }})
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: x86-64, os: ubuntu-24.04 }
+          - { name: ARM, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: download-${{ matrix.os }}
+      - run: test/old-linux.sh "$(release/version.sh)" vamplifier-linux-*.tar.gz
+
+  homebrew:
+    name: Homebrew (${{ matrix.name }})
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux x86-64, os: ubuntu-24.04 }
+          - { name: Linux ARM, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: download-${{ matrix.os }}
+          path: downloads
+      - name: Install it with a formula like the real one
+        run: |
+          PATH=/home/linuxbrew/.linuxbrew/bin:$PATH
+          (cd downloads && shasum -a 256 vamplifier-*.tar.gz > SHA256SUMS)
+          test/brew.sh "$(release/version.sh)" "file://$PWD/downloads" downloads/SHA256SUMS
+
+  # One job for everything, because Macs are scarce: waiting for one can take longer
+  # than the work. This is the oldest macOS we support. The release is also tried on
+  # the newest.
+  mac:
+    name: macOS
+    runs-on: macos-15
+    timeout-minutes: 30
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
@@ -100,12 +146,32 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Install Blood
+        run: release/install-blood.sh >> "$GITHUB_PATH"
+      - name: Test
+        run: |
+          blood --version
+          blood pkg fetch
+          blood check
+          blood test
+      - name: Build
+        id: build
+        run: |
+          release/build.sh "$COMMIT" out
+          tar -xzf out/vamplifier-macos-arm64.tar.gz
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: download-macos-15
+          path: out/*.tar.gz
+          retention-days: 14
+      - name: Install it with Homebrew, with a formula like the real one
+        run: |
+          (cd out && shasum -a 256 vamplifier-*.tar.gz > SHA256SUMS)
+          test/brew.sh "$(release/version.sh)" "file://$PWD/out" out/SHA256SUMS
       - name: Set up a virtual output
         run: |
-          tar -xzf vamplifier-macos-arm64.tar.gz
           clang -O2 -Wall -Wextra -framework CoreAudio -framework CoreFoundation test/mac-audio.c -o mac-audio
           sudo mdutil -a -i off > /dev/null # indexing files only makes the computer busier
           brew install --quiet blackhole-2ch
@@ -127,55 +193,8 @@ jobs:
           OUTPUT="BlackHole 2ch" t 44100 16 8 48000
           exit "${failed-0}"
       - name: Measure processor and memory
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 test/usage.py vamplifier/vamp 40 50
-
-  old-linux:
-    name: Start on older Linux systems (${{ matrix.name }})
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: x86-64, os: ubuntu-24.04 }
-          - { name: ARM, os: ubuntu-24.04-arm }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: download-${{ matrix.os }}
-      - run: test/old-linux.sh "$(release/version.sh)" vamplifier-linux-*.tar.gz
-
-  homebrew:
-    name: Homebrew (${{ matrix.name }})
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: Linux x86-64, os: ubuntu-24.04 }
-          - { name: Linux ARM, os: ubuntu-24.04-arm }
-          - { name: macOS, os: macos-15 }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: download-*
-          path: downloads
-          merge-multiple: true
-      - name: Install it with a formula like the real one
-        run: |
-          if [ -d /home/linuxbrew ]; then PATH=/home/linuxbrew/.linuxbrew/bin:$PATH; fi
-          (cd downloads && shasum -a 256 vamplifier-*.tar.gz | tee SHA256SUMS)
-          test/brew.sh "$(release/version.sh)" "file://$PWD/downloads" downloads/SHA256SUMS
 
   scripts:
     name: Scripts
@@ -190,7 +209,7 @@ jobs:
   all:
     name: All checks
     if: always()
-    needs: [build, linux-sound, mac-sound, old-linux, homebrew, scripts]
+    needs: [linux, sound, old-linux, homebrew, mac, scripts]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

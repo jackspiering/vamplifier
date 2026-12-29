@@ -3,7 +3,8 @@
 #
 # usage: brew.sh VERSION BASE_URL SHA256SUMS
 #
-# BASE_URL is where the downloads are, and can start with file://.
+# BASE_URL is where the downloads are, and can start with file://. SHA256SUMS may lack
+# the ones for other systems.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 tap=vamplifier/try
@@ -11,7 +12,12 @@ export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALY
 brew --version
 trap 'brew uninstall --force vamplifier >/dev/null 2>&1; brew untap --force $tap >/dev/null 2>&1' EXIT
 brew tap-new --no-git $tap > /dev/null
-"$here/../release/formula.sh" "$1" "$2" "$3" > "$(brew --repository $tap)/Formula/vamplifier.rb"
+sums=$(mktemp)
+cp "$3" "$sums"
+for system in macos-arm64 linux-aarch64 linux-x86_64; do
+  grep -q "vamplifier-$system.tar.gz" "$sums" || printf '%064d  vamplifier-%s.tar.gz\n' 0 $system >> "$sums"
+done
+"$here/../release/formula.sh" "$1" "$2" "$sums" > "$(brew --repository $tap)/Formula/vamplifier.rb"
 brew style $tap/vamplifier
 brew install --formula $tap/vamplifier
 brew test $tap/vamplifier

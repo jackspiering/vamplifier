@@ -108,7 +108,7 @@ Raising the version number on `main` starts a release. The number is in `package
 
 When something goes wrong:
 
-- **Before the pre-release exists:** fix it on `main`, or choose *Re-run failed jobs* if it was only GitHub or the network.
+- **Before the pre-release exists:** fix it on `main`, or choose *Re-run failed jobs* if it was only GitHub or the network. GitHub sometimes has no Mac free for 15 minutes, and then gives up.
 - **After that:** reject it, and fix it in a new version. A pre-release that nobody approves does no harm.
 - **After the release:** raise the version number for a fix. If that takes long, put the previous formula back in the tap, for people who don't have Vamplifier yet. That doesn't help those who upgraded already. They need the new version.
 
