@@ -1,5 +1,11 @@
 # What changed
 
+## 0.15.0
+
+- Clear your history: press `d` in the History tab. It asks first if you are sure. Your favourites, stations and settings stay
+- `d` in the History tab no longer removes a station that you added. It still does in the other lists
+- About: the place of the file with your favourites
+
 ## 0.14.0
 
 This version is for trying everything on real devices, before 1.0.

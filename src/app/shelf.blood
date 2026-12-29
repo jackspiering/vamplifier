@@ -120,8 +120,12 @@ pub fn Shelf.switch_source(s: Shelf, url: str, on: bool) -> Vec<vamplifier.radio
 
 // ---- Stations ----
 
+priv const FAVOURITES: str = "favourites.json"
+
+pub fn Shelf.favourites_path(s: Shelf) -> str { "${s.data_dir}/$FAVOURITES" }
+
 pub fn Shelf.favourites(s: Shelf) -> Vec<vamplifier.radio.Station> needs { std.sys.Fs } fails { ShelfError } {
-    read<Vec<vamplifier.radio.Station>>("${s.data_dir}/favourites.json")? ?? []
+    read<Vec<vamplifier.radio.Station>>(s.favourites_path())? ?? []
 }
 
 /// Adds a favourite, or removes it when it is one already. Returns the new list.
@@ -130,7 +134,7 @@ pub fn Shelf.toggle_favourite(s: Shelf, station: vamplifier.radio.Station) -> Ve
     let had = list.len()
     let rest = list.filter { x => x.url != station.url }
     if rest.len() == had { rest.push(station.clone()) }
-    write(s.data_dir, "favourites.json", rest)?
+    write(s.data_dir, FAVOURITES, rest)?
     rest
 }
 
@@ -172,6 +176,12 @@ pub fn Shelf.remember(s: Shelf, move p: Played) -> Vec<Played> needs { std.sys.F
     if list.len() > LONGEST_HISTORY { list = list.view_of()[list.len() - LONGEST_HISTORY..].to_vec() }
     write(s.data_dir, "history.json", list)?
     list
+}
+
+/// Forgets every track.
+pub fn Shelf.clear_history(s: Shelf) needs { std.sys.Fs } fails { ShelfError } {
+    let none: Vec<Played> = []
+    write(s.data_dir, "history.json", none)?
 }
 
 // ---- Playlists ----

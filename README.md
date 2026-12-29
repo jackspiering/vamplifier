@@ -217,7 +217,7 @@ Type `vamp` to open the player, choose a station with the arrow keys and press <
 | <kbd>h</kbd> | Show only 24-bit, only above 48 kHz, or all |
 | <kbd>w</kbd> | Show only the stations from one country, or all |
 | <kbd>a</kbd> | Add a stream or a playlist |
-| <kbd>d</kbd> | Remove a station you added |
+| <kbd>d</kbd> | Remove a station you added, or a source in Settings. In the history, it removes all tracks, after asking if you are sure. |
 | <kbd>t</kbd> | Sleep timer: 15, 30 or 60 minutes, or off |
 | <kbd>o</kbd> | Choose the sound output |
 | <kbd>r</kbd> | Fetch the stations again |

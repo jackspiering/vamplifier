@@ -163,6 +163,11 @@ priv fn perform_one(mut s: Screen, shelf: Shelf, desk: Desk, errands: Errands, a
             let times = clocks(list)
             s.set_history(list, times)
         }
+        .ClearHistory => {
+            shelf.clear_history()?
+            s.set_history([], [])
+            s.tell("The history is empty now.")
+        }
         .AddStations(list) => {
             s.set_own(shelf.add_stations(list)?)
             s.tell(if list.len() == 1 { "Added ${list[0].name}" } else { "Added ${list.len()} stations" })
@@ -188,7 +193,9 @@ pub fn show_screen(desk: Desk, watcher: std.sys.SignalWatcher, wake: terminal.Wa
     let state = load(shelf)
     for x in before { state.log(x) }
     state.log(log.write(start_entry()))
-    state.log_path = from_home(log.path(), std.sys.Env.var("HOME") ?? "")
+    let home = std.sys.Env.var("HOME") ?? ""
+    state.log_path = from_home(log.path(), home)
+    state.favourites_path = from_home(shelf.favourites_path(), home)
     state.system = system_name()
     state.terminal = terminal_name()
     if !state.notice.is_empty() { state.log(log.write(failure("file", state.notice))) }
