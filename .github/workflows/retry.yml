@@ -1,0 +1,50 @@
+# Tries again when GitHub had no Mac free, so that nobody has to press "Re-run failed
+# jobs". It leaves a run alone when something in it really failed. To stop it, cancel
+# the run that it keeps trying.
+#
+# GitHub always takes this file from `main`, and gives it a token that can start runs
+# again. So it never runs anything from a pull request.
+name: Retry
+
+on:
+  workflow_run:
+    workflows: [Checks, Release, Weekly]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    name: Was there no Mac?
+    # At most ten tries in total, of about 15 minutes each. A release needs a Mac twice,
+    # and both share the ten.
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # to start it again
+      checks: read # for the reason why a job stopped
+      contents: read
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      EVENT: ${{ github.event.workflow_run.event }}
+      COMMIT: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          say() { echo "Run $RUN, try $ATTEMPT: $1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          answer=$(release/no-machine.sh "$RUN" "$ATTEMPT")
+          if [ "$answer" != yes ]; then say "something else failed"; exit; fi
+          # Trying an old push again would cancel the checks of the newest one.
+          if [ "$EVENT" = pull_request ]; then
+            newest=$(gh api --paginate "repos/$GH_REPO/pulls?state=open&per_page=100" --jq '.[].head.sha')
+            if ! grep -qx "$COMMIT" <<< "$newest"; then say "no open pull request needs it any more"; exit; fi
+          fi
+          gh api --silent -X POST "repos/$GH_REPO/actions/runs/$RUN/rerun-failed-jobs"
+          say "no machine, so it starts again"
