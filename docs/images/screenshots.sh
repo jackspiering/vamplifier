@@ -98,7 +98,7 @@ columns=110 rows=32
 term new-session -d -x $columns -y $rows \
   "env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME HOME='$dir/home' COLORTERM=truecolor '$vamp'"
 
-await "^    Station  .*Quality"
+await "^    Station  .*Country  Genre"
 
 echo "$favourites" | tr , '\n' > "$dir/favourites"
 while read -r name; do
@@ -116,7 +116,7 @@ keys -N 18 Up
 await "^ >  $plays  "
 # The title is in the line below the name of the station.
 n=0
-until screen | grep -A 1 "^ $plays  .*Volume" | tail -n 1 | grep -q '^ [^ ]' || [ $n -ge 100 ]; do
+until screen | grep -A 1 "^ $plays .*Volume" | tail -n 1 | grep -q '^ [^ ]' || [ $n -ge 100 ]; do
   sleep 0.2
   n=$((n + 1))
 done

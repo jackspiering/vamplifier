@@ -30,7 +30,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/player-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/player-light.svg">
-  <img src="docs/images/player-light.svg" alt="Vamplifier in a terminal: a list of stations with their quality and genre, a red sound wave, and a bar with the station, the track and the volume in drops of blood" width="100%">
+  <img src="docs/images/player-light.svg" alt="Vamplifier in a terminal: a list of stations with their quality, country and genre, a red sound wave, and a bar with the station, the track and the volume in drops of blood" width="100%">
 </picture>
 
 ## Highlights
