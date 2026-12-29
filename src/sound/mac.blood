@@ -1,0 +1,404 @@
+/// Sound output for macOS, calling Apple's Audio Queue Services directly.
+///
+/// macOS hands each buffer back on a thread of its own. The callback only rings
+/// a bell (a semaphore), so the two threads share no memory.
+namespace vamplifier.mac
+
+pub struct Error { pub why: str }
+
+/// Sound is sent in this many buffers of 50 ms each. Volume changes are heard
+/// after all of them have played.
+priv const BUFFERS: u64 = 5
+/// macOS gets this long to hand back a buffer.
+priv const PATIENCE_MS: i64 = 2000
+
+// Property names are four letters packed into a number.
+priv const SYSTEM: u32 = 1
+priv const DEFAULT_OUTPUT: u32 = 0x644f7574 // dOut
+priv const DEVICE_NAME: u32 = 0x6e616d65 // name
+priv const RATE: u32 = 0x6e737274 // nsrt
+priv const ALL_RATES: u32 = 0x6e737223 // nsr#
+priv const GLOBAL: u32 = 0x676c6f62 // glob
+priv const IS_RUNNING: u32 = 0x6171726e // aqrn
+priv const LINEAR_PCM: u32 = 0x6c70636d // lpcm
+priv const DEVICES: u32 = 0x64657623 // dev#
+priv const DEVICE_ID: u32 = 0x75696420 // uid
+priv const HIDDEN: u32 = 0x6869646e // hidn
+priv const STREAMS: u32 = 0x73746d23 // stm#
+priv const FOR_OUTPUT: u32 = 0x6f757470 // outp
+priv const FORMATS: u32 = 0x70667461 // pfta
+priv const QUEUE_DEVICE: u32 = 0x61716364 // aqcd
+priv const UTF8: u32 = 0x0800_0100
+
+@repr(C) @derive(Copy)
+priv struct StreamFormat {
+    rate: f64
+    id: u32
+    flags: u32
+    packet_bytes: u32
+    packet_frames: u32
+    frame_bytes: u32
+    channels: u32
+    bits: u32
+    reserved: u32
+}
+
+/// Apple's AudioQueueBuffer.
+@repr(C) @derive(Copy)
+priv struct Buffer {
+    capacity: u32
+    data: std.ffi.MutPtr<u8>
+    size: u32
+    user: std.ffi.MutPtr<u8>
+    packet_capacity: u32
+    packets: std.ffi.MutPtr<u8>
+    packet_count: u32
+}
+
+@repr(C) @derive(Copy)
+priv struct Property { selector: u32, scope: u32, element: u32 }
+
+pub shareable extern service Bell {
+    @target(os: "macos")
+    fn new(count: i64) -> u64 = "dispatch_semaphore_create"
+    @target(os: "macos")
+    fn ring(bell: u64) -> i64 = "dispatch_semaphore_signal"
+    @target(os: "macos")
+    fn wait(bell: u64, until: u64) -> i64 = "dispatch_semaphore_wait"
+    @target(os: "macos")
+    fn from_now(start: u64, ns: i64) -> u64 = "dispatch_time"
+}
+
+pub shareable extern service Audio {
+    @target(os: "macos")
+    @c_symbol("vamplifier_buffer_done")
+    priv fn done() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, u64, u64) -> ()>
+    @target(os: "macos")
+    priv fn open(f: StreamFormat, done: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, u64, u64) -> ()>, user: u64, run_loop: u64, mode: u64, flags: u32, mut queue: u64) -> i32 = "AudioQueueNewOutput"
+    @target(os: "macos")
+    priv fn allocate(queue: u64, bytes: u32, mut buffer: u64) -> i32 = "AudioQueueAllocateBuffer"
+    @target(os: "macos")
+    priv fn enqueue(queue: u64, buffer: u64, packets: u32, descriptions: u64) -> i32 = "AudioQueueEnqueueBuffer"
+    @target(os: "macos")
+    priv fn start(queue: u64, at: u64) -> i32 = "AudioQueueStart"
+    @target(os: "macos")
+    priv fn stop(queue: u64, now: bool) -> i32 = "AudioQueueStop"
+    @target(os: "macos")
+    priv fn dispose(queue: u64, now: bool) -> i32 = "AudioQueueDispose"
+    @target(os: "macos")
+    priv fn queue_property(queue: u64, id: u32, mut value: u32, mut size: u32) -> i32 = "AudioQueueGetProperty"
+    @target(os: "macos")
+    priv fn set_queue_property(queue: u64, id: u32, @ptr value: [u8], size: u32) -> i32 = "AudioQueueSetProperty"
+    @target(os: "macos")
+    priv fn text(from: u64, @ptr mut to: [u8], room: i64, encoding: u32) -> bool = "CFStringGetCString"
+    @target(os: "macos")
+    priv fn let_go(object: u64) = "CFRelease"
+    @target(os: "macos")
+    priv fn get(object: u32, p: Property, extra_size: u32, extra: u64, mut size: u32, @ptr mut value: [u8]) -> i32 = "AudioObjectGetPropertyData"
+    @target(os: "macos")
+    priv fn set(object: u32, p: Property, extra_size: u32, extra: u64, size: u32, @ptr value: [u8]) -> i32 = "AudioObjectSetPropertyData"
+    @target(os: "macos")
+    priv fn copy(to: std.ffi.MutPtr<u8>, @ptr from: [u8], n: std.ffi.CSize) -> u64 = "memcpy"
+}
+
+/// macOS calls this, on its own thread, each time it is done with a buffer.
+@target(os: "macos")
+@c_fn("vamplifier_buffer_done")
+pub fn buffer_done(bell: Option<std.ffi.Ptr<u8>>, _queue: u64, _buffer: u64) {
+    let .Some(b) = bell else { return }
+    provide { Bell } { let _ = Bell.ring(b.raw()) }
+}
+
+pub linear struct Client {
+    priv device: u32
+    priv bell: u64
+    priv queue: u64
+    /// The device's rate before Vamplifier changed it. 0 when it didn't.
+    priv old_rate: u32
+    priv buffers: Vec<u64>
+    priv next: u64
+    /// Buffers that macOS still has.
+    priv busy: u64
+    /// Bytes per buffer, and the sound that doesn't fill one yet.
+    priv size: u64
+    priv frame: u64
+    priv part: std.bytes.Bytes
+    priv running: bool
+    /// How often macOS had played everything before more arrived.
+    pub ran_dry: u64
+    pub output: str
+}
+
+/// An output that macOS can play on.
+pub struct Device { priv number: u32, pub id: str, pub name: str }
+
+priv fn ok(status: i32, what: str) fails { Error } {
+    if status != 0 { fail Error { why: "macOS couldn't $what (code $status)" } }
+}
+
+// --- The output device ---
+
+priv fn property(object: u32, selector: u32, room: u64, scope: u32 = GLOBAL) -> Vec<u8> needs { Audio } fails { Error } {
+    let value: Vec<u8> = Vec.filled(room, 0)
+    let size = room.to_u32()
+    let p = Property { selector, scope, element: 0 }
+    ok(Audio.get(object, p, 0, 0, mut size, mut value), "read an audio setting")?
+    value.truncate(size.to_u64())
+    value
+}
+
+priv fn number(b: [u8], at: u64) -> f64 { std.f64.from_bits(std.bytes.load_u64_le(b, at)) }
+
+/// The rate the device runs at now. If it differs from the station's, macOS resamples.
+pub fn Client.output_rate(c: Client) -> u32 needs { Audio } fails { Error } {
+    let v = property(c.device, RATE, 8)?
+    if v.len() < 8 { fail Error { why: "macOS gave no sample rate" } }
+    number(v, 0).to_u32()
+}
+
+/// The usual rates that the device supports. Empty when macOS doesn't say.
+pub fn Client.rates(c: Client) -> Vec<u32> needs { Audio } {
+    let out: Vec<u32> = []
+    for rate in vamplifier.radio.RATES { if (try supports(c, rate)).ok() ?? false { out.push(rate) } }
+    out
+}
+
+/// The most bits per sample that the device takes. 0 when macOS doesn't say.
+pub fn Client.bits(c: Client) -> u8 needs { Audio } {
+    let most: u32 = 0
+    let streams = (try property(c.device, STREAMS, 256, FOR_OUTPUT)).ok() ?? []
+    for i in 0..streams.len() / 4 {
+        let formats = (try property(std.bytes.load_u32_le(streams, i * 4), FORMATS, 56 * 256)).ok() ?? []
+        // Each is a StreamFormat, whose bits are at 32, and a range of rates.
+        for n in 0..formats.len() / 56 { most = std.num.max(most, std.bytes.load_u32_le(formats, n * 56 + 32)) }
+    }
+    std.num.min(most, 64).to_u8()
+}
+
+priv fn supports(c: Client, rate: u32) -> bool needs { Audio } fails { Error } {
+    let v = property(c.device, ALL_RATES, 1024)?
+    let want = rate.to_f64()
+    let at: u64 = 0
+    while at + 16 <= v.len() {
+        if number(v, at) <= want && want <= number(v, at + 8) { return true }
+        at += 16
+    }
+    false
+}
+
+/// Asks for a rate and waits until the device has it: macOS changes it in the background.
+priv fn set_rate(c: Client, rate: u32) needs { Audio, std.sys.Clock } fails { Error } {
+    let value: Vec<u8> = []
+    value.push_u64_le(rate.to_f64().to_bits())
+    let p = Property { selector: RATE, scope: GLOBAL, element: 0 }
+    ok(Audio.set(c.device, p, 0, 0, 8, value), "change the sample rate")?
+    for _ in 0..100u32 {
+        if c.output_rate()? == rate { return }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    fail Error { why: "the output didn't switch to $rate Hz" }
+}
+
+// --- Playing ---
+
+priv fn default_output() -> u32 needs { Audio } fails { Error } {
+    let id = property(SYSTEM, DEFAULT_OUTPUT, 4)?
+    if id.len() < 4 { fail Error { why: "this Mac has no sound output" } }
+    std.bytes.load_u32_le(id, 0)
+}
+
+/// The text before the first zero.
+priv fn c_text(b: [u8]) -> str {
+    let end: u64 = 0
+    while end < b.len() && b[end] != 0 { end += 1 }
+    std.text.from_utf8_lossy(b[..end])
+}
+
+priv fn device_name(device: u32) -> str needs { Audio } { c_text((try property(device, DEVICE_NAME, 256)).ok() ?? []) }
+
+/// The name macOS keeps for a device, also after it was unplugged. "" when it has none.
+priv fn device_id(device: u32) -> str needs { Audio } {
+    let held = (try property(device, DEVICE_ID, 8)).ok() ?? []
+    if held.len() < 8 { return "" }
+    let text = std.bytes.load_u64_le(held, 0)
+    if text == 0 { return "" }
+    let room: Vec<u8> = Vec.filled(512, 0)
+    let good = Audio.text(text, mut room, 512, UTF8)
+    Audio.let_go(text)
+    if good { c_text(room) } else { "" }
+}
+
+/// All outputs, without the ones macOS hides.
+pub fn devices() -> Vec<Device> needs { Audio } {
+    let out: Vec<Device> = []
+    let all = (try property(SYSTEM, DEVICES, 1024)).ok() ?? []
+    for i in 0..all.len() / 4 {
+        let number = std.bytes.load_u32_le(all, i * 4)
+        let streams = (try property(number, STREAMS, 256, FOR_OUTPUT)).ok() ?? []
+        if streams.is_empty() { continue } // a microphone
+        let hidden = (try property(number, HIDDEN, 4)).ok() ?? []
+        if hidden.len() == 4 && hidden[0] != 0 { continue }
+        let id = device_id(number)
+        if !id.is_empty() { out.push(Device { number, id, name: device_name(number) }) }
+    }
+    out
+}
+
+/// The device to play on: the one the user chose while it's there, or else the
+/// one the system uses.
+priv fn wanted(choice: str) -> u32 needs { Audio } fails { Error } {
+    if !choice.is_empty() {
+        for d in devices() { if d.id == choice { return d.number } }
+    }
+    let device = default_output()?
+    if device == 0 { fail Error { why: "this Mac has no sound output" } }
+    device
+}
+
+/// Whether the sound should go elsewhere since `open`, for example because the
+/// user plugged in headphones.
+pub fn Client.moved(c: Client, choice: str) -> bool needs { Audio } {
+    // Usually the chosen output is still there, and that is quick to see.
+    if !choice.is_empty() && device_id(c.device) == choice { return false }
+    let now = try wanted(choice)
+    if now is .Ok(d) { d != c.device } else { true }
+}
+
+/// Finds the output with the ID `choice`, or else the default output.
+pub fn Client.open(choice: str) -> Client needs { Audio, Bell } fails { Error } {
+    let device = wanted(choice)?
+    Client {
+        device, bell: Bell.new(0), queue: 0, old_rate: 0, buffers: [], next: 0, busy: 0, size: 0, frame: 1,
+        part: std.bytes.Bytes.new(), running: false, ran_dry: 0, output: device_name(device),
+    }
+}
+
+/// Ties the stream to the output that the user chose. Without this, it plays on
+/// the default output and macOS moves it along when that changes.
+priv fn aim(c: Client, choice: str) needs { Audio } fails { Error } {
+    if choice.is_empty() || device_id(c.device) != choice { return }
+    let id = property(c.device, DEVICE_ID, 8)?
+    let status = Audio.set_queue_property(c.queue, QUEUE_DEVICE, id, 8)
+    Audio.let_go(std.bytes.load_u64_le(id, 0))
+    ok(status, "play on ${c.output}")?
+}
+
+/// Opens a stream for 24-bit samples and moves the device to their rate, or the
+/// closest that it has. Other apps keep playing: macOS resamples those instead. `choice` is the
+/// output that the user chose by now, which may be the one that was open already.
+pub fn Client.start(mut c: Client, rate: u32, channels: u8, choice: str)
+    needs { Audio, Bell, std.sys.Clock } fails { Error } {
+    let now = c.output_rate()?
+    let best = vamplifier.radio.best_rate(rate, c.rates()) ?? now
+    if now != best {
+        set_rate(c, best)?
+        if c.old_rate == 0 { c.old_rate = now }
+    }
+    c.frame = channels.to_u64() * 3
+    c.size = rate.to_u64() / 20 * c.frame
+    let f = StreamFormat {
+        rate: rate.to_f64(), id: LINEAR_PCM, flags: 12, // signed whole numbers, no padding
+        packet_bytes: c.frame.to_u32(), packet_frames: 1, frame_bytes: c.frame.to_u32(),
+        channels: channels.to_u32(), bits: 24, reserved: 0,
+    }
+    let queue: u64 = 0
+    ok(Audio.open(f, Audio.done(), c.bell, 0, 0, 0, mut queue), "open a stream for $rate Hz")?
+    c.queue = queue
+    aim(c, choice)?
+    c.part.clear()
+    c.busy = 0
+    c.buffers.clear()
+    c.next = 0
+    for _ in 0..BUFFERS {
+        let b: u64 = 0
+        ok(Audio.allocate(queue, c.size.to_u32(), mut b), "make room for sound")?
+        c.buffers.push(b)
+    }
+}
+
+/// Waits up to `ms` for macOS to hand back a buffer.
+priv fn take_back(mut c: Client, ms: i64) -> bool needs { Bell } {
+    if Bell.wait(c.bell, Bell.from_now(0, ms * 1_000_000)) != 0 { return false }
+    c.busy -= 1
+    true
+}
+
+/// Hands the first `n` waiting bytes to macOS.
+priv fn submit(mut c: Client, n: u64) needs { Audio, Bell, std.Unsafe } fails { Error } {
+    while c.busy > 0 && take_back(mut c, 0) {}
+    if c.running && c.busy == 0 { c.ran_dry += 1 }
+    if c.busy == BUFFERS && !take_back(mut c, PATIENCE_MS) { fail Error { why: "macOS stopped playing" } }
+    let at = c.buffers[c.next]
+    let p = std.ffi.MutPtr.from_raw<Buffer>(at)
+    let b = p.read()
+    if n > b.capacity.to_u64() { fail Error { why: "sound didn't fit its buffer" } }
+    let _ = Audio.copy(b.data, c.part.view_of()[..n], std.ffi.CSize.from_u64(n))
+    b.size = n.to_u32()
+    p.write(b)
+    ok(Audio.enqueue(c.queue, at, 0, 0), "queue sound")?
+    c.part.consume(n)
+    c.next = (c.next + 1) % BUFFERS
+    c.busy += 1
+    if !c.running && c.busy == BUFFERS { begin(mut c)? }
+}
+
+priv fn begin(mut c: Client) needs { Audio } fails { Error } {
+    ok(Audio.start(c.queue, 0), "start playing")?
+    c.running = true
+}
+
+/// Plays samples, waiting while macOS has enough for now.
+pub fn Client.write(mut c: Client, pcm: [u8]) needs { Audio, Bell, std.Unsafe } fails { Error } {
+    c.part.push_bytes(pcm)
+    while c.part.len() >= c.size { submit(mut c, c.size)? }
+}
+
+/// Whether a stream is open.
+pub fn Client.is_open(c: Client) -> bool { c.queue != 0 }
+
+/// Ends the stream, dropping what hasn't been played yet.
+pub fn Client.stop(mut c: Client) needs { Audio, Bell } {
+    hang_up(mut c)
+    // Late rings belong to the old stream.
+    while Bell.wait(c.bell, 0) == 0 {}
+    c.busy = 0
+}
+
+/// Waits until everything has been heard, then ends the stream.
+pub fn Client.finish(mut c: Client) needs { Audio, Bell, std.sys.Clock, std.Unsafe } fails { Error } {
+    if !c.is_open() { return }
+    let rest = c.part.len() - c.part.len() % c.frame
+    if rest > 0 { submit(mut c, rest)? }
+    if !c.running && c.busy > 0 { begin(mut c)? }
+    if c.running {
+        ok(Audio.stop(c.queue, false), "finish playing")?
+        while c.busy > 0 {
+            if !take_back(mut c, PATIENCE_MS) { fail Error { why: "macOS stopped playing" } }
+        }
+        // Buffers come back before the last of them has been heard.
+        for _ in 0..250u32 {
+            let on: u32 = 0
+            let size: u32 = 4
+            ok(Audio.queue_property(c.queue, IS_RUNNING, mut on, mut size), "check the stream")?
+            if on == 0 { break }
+            std.sys.Clock.sleep(std.time.millis(20))
+        }
+    }
+    hang_up(mut c)
+}
+
+/// Drops the stream at once. Afterwards macOS no longer rings the bell.
+priv fn hang_up(mut c: Client) needs { Audio } {
+    if c.queue != 0 { let _ = Audio.dispose(c.queue, true) }
+    c.queue = 0
+    c.running = false
+}
+
+/// Puts the device back at its old rate. Returns whether that worked.
+pub fn Client.close(move c: Client) -> bool needs { Audio, Bell, std.sys.Clock } {
+    hang_up(mut c)
+    let good = c.old_rate == 0 || (try set_rate(c, c.old_rate)).is_ok()
+    // The bell stays: freeing it while a late callback still runs would crash.
+    let Client { .. } = move c
+    good
+}

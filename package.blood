@@ -1,0 +1,25 @@
+/// A hi-fi internet radio player for macOS and Linux.
+Package {
+    name: "vamplifier"
+    version: "0.12.0"
+    src: "src"
+    entry: "vamplifier.main"
+    toolchain: "0.0.25"
+    ffi: Ffi {
+        symbols: ["AudioQueue*", "AudioObject*", "CFRelease", "CFString*", "clock", "dispatch_*", "memcpy", "vamplifier_*"]
+        macos: Link { frameworks: ["AudioToolbox", "CoreAudio", "CoreFoundation"] }
+    }
+    deps: [
+        Dep { name: "flac", source: .Blood }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http.tls", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

@@ -1,0 +1,54 @@
+/// The connection between the player, which has a task of its own, and whoever
+/// controls it: the commands or the screen.
+namespace vamplifier.app
+
+pub enum Msg {
+    Heard(vamplifier.radio.Update)
+    /// A source's playlist as text, or why there is none. Starts with its address.
+    Listed(str, Result<str, str>)
+    /// What the station at an address tells about itself.
+    Checked(str, vamplifier.radio.Answer)
+    /// That was the last station to ask.
+    ChecksDone
+    /// What plays at an address the user gave, or why it can't play.
+    Found(Result<Vec<vamplifier.radio.Station>, str>)
+    /// A click on a row, counted from the top of the list.
+    Row(u64)
+    /// A click on the button that plays and pauses.
+    Toggle
+    /// A click on the coffin.
+    Knock
+    /// A click on the button that shows or hides the log.
+    ShowLog
+    /// Time for the next frame of an animation.
+    Beat
+    /// A click on a tab.
+    Show(Tab)
+    /// A click on "Refresh".
+    Refresh
+    /// A click on the sun or the moon.
+    Light
+    /// The system asks us to stop.
+    Quit
+}
+
+pub struct Desk {
+    pub commands: std.sync.Channel<vamplifier.radio.Command>
+    pub inbox: std.sync.Channel<Msg>
+    pub waker: terminal.Waker
+}
+
+/// More than this many messages waiting means nobody is looking at the sound wave.
+priv const CROWDED: u64 = 64
+
+pub fn Desk.post(d: Desk, move m: Msg) needs { terminal.TermWakeSys } {
+    if m is .Heard(.Levels(_)) && d.inbox.len() > CROWDED { return }
+    let _ = d.inbox.send(m)
+    let _ = d.waker.wake()
+}
+
+pub fn Desk.order(d: Desk, move c: vamplifier.radio.Command) { let _ = d.commands.send(c) }
+
+pub layer vamplifier.radio.Listener.Post(desk: Desk): vamplifier.radio.Listener needs { terminal.TermWakeSys } {
+    fn tell(move u: vamplifier.radio.Update) { desk.post(.Heard(u)) }
+}

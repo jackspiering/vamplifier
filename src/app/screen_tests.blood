@@ -1,0 +1,831 @@
+/// Presses keys and looks at the screen, without a terminal or a player.
+namespace vamplifier.app
+
+priv const NOW: i64 = 1_798_000_000
+
+priv fn quiet(name: str, bits: u8, rate: u32) -> vamplifier.radio.Station {
+    vamplifier.radio.Station { name: name.clone(), url: "https://example.org/$name", quality: .Some(vamplifier.radio.Quality { bits, rate }), source: "BitDial" }
+}
+
+priv fn from_bitdial(move list: Vec<vamplifier.radio.Station>) -> Vec<Playlist> { [Playlist { url: vamplifier.radio.BITDIAL, stations: list }] }
+
+priv fn three() -> Vec<vamplifier.radio.Station> {
+    [quiet("Crypt FM", 16, 44100), quiet("Mausoleum", 24, 48000), quiet("Belfry", 24, 192000)]
+}
+
+priv fn fresh() -> Screen { Screen.new(Settings {}, [], from_bitdial(three()), []) }
+
+priv fn press(mut s: Screen, code: u32) -> Vec<Act> {
+    s.key(terminal.Event.Key { code, mods: 0, kind: terminal.KEY_PRESS }, "")
+}
+
+priv fn type_text(mut s: Screen, text: str) {
+    for c in std.bytes.of_str(text) { let _ = press(mut s, c.to_u32()) }
+}
+
+priv fn hear(mut s: Screen, move u: vamplifier.radio.Update) -> Vec<Act> { s.hear(.Heard(u), NOW) }
+
+priv fn names(s: Screen) -> Vec<str> {
+    let list = s.stations()
+    let out: Vec<str> = []
+    for i in s.shown { out.push(list[i].name.clone()) }
+    out
+}
+
+/// What a terminal sends, through Blood's own decoder.
+priv fn send_bytes(mut s: Screen, bytes: [u8]) -> Vec<Act> {
+    let app = tui.TestApp.new<Msg>(100, 24)
+    let out: Vec<Act> = []
+    for ev in app.feed_bytes(bytes) { for a in move s.key(ev, bytes) { out.push(a) } }
+    out
+}
+
+priv fn look(mut s: Screen, cols: u16, rows: u16) -> str { look_at(mut s, cols, rows, 0) }
+
+/// `ms` is the time in milliseconds.
+priv fn look_at(mut s: Screen, cols: u16, rows: u16, ms: u64) -> str {
+    let app = tui.TestApp.new<Msg>(cols, rows)
+    let _ = app.draw({ mut v => draw(mut s, mut v, ms * 1_000_000) })
+    app.text()
+}
+
+/// Plays Mausoleum, as the player would report it.
+priv fn playing(mut s: Screen) {
+    let _ = hear(mut s, .Station(three()[1].clone()))
+    let _ = hear(mut s, .State(.Connecting))
+    let _ = hear(mut s, .Format(flac.Format { sample_rate: 48000, channels: 2, bits_per_sample: 24 }))
+    let _ = hear(mut s, .Output(vamplifier.radio.Playing { name: "Coffin Speakers" }))
+    let _ = hear(mut s, .State(.Playing))
+}
+
+test "enter plays the station under the cursor and remembers it" {
+    let s = fresh()
+    let _ = press(mut s, terminal.KEY_DOWN)
+    let acts = press(mut s, terminal.KEY_ENTER)
+    assert acts == [.Play(three()[1].clone()), .SaveSettings]
+    assert s.settings.last == three()[1].url
+}
+
+test "the last station is selected at the start, and nothing plays" {
+    let s = Screen.new(Settings { last: three()[2].url.clone() }, [], from_bitdial(three()), [])
+    assert s.selected() == .Some(three()[2].clone())
+    assert !s.is_busy()
+}
+
+test "space stops, and starts again" {
+    let s = fresh()
+    playing(mut s)
+    assert press(mut s, ' ') == [.Stop]
+    let _ = hear(mut s, .State(.Idle))
+    assert press(mut s, ' ').len() == 2
+}
+
+test "search narrows the list and escape widens it" {
+    let s = fresh()
+    let _ = press(mut s, '/')
+    type_text(mut s, "maus")
+    assert names(s) == ["Mausoleum"]
+    // While searching, letters are text and not commands.
+    type_text(mut s, "q")
+    assert names(s).is_empty()
+    let _ = press(mut s, terminal.KEY_BACKSPACE)
+    let _ = press(mut s, terminal.KEY_ENTER)
+    assert names(s) == ["Mausoleum"]
+    let _ = press(mut s, terminal.KEY_ESCAPE)
+    assert s.shown.len() == 3
+    assert s.selected() == .Some(three()[1].clone())
+}
+
+test "the quality filter" {
+    let s = fresh()
+    let _ = press(mut s, 'h')
+    assert names(s) == ["Mausoleum", "Belfry"]
+    let _ = press(mut s, 'h')
+    assert names(s) == ["Belfry"]
+    let _ = press(mut s, 'h')
+    assert s.shown.len() == 3
+}
+
+test "volume goes by fives and stays within bounds" {
+    let s = fresh()
+    assert press(mut s, '+') == [.Volume(100)]
+    assert press(mut s, '-') == [.Volume(95)]
+    s.settings.volume = 3
+    assert press(mut s, terminal.KEY_LEFT) == [.Volume(0)]
+}
+
+test "the sleep timer cycles, and needs music" {
+    let s = fresh()
+    assert press(mut s, 't').is_empty()
+    playing(mut s)
+    assert press(mut s, 't') == [.Sleep(15)]
+    assert press(mut s, 't') == [.Sleep(30)]
+    assert press(mut s, 't') == [.Sleep(60)]
+    assert press(mut s, 't') == [.Sleep(0)]
+}
+
+test "tracks go to the history, but empty titles don't" {
+    let s = fresh()
+    playing(mut s)
+    let t = vamplifier.radio.Track { artist: "Bauhaus", title: "Dark Entries" }
+    assert hear(mut s, .Track(t.clone())) == [.Remember(Played { at: NOW, station: "Mausoleum", track: t })]
+    assert hear(mut s, .Track(vamplifier.radio.Track {})).is_empty()
+}
+
+test "adding an address, typed or pasted" {
+    let s = fresh()
+    let _ = press(mut s, 'a')
+    type_text(mut s, "https://")
+    let rx = std.bytes.of_str("a.b/c\n")
+    let _ = s.key(terminal.Event.Paste { span: std.bytes.Span { off: 0, len: 6 } }, rx)
+    assert press(mut s, terminal.KEY_ENTER) == [.Look("https://a.b/c")]
+    assert s.hear(.Found(.Ok([three()[0].clone()])), NOW) == [.AddStations([three()[0].clone()])]
+    let _ = s.hear(.Found(.Err("it sends MP3")), NOW)
+    assert look(mut s, 100, 24).contains("Can't add that: it sends MP3")
+}
+
+test "the cursor stays on its station when the lists change" {
+    let s = fresh()
+    let _ = press(mut s, terminal.KEY_DOWN)
+    let text = "#EXTM3U\n#EXTINF:-1,New FM\nhttps://example.org/new\n#EXTINF:-1,Crypt FM\nhttps://example.org/Crypt FM\n#EXTINF:-1,Mausoleum\nhttps://example.org/Mausoleum\n"
+    let _ = s.hear(.Listed(vamplifier.radio.BITDIAL, .Ok(text)), NOW)
+    assert (s.selected() ?? quiet("none", 16, 48000)).name == "Mausoleum"
+    s.set_own([quiet("My cellar", 16, 48000)])
+    assert (s.selected() ?? quiet("none", 16, 48000)).name == "Mausoleum"
+}
+
+test "leaving the history starts at the top" {
+    let s = fresh()
+    let t = vamplifier.radio.Track { artist: "Bauhaus", title: "Dark Entries" }
+    let list: Vec<Played> = []
+    for _ in 0..3u32 { list.push(Played { at: NOW, station: "Belfry", track: t.clone() }) }
+    s.set_history(list, ["28 Dec 22:10", "", ""])
+    let _ = s.show(.History)
+    let text = look(mut s, 100, 24)
+    assert text.contains("Date/Time") && text.contains("28 Dec 22:10  Bauhaus - Dark Entries")
+    let _ = s.show(.Stations)
+    let _ = press(mut s, '3')
+    let _ = press(mut s, '1')
+    assert (s.selected() ?? quiet("none", 16, 48000)).name == "Crypt FM"
+}
+
+test "only your own stations can be removed" {
+    let mine = quiet("My cellar", 16, 48000)
+    let s = Screen.new(Settings {}, [mine.clone()], from_bitdial(three()), [])
+    assert names(s)[0] == "My cellar"
+    assert press(mut s, 'd') == [.RemoveStation(mine.url)]
+    let _ = press(mut s, terminal.KEY_DOWN)
+    assert press(mut s, 'd').is_empty()
+}
+
+test "a station that can't play stays, and says why" {
+    let s = fresh()
+    let _ = hear(mut s, .Station(three()[0].clone()))
+    let _ = hear(mut s, .State(.Failed("the station isn't on the air (404)")))
+    let text = look(mut s, 100, 24)
+    assert text.contains("x   Crypt FM")
+    // Why it failed goes below that it did.
+    let rows = text.split("\n")
+    assert rows[20].contains("Dead on arrival") && rows[21].contains("Isn't on the air (404)")
+    assert !text.contains("Crypt FM: the station")
+    // The next one plays, and the list still knows about the first.
+    let _ = hear(mut s, .Station(three()[1].clone()))
+    let _ = hear(mut s, .State(.Playing))
+    assert look(mut s, 100, 24).contains("Crypt FM: the station isn't on the air (404)")
+    let _ = press(mut s, terminal.KEY_DOWN)
+    assert !look(mut s, 100, 24).contains("Crypt FM: the station")
+}
+
+test "wide: the list, and below it what is playing" {
+    let s = fresh()
+    playing(mut s)
+    let _ = hear(mut s, .Track(vamplifier.radio.Track { artist: "Bauhaus", title: "Dark Entries" }))
+    let _ = hear(mut s, .Levels([100; 32]))
+    let text = look(mut s, 110, 24)
+    let title = text.split("\n")[2].clone()
+    assert title.contains("Station") && title.contains("Quality") && !title.contains("Note")
+    let row = text.split("\n")[3].clone()
+    assert row.contains("Crypt FM") && row.contains("16-bit / 44.1 kHz")
+    for want in ["❚❚ Pause", "Bauhaus - Dark Entries", "Quality  FLAC 24-bit / 48 kHz", "Output   Coffin Speakers", "100%", "q quit"] {
+        std.test.assert_eq(want, text.contains(want), true)
+    }
+    assert text.split("\u{1fa78}").len() == 11
+    assert !text.contains("untouched")
+    assert !text.contains("Resampled")
+}
+
+test "the wave and the graphs fit at every width" {
+    let s = fresh()
+    playing(mut s)
+    s.settings.nerd = true
+    for _ in 0..9u32 {
+        let _ = hear(mut s, .Levels([100; 32]))
+        s.memory.add(20_000_000)
+        s.work.add(50)
+    }
+    for width in [63u16, 64, 149, 150] { assert !look(mut s, width, 81).contains("\u{2026}") }
+}
+
+test "the wave: a peak floats above it and comes down slowly" {
+    let s = fresh()
+    playing(mut s)
+    for _ in 0..6u32 { let _ = hear(mut s, .Levels([100; 32])) }
+    assert s.levels[0] == 100
+    // Two rows of bars, and their reflection.
+    let lines = look(mut s, 100, 24).split("\n")
+    assert lines[16].contains("▅ ▅ ▅") && lines[17].contains("█ █ █") && !lines[18].contains("█ █")
+    for _ in 0..10u32 { let _ = hear(mut s, .Levels([0; 32])) }
+    assert s.levels[0] == 40
+    assert s.peaks[0] == 80
+    let lines = look(mut s, 100, 24).split("\n")
+    assert lines[16].contains("▁ ▁ ▁") || lines[16].contains("─ ─ ─") || lines[16].contains("▔ ▔ ▔")
+    assert !lines[16].contains("█")
+    let _ = hear(mut s, .State(.Idle))
+    assert s.peaks == [0; 32]
+    // A flat line then, and a plain one without the wave.
+    assert look(mut s, 100, 24).split("\n")[17].contains("▁ ▁ ▁")
+    assert press(mut s, 'b') == [.SaveSettings]
+    assert look(mut s, 100, 24).contains("────────")
+}
+
+test "soft music fills the wave too, but silence doesn't" {
+    let s = fresh()
+    playing(mut s)
+    for _ in 0..6u32 { let _ = hear(mut s, .Levels([50; 32])) }
+    assert s.levels[0] == 100
+    let _ = hear(mut s, .State(.Idle))
+    for _ in 0..6u32 { let _ = hear(mut s, .Levels([5; 32])) }
+    assert s.levels[0] < 5
+}
+
+test "the whole screen has the Night background, for yellow and lavender" {
+    let s = fresh()
+    playing(mut s)
+    let app = tui.TestApp.new<Msg>(100, 24)
+    let _ = app.draw({ mut v => draw(mut s, mut v, 0) })
+    let ansi = app.ansi_str()
+    assert ansi.contains("48;2;20;11;16")
+    assert ansi.contains("38;2;246;239;230")
+    // No cell falls back to the terminal's own background.
+    assert !ansi.contains("\x1b[49m") && !ansi.contains(";49m") && !ansi.contains(";49;")
+}
+
+test "narrow: everything still fits" {
+    let s = fresh()
+    playing(mut s)
+    let lines = look(mut s, 60, 24).split("\n")
+    assert lines[3].contains("Crypt FM") && lines[3].contains("44.1 kHz")
+    let panel = lines[14..].to_vec()
+    assert panel.any({ l => l.contains("Mausoleum") })
+    assert panel.any({ l => l.contains("FLAC 24-bit / 48 kHz") })
+}
+
+test "a tiny terminal doesn't trap" {
+    let s = fresh()
+    playing(mut s)
+    let _ = hear(mut s, .Track(vamplifier.radio.Track { title: "U2" }))
+    let _ = look(mut s, 6000, 12)
+    for size in [1u16, 2, 5, 12, 20, 23] {
+        let _ = look(mut s, size, size)
+        let _ = look(mut s, size * 6, size)
+    }
+    let _ = press(mut s, '?')
+    let _ = look(mut s, 10, 5)
+    assert s.mode is .Help
+}
+
+test "resampling shows, with help" {
+    let s = fresh()
+    playing(mut s)
+    let _ = hear(mut s, .Output(vamplifier.radio.Playing { name: "Coffin Speakers", rate: .Some(44100) }))
+    assert look(mut s, 100, 30).contains("Resampled to 44.1 kHz, because your system keeps the output at that rate (? explains)")
+    let _ = press(mut s, '?')
+    // It fits on a small terminal too.
+    assert look(mut s, 80, 24).contains("Why resampled to 44.1 kHz?")
+    assert look(mut s, 80, 24).contains("176400 192000 ]") || std.os.target() is .MacOs
+}
+
+test "an empty blood bank" {
+    let s = fresh()
+    let _ = press(mut s, '2')
+    assert look(mut s, 100, 24).contains("Your blood bank is empty")
+}
+
+test "the sleep timer in words" {
+    let second: u64 = 1_000_000_000
+    assert sleep_text(30 * 60 * second, 0) == "Bleeding out in 30 min"
+    assert sleep_text(30 * 60 * second, second) == "Bleeding out in 30 min"
+    assert sleep_text(59 * second, 0) == "Bleeding out in 59 s"
+    assert sleep_text(0, second) == "Bleeding out in 0 s"
+}
+
+test "BitDial's list arrives, or doesn't" {
+    let s = Screen.new(Settings {}, [], [], [])
+    assert s.fetch_all() == [.Fetch([vamplifier.radio.bitdial()])]
+    assert look(mut s, 100, 24).contains("Fetching stations...")
+    let text = "#EXTM3U\n#EXTINF:-1,Crypt FM [FLAC 24-bit / 96 kHz]\nhttps://example.org/crypt\n"
+    let acts = s.hear(.Listed(vamplifier.radio.BITDIAL, .Ok(text.clone())), NOW)
+    assert acts == [.KeepPlaylist(vamplifier.radio.BITDIAL, text), .Check(["https://example.org/crypt"])]
+    assert names(s) == ["Crypt FM"]
+    assert s.notice.is_empty()
+    let _ = s.fetch_all()
+    let _ = s.hear(.Listed(vamplifier.radio.BITDIAL, .Err("gone")), NOW)
+    assert look(mut s, 100, 24).contains("BitDial can't be reached, so this is the last list we got.")
+}
+
+test "? and + work when the terminal reports Shift, as Kitty's protocol does" {
+    let s = fresh()
+    playing(mut s)
+    s.settings.volume = 50
+    assert send_bytes(mut s, "\x1b[61:43;2;43u") == [.Volume(55)]
+    // Shift on its own, then "?" held down for a while, then let go.
+    let _ = send_bytes(mut s, "\x1b[57441;2u\x1b[47:63;2;63u")
+    assert s.mode is .Help
+    let _ = send_bytes(mut s, "\x1b[47:63;2:2;63u\x1b[47:63;2:3u\x1b[57441;1:3u")
+    assert s.mode is .Help
+    let _ = send_bytes(mut s, "\x1b[47:63;2;63u")
+    assert s.mode is .Browse
+    // Shift doesn't turn a letter into another command.
+    assert send_bytes(mut s, "\x1b[113:81;2;81u").is_empty()
+}
+
+test "two times backspace in an empty search leaves it" {
+    let s = fresh()
+    let _ = press(mut s, '/')
+    type_text(mut s, "m")
+    let _ = press(mut s, terminal.KEY_BACKSPACE)
+    assert s.mode is .Search && s.search.is_empty()
+    let _ = press(mut s, terminal.KEY_BACKSPACE)
+    assert s.mode is .Search
+    assert look(mut s, 100, 24).contains("Backspace again")
+    // A held key counts once.
+    let _ = s.key(terminal.Event.Key { code: terminal.KEY_BACKSPACE, mods: 0, kind: terminal.KEY_REPEAT }, "")
+    assert s.mode is .Search
+    let _ = press(mut s, terminal.KEY_BACKSPACE)
+    assert s.mode is .Browse
+    // Typing in between starts the count again.
+    let _ = press(mut s, '/')
+    let _ = press(mut s, terminal.KEY_BACKSPACE)
+    type_text(mut s, "b")
+    let _ = press(mut s, terminal.KEY_BACKSPACE)
+    let _ = press(mut s, terminal.KEY_BACKSPACE)
+    assert s.mode is .Search
+}
+
+test "search looks at names, qualities and sources, and ignores accents" {
+    let list = three()
+    list.push(quiet("Fréquence 3", 16, 48000))
+    let s = Screen.new(Settings {}, [], from_bitdial(list), [])
+    for (what, want) in [("frequence", 1u64), ("FRÉ", 1), ("24-bit", 2), ("192khz", 1), ("bitdial 48", 2), ("bitdial 24 belf", 1), ("mp3", 0)] {
+        s.search = what.clone()
+        s.refresh("")
+        std.test.assert_eq(what, s.shown.len(), want)
+    }
+}
+
+test "a refresh says what changed, and asks servers again" {
+    let s = fresh()
+    let _ = s.checks.insert("https://example.org/", true)
+    assert press(mut s, 'r') == [.Fetch([vamplifier.radio.bitdial()])]
+    assert press(mut s, 'r').is_empty()
+    assert look(mut s, 100, 24).contains("Refreshing...")
+    let text = "#EXTINF:-1,New FM\nhttps://example.org/new\n#EXTINF:-1,Crypt FM\nhttps://example.org/Crypt FM\n"
+    let acts = s.hear(.Listed(vamplifier.radio.BITDIAL, .Ok(text)), NOW)
+    assert acts.contains(.Check(["https://example.org/new", "https://example.org/Crypt FM"]))
+    assert s.notice == "Refreshed: 2 stations, 1 new, 2 gone."
+}
+
+test "stations that need other encryption are marked before you try them" {
+    let s = fresh()
+    let _ = s.hear(.Checked("https://example.org/Crypt FM", vamplifier.radio.Answer { locked: true, genre: "" }), NOW)
+    assert s.hear(.ChecksDone, NOW) == [.KeepChecks, .KeepGenres]
+    let text = look(mut s, 100, 24)
+    assert text.contains("\u{1f512}  Crypt FM") && text.contains("\u{1f512}  Belfry") && !text.contains("Encryption not supported yet")
+    assert text.contains("Crypt FM: ${vamplifier.radio.LOCKED}")
+    assert look(mut s, 60, 24).contains("Crypt FM: Encryption not supported yet")
+    // A click only tells why, so it doesn't end the music. Enter tries anyway.
+    assert s.hear(.Row(1), NOW).is_empty()
+    assert press(mut s, terminal.KEY_ENTER) == [.Play(three()[1].clone()), .SaveSettings]
+    assert s.hear(.Row(0), NOW).is_empty()
+    // Once one plays, the check was wrong.
+    playing(mut s)
+    assert !look(mut s, 100, 24).contains("x  Belfry")
+}
+
+test "a second source: added, shown, turned off and removed" {
+    let s = fresh()
+    assert !look(mut s, 120, 40).contains("BitDial")
+    assert press(mut s, '4') == [.Outputs]
+    let _ = press(mut s, 'a')
+    type_text(mut s, "http://10.0.0.2/a.m3u")
+    let acts = press(mut s, terminal.KEY_ENTER)
+    assert acts == [.Fetch([vamplifier.radio.Source { name: "10.0.0.2", url: "http://10.0.0.2/a.m3u" }])]
+    // Nothing is saved before it turns out to be a playlist.
+    assert s.settings.sources.len() == 1
+    let _ = s.hear(.Listed("http://10.0.0.2/a.m3u", .Ok("#EXTM3U\n#PLAYLIST:The cellar\n#EXTINF:-1,Coffin FM\nhttp://10.0.0.2/coffin\n")), NOW)
+    assert s.notice == "Added The cellar with 1 station"
+    assert look(mut s, 120, 40).contains("[x] The cellar  (1 station, http://10.0.0.2/a.m3u)")
+    let _ = press(mut s, '1')
+    assert names(s) == ["Crypt FM", "Mausoleum", "Belfry", "Coffin FM"]
+    let text = look(mut s, 120, 40)
+    assert text.contains("BitDial") && text.contains("The cellar")
+    // Turn BitDial off, and remove the cellar.
+    let _ = press(mut s, '4')
+    assert press(mut s, terminal.KEY_ENTER) == [.SaveSettings]
+    assert s.listed.len() == 1
+    let _ = press(mut s, 'd')
+    assert s.settings.sources.len() == 2
+    let _ = press(mut s, terminal.KEY_DOWN)
+    assert press(mut s, 'd') == [.SaveSettings]
+    assert s.settings.sources == [vamplifier.radio.Source { name: "BitDial", url: vamplifier.radio.BITDIAL, on: false }]
+    let _ = press(mut s, '1')
+    assert look(mut s, 120, 40).contains("All sources are off")
+}
+
+test "a new source that is no playlist isn't added" {
+    let s = fresh()
+    let _ = press(mut s, '4')
+    let _ = press(mut s, 'a')
+    type_text(mut s, "http://a/")
+    let _ = press(mut s, terminal.KEY_ENTER)
+    let _ = s.hear(.Listed("http://a/", .Err("there are no stations in the playlist")), NOW)
+    assert s.settings.sources.len() == 1
+    assert s.notice == "Can't add that: there are no stations in the playlist"
+}
+
+test "choosing an output, also one that is gone later" {
+    let s = fresh()
+    assert press(mut s, 'o') == [.Outputs]
+    let two: Vec<vamplifier.radio.Output> = [vamplifier.radio.Output { id: "spk", name: "Coffin Speakers" }, vamplifier.radio.Output { id: "dac", name: "Crypt DAC" }]
+    let _ = hear(mut s, .Outputs(two))
+    let text = look(mut s, 100, 40)
+    assert text.contains("(o) The system's choice") && text.contains("( ) Crypt DAC")
+    let _ = press(mut s, terminal.KEY_DOWN)
+    let _ = press(mut s, terminal.KEY_DOWN)
+    assert press(mut s, terminal.KEY_ENTER) == [.Output("dac"), .SaveSettings]
+    assert look(mut s, 100, 40).contains("(o) Crypt DAC")
+    let _ = hear(mut s, .Outputs([]))
+    assert look(mut s, 100, 40).contains("(o) Crypt DAC (not connected)")
+}
+
+test "nerd stats" {
+    let s = fresh()
+    playing(mut s)
+    for speed in [120_000u64, 160_000, 140_000] {
+        let _ = hear(mut s, .Stats(vamplifier.radio.Stats { speed, unpacked: 280_000, received: 84_200_000, decoded: 168_400_000, waiting: 14_250_000, seconds: 621, tries: 2, drops: 1 }))
+    }
+    let _ = hear(mut s, .Link(vamplifier.radio.Link { host: "example.org", security: "TLS 1.3, AES-256-GCM, X25519", server: "Icecast", genre: "", in_ogg: true }))
+    let _ = hear(mut s, .Output(vamplifier.radio.Playing { name: "Coffin Speakers", rate: .Some(48000), rates: [44100, 48000, 96000], bits: 24 }))
+    let _ = hear(mut s, .Problem(vamplifier.radio.Problem { area: .Station, why: "the connection broke" }))
+    s.memory.add(48_100_000)
+    s.work.add(23)
+    // The bottom bar has no numbers about the network.
+    assert !look(mut s, 100, 24).contains("Mbit/s")
+    assert press(mut s, 'n') == [.SaveSettings]
+    let text = look(mut s, 130, 60)
+    for want in ["NERD STATS", "n closes this", "1.12 Mbit/s", "low 960 kbit/s", "avg 1.12 Mbit/s", "high 1.28 Mbit/s", "84.2 MB in 10 min 21 s", "14.2 seconds of music",
+        "2.30 Mbit/s", "84.2 MB of 168.4 MB (50%)", "50% of the data", "Icecast", "TLS 1.3, AES-256-GCM, X25519", "Had to reconnect  once", "the connection broke, 0 seconds",
+        "48 kHz, bit-perfect", "Output's maximum  24-bit / 96 kHz", "44.1, 48 and 96 kHz", "48.1 MB", "2.3% of one core", "nothing moves", "Crypt FM"] {
+        std.test.assert_eq(want, text.contains(want), true)
+    }
+    s.settings.volume = 50
+    assert look(mut s, 130, 60).contains("50%, -18.1 dB")
+    // On a narrow terminal it takes the place of the list, and the arrows scroll.
+    let narrow = look(mut s, 70, 24)
+    assert narrow.contains("n close the stats") && press(mut s, terminal.KEY_ENTER).is_empty() && press(mut s, 'f').is_empty()
+    assert narrow.contains("Speed") && !narrow.contains("Crypt FM") && narrow.contains("more, the arrow keys scroll")
+    for _ in 0..40u32 { let _ = press(mut s, terminal.KEY_DOWN) }
+    let narrow = look(mut s, 70, 24)
+    assert narrow.contains("Processor") && !narrow.contains("Speed")
+    assert (s.selected() ?? quiet("none", 16, 48000)).name == "Crypt FM"
+    // Another tab needs its place.
+    let _ = press(mut s, '3')
+    assert !s.settings.nerd && look(mut s, 70, 24).contains("Nothing has been tasted yet")
+}
+
+test "what the stats say about the sound" {
+    let s = fresh()
+    playing(mut s)
+    s.settings.nerd = true
+    let on = vamplifier.radio.Playing { name: "Coffin Speakers", rate: .Some(48000), rates: [48000], bits: 16 }
+    let _ = hear(mut s, .Output(on.clone()))
+    assert look(mut s, 150, 60).contains("48 kHz, reduced to 16-bit")
+    let _ = hear(mut s, .Output(vamplifier.radio.Playing { bits: 32, ..on }))
+    assert look(mut s, 150, 60).contains("48 kHz, bit-perfect")
+}
+
+test "the mouse wheel scrolls what is under it" {
+    let s = fresh()
+    playing(mut s)
+    s.settings.nerd = true
+    let _ = look(mut s, 120, 16)
+    // Over the list, and over the stats.
+    let _ = send_bytes(mut s, "\x1b[<65;10;5M")
+    assert s.cursor.selected == 2 && s.nerd_skip == 0
+    let _ = send_bytes(mut s, "\x1b[<65;110;5M")
+    assert s.cursor.selected == 2 && s.nerd_skip == 3
+    let _ = send_bytes(mut s, "\x1b[<64;110;5M\x1b[<64;110;5M")
+    assert s.nerd_skip == 0
+}
+
+test "a trail knows its least, average and most, and draws the newest at the right" {
+    let t = Trail {}
+    assert t.bars(3, 8) == [.None, .None, .None]
+    for x in [4u64, 8, 0] { t.add(x) }
+    assert (t.now(), t.least, t.average(), t.most) == (0, 0, 4, 8)
+    // Each bar is the average of two seconds. The newest has only one so far.
+    assert t.bars(3, 8) == [.None, .Some(75), .Some(0)]
+    assert t.bars(1, 8) == [.Some(0)]
+    t.add(8)
+    assert t.bars(3, 8) == [.None, .Some(75), .Some(50)]
+    t.add(8)
+    assert t.bars(3, 8) == [.Some(75), .Some(50), .Some(100)]
+    for _ in 0..500u32 { t.add(8) }
+    assert t.recent.len() == 200
+}
+
+test "the volume in drops" {
+    let s = fresh()
+    for (volume, drops) in [(0u8, 0u64), (5, 1), (55, 5), (95, 9), (100, 10)] {
+        s.settings.volume = volume
+        std.test.assert_eq("$volume%", look(mut s, 100, 24).split("\u{1fa78}").len() - 1, drops)
+    }
+}
+
+test "the settings scroll on a low terminal" {
+    let s = fresh()
+    let _ = press(mut s, '4')
+    for _ in 0..10u32 { let _ = press(mut s, terminal.KEY_DOWN) }
+    assert look(mut s, 100, 14).contains("Ask stations for genre and encryption")
+}
+
+test "one click plays, and another one doesn't interrupt" {
+    let s = fresh()
+    assert s.hear(.Row(1), NOW) == [.Play(three()[1].clone()), .SaveSettings]
+    playing(mut s)
+    assert s.hear(.Row(1), NOW).is_empty()
+    assert s.hear(.Row(2), NOW) == [.Play(three()[2].clone()), .SaveSettings]
+}
+
+test "the button pauses, and plays the same station again" {
+    let s = fresh()
+    // With nothing on, it plays the selected station.
+    assert s.hear(.Toggle, NOW) == [.Play(three()[0].clone()), .SaveSettings]
+    playing(mut s)
+    assert s.hear(.Toggle, NOW) == [.Stop]
+    let _ = hear(mut s, .State(.Idle))
+    let text = look(mut s, 100, 24)
+    assert text.contains("► Play") && text.contains("Paused")
+    // The cursor is elsewhere, but the bar is about Mausoleum.
+    assert (s.selected() ?? quiet("none", 16, 48000)).name == "Crypt FM"
+    assert s.hear(.Toggle, NOW) == [.Play(three()[1].clone()), .SaveSettings]
+}
+
+test "the button is in the middle, whatever the width" {
+    let s = fresh()
+    playing(mut s)
+    for width in [60u16, 80, 101, 150] {
+        let text = look(mut s, width, 24)
+        for l in text.split("\n") {
+            if !l.contains("Pause ") { continue }
+            let left = l.split("❚❚")[0].str_width()
+            // The label is nine cells wide, with the marks as its second and third.
+            assert left + 4 >= width.to_u64() / 2 - 1 && left + 4 <= width.to_u64() / 2 + 2
+        }
+        assert text.contains("❚❚ Pause")
+    }
+}
+
+test "escape goes back to the stations from everywhere" {
+    let s = fresh()
+    let tabs: Vec<u32> = ['2', '3', '4', '5']
+    for key in tabs {
+        let _ = press(mut s, key)
+        assert !(s.tab is .Stations)
+        let _ = press(mut s, terminal.KEY_ESCAPE)
+        assert s.tab is .Stations
+    }
+    // A search goes first, because you may want to stay.
+    let _ = press(mut s, '3')
+    let _ = press(mut s, '/')
+    type_text(mut s, "x")
+    let _ = press(mut s, terminal.KEY_ENTER)
+    let _ = press(mut s, terminal.KEY_ESCAPE)
+    assert s.tab is .History && s.search.is_empty()
+    let _ = press(mut s, terminal.KEY_ESCAPE)
+    assert s.tab is .Stations
+}
+
+test "genres show when stations give them, and nothing does when none do" {
+    let s = fresh()
+    for width in [60u16, 80, 120] { assert !look(mut s, width, 24).contains("Genre") }
+    // Before you play it, or while you do.
+    let _ = s.hear(.Checked(three()[0].url.clone(), vamplifier.radio.Answer { locked: false, genre: "Gothic Rock" }), NOW)
+    let rows = look(mut s, 120, 24).split("\n")
+    assert rows[2].contains("Genre") && rows[3].contains("Gothic Rock")
+    let link = vamplifier.radio.Link { host: "example.org", security: "", server: "", genre: "Darkwave", in_ogg: true }
+    playing(mut s)
+    assert hear(mut s, .Link(link.clone())) == [.KeepGenres]
+    assert hear(mut s, .Link(link.clone())).is_empty()
+    assert hear(mut s, .Link(vamplifier.radio.Link { genre: "Various", ..link })).is_empty()
+    assert s.genre(three()[1]) == "Darkwave"
+    s.search = "gothic"
+    s.refresh("")
+    assert names(s) == ["Crypt FM"]
+}
+
+test "the sun and the moon" {
+    let s = fresh()
+    for width in [60u16, 80, 120] { assert look(mut s, width, 24).split("\n")[0].contains("\u{263c}") }
+    assert s.hear(.Light, NOW) == [.SaveSettings]
+    assert s.settings.light && look(mut s, 60, 24).split("\n")[0].contains("\u{263e}")
+}
+
+test "reasons are short in the list" {
+    assert short_reason(vamplifier.radio.LOCKED) == "Encryption not supported yet"
+    assert short_reason("the station doesn't answer") == "Doesn't answer"
+    assert short_reason("this station sends MP3, not FLAC") == "Sends MP3, not FLAC"
+    assert short_reason("no secure connection: x") == "No secure connection: x"
+    assert short_reason("").is_empty()
+    let s = fresh()
+    let _ = hear(mut s, .Station(three()[0].clone()))
+    let _ = hear(mut s, .State(.Failed("the station doesn't answer")))
+    // The list only marks it. The bar says why, or the line below that when the
+    // station isn't the last one you tried.
+    let rows = look(mut s, 80, 24).split("\n")
+    assert rows[3].contains("x   Crypt FM") && !rows[3].contains("answer")
+    assert rows[21].contains("Doesn't answer") && rows[22].trim().is_empty()
+    let _ = hear(mut s, .Station(three()[1].clone()))
+    assert look(mut s, 80, 24).split("\n")[22].contains("Crypt FM: the station doesn't answer")
+}
+
+test "a station you can't play yet has a lock with a line through it" {
+    let s = fresh()
+    let _ = s.hear(.Checked(three()[1].url.clone(), vamplifier.radio.Answer { locked: true, genre: "" }), NOW)
+    let app = tui.TestApp.new<Msg>(100, 24)
+    let _ = app.draw({ mut v => draw(mut s, mut v, 0) })
+    let row = app.text().split("\n")[4]
+    assert row.contains("\u{1f512}") && row.contains("Mausoleum")
+    // 9 is the code for a line through the text.
+    assert app.ansi_str().contains(";9;") || app.ansi_str().contains(";9m") || app.ansi_str().contains("[9m")
+    assert !app.text().contains("Encryption")
+    let _ = press(mut s, terminal.KEY_DOWN)
+    assert look(mut s, 100, 24).split("\n")[22].contains("Mausoleum: ")
+}
+
+test "names from outside can't send codes to the terminal" {
+    let evil = vamplifier.radio.Station { name: "Evil\x1b[2J FM", ..quiet("evil", 16, 48000) }
+    let s = Screen.new(Settings {}, [], from_bitdial([evil.clone(), three()[1].clone()]), [])
+    s.genres.insert(evil.url.clone(), "Goth\x1b[2J")
+    let _ = hear(mut s, .Station(evil.clone()))
+    let _ = hear(mut s, .State(.Failed("the station doesn't answer")))
+    for on in [evil.clone(), three()[1].clone()] {
+        let _ = hear(mut s, .Station(on.clone()))
+        let app = tui.TestApp.new<Msg>(120, 24)
+        let _ = app.draw({ mut v => draw(mut s, mut v, 0) })
+        assert app.text().contains("Evil") && !app.ansi_str().contains("\x1b[2J FM") && !app.text().contains("\x1b")
+        let _ = hear(mut s, .State(.Failed("the station doesn't answer")))
+    }
+}
+
+test "a long title goes on in a second line" {
+    assert two_lines("Rick Astley - Together Forever", 40) == ("Rick Astley - Together Forever", "")
+    assert two_lines("Rick Astley - Together Forever", 20) == ("Rick Astley", "Together Forever")
+    // The title alone is too long, so it breaks where it must.
+    assert two_lines("Rick Astley - Together Forever And Ever", 20) == ("Rick Astley -", "Together Forever An\u{2026}")
+    assert two_lines("Bauhaus", 4) == ("Bauh", "aus")
+    assert wrap_words("one two three", 7) == ["one two", "three"]
+    assert wrap_words("", 7) == [""]
+    for text in ["U2", "7", " ab", "a  b", "ab ", "\u{1f512}\u{1f512}"] { for width in 0..4u64 { let _ = two_lines(text, width) } }
+    let s = fresh()
+    playing(mut s)
+    s.genres.insert(three()[1].url.clone(), "Darkwave")
+    let _ = hear(mut s, .Track(vamplifier.radio.Track { artist: "Siouxsie and the Banshees", title: "Cities in Dust (Extended Version)" }))
+    let rows = look(mut s, 100, 24).split("\n")
+    assert rows[19].starts_with(" Mausoleum") && rows[19].contains("Darkwave") && rows[19].contains("Volume")
+    assert rows[20].contains("Siouxsie and the Banshees") && rows[20].contains("Pause") && rows[20].contains("FLAC 24-bit / 48 kHz")
+    assert rows[21].contains("Cities in Dust (Extended Version)") && rows[21].contains("Coffin Speakers")
+}
+
+test "messages go away, unless something is still going on" {
+    let s = fresh()
+    s.clock = 1_000_000_000
+    s.tell("Refreshed: 187 stations, nothing changed.")
+    assert look_at(mut s, 100, 24, 3_000).contains("Refreshed") && !look_at(mut s, 100, 24, 6_000).contains("Refreshed")
+    s.tell_busy("Fetching fresh blood...")
+    assert s.has_notice(3600 * 1_000_000_000)
+    let _ = press(mut s, terminal.KEY_DOWN)
+    assert !s.has_notice(0)
+}
+
+test "the live log" {
+    let s = fresh()
+    s.log_path = "~/vamplifier.log"
+    for i in 0..LOG_LINES + 10 { s.log(entry_line(info("station", "line $i"), "2026-12-28 22:10:31")) }
+    assert s.log_lines.len() == LOG_LINES
+    s.log(entry_line(warning("station", "the connection broke ".repeat(9)), "2026-12-28 22:10:32"))
+    s.log("someone's own nöte")
+    let _ = press(mut s, 'g')
+    assert !s.log_open
+    let _ = press(mut s, '5')
+    assert look(mut s, 100, 24).contains("Live log")
+    let _ = s.hear(.ShowLog, NOW)
+    for size in [(100u16, 24u16), (60, 24), (30, 8), (10, 3)] { let _ = look(mut s, size.0, size.1) }
+    let rows = look(mut s, 100, 24).split("\n")
+    assert rows[2].contains("LIVE LOG") && rows[2].contains("~/vamplifier.log")
+    // The newest is at the bottom, right above the bar.
+    assert rows[15].contains("someone's own nöte")
+    assert rows[11].contains("2026-12-28 22:10:32  WARN") && rows[14].contains("broke") && rows[10].contains("line 209")
+    // Escape closes the log first, and Enter doesn't knock on what you can't see.
+    let _ = press(mut s, terminal.KEY_ENTER)
+    assert s.knocks == 0
+    let _ = press(mut s, terminal.KEY_ESCAPE)
+    assert !s.log_open && s.tab is .About
+    let _ = press(mut s, 'g')
+    let _ = press(mut s, '1')
+    assert !s.log_open
+}
+
+test "light mode paints everything on Bone, without yellow" {
+    let s = fresh()
+    playing(mut s)
+    let _ = hear(mut s, .Output(vamplifier.radio.Playing { name: "Coffin Speakers", rate: .Some(44100) }))
+    assert press(mut s, 'l') == [.SaveSettings]
+    let app = tui.TestApp.new<Msg>(100, 24)
+    let _ = app.draw({ mut v => draw(mut s, mut v, 0) })
+    let ansi = app.ansi_str()
+    assert ansi.contains("48;2;246;239;230") && ansi.contains("38;2;20;11;16")
+    assert !ansi.contains("251;223;62")
+    assert !ansi.contains("\x1b[49m") && !ansi.contains(";49m") && !ansi.contains(";49;")
+}
+
+test "why the sound is resampled" {
+    let hires = flac.Format { sample_rate: 192000, channels: 2, bits_per_sample: 24 }
+    let on = vamplifier.radio.Playing { name: "Coffin Speakers", rate: .Some(48000), rates: [44100, 48000, 96000], bits: 24 }
+    assert resampled_text(hires, on) == "Resampled to 48 kHz, because this output can't play more than 96 kHz"
+    assert resampled_story(hires, on).contains("192 kHz, which this output doesn't support")
+    assert resampled_story(hires, on).contains("drops tones above 24 kHz")
+    let cd = flac.Format { sample_rate: 44100, channels: 2, bits_per_sample: 16 }
+    let usb = vamplifier.radio.Playing { name: "Crypt DAC", rate: .Some(48000), rates: [48000, 96000] }
+    assert resampled_text(cd, usb) == "Resampled to 48 kHz, because this output can't play 44.1 kHz"
+    assert !resampled_story(cd, usb).contains("drops")
+    assert resampled_text(cd, on).contains("keeps the output at that rate")
+}
+
+test "a station that leaves out the artist" {
+    let s = fresh()
+    playing(mut s)
+    let _ = hear(mut s, .Track(vamplifier.radio.Track { title: "Heart - 2023 Remaster" }))
+    assert look(mut s, 100, 24).contains(" Heart - 2023 Remaster  ")
+    let _ = hear(mut s, .Track(vamplifier.radio.Track {}))
+    let _ = hear(mut s, .Stats(vamplifier.radio.Stats { seconds: 10 }))
+    assert look(mut s, 100, 24).contains("No artist/title provided")
+}
+
+test "searching for vamp wakes somebody, for a while" {
+    let s = fresh()
+    let _ = press(mut s, '/')
+    type_text(mut s, "vam")
+    assert press(mut s, 'p').is_empty()
+    assert look_at(mut s, 100, 40, 12 * FRAME_MS).contains("V-V")
+    for size in [1u16, 4, 12, 30] { let _ = look_at(mut s, size * 4, size, (12 + size.to_u64()) * FRAME_MS) }
+    assert look_at(mut s, 100, 40, 60 * FRAME_MS).contains("██")
+    s.clock = FLIGHT.to_u64() * FRAME_MS * 1_000_000
+    let _ = s.hear(.Beat, NOW)
+    assert s.egg.is_none()
+    assert look(mut s, 100, 30).contains("Nothing matches")
+    // Any key sends it away sooner.
+    let _ = press(mut s, terminal.KEY_BACKSPACE)
+    let _ = press(mut s, 'p')
+    let _ = press(mut s, terminal.KEY_ESCAPE)
+    assert s.egg.is_none() && s.search.is_empty()
+}
+
+test "the About tab, and who lives there" {
+    let s = fresh()
+    s.log_path = "~/vamplifier.log"
+    let _ = press(mut s, '5')
+    let text = look(mut s, 100, 40)
+    for want in ["Version     $VERSION, your own build", "Blood $BLOOD_VERSION", "MIT", "~/vamplifier.log", "R.I.P.", "Please do not knock."] { std.test.assert_eq(want, text.contains(want), true) }
+    // Every knock shows something else, right away.
+    assert press(mut s, terminal.KEY_ENTER).is_empty()
+    assert look(mut s, 80, 24).contains("Who is there?")
+    let _ = s.hear(.Knock, NOW)
+    assert look(mut s, 100, 40).contains("Creeeeak...")
+    let _ = s.hear(.Knock, NOW)
+    assert look(mut s, 100, 40).contains("What music they make!")
+    assert look(mut s, 80, 24).contains("The children of the night. What music they make!")
+    let _ = press(mut s, 'l')
+    assert look(mut s, 100, 40).contains("Who turned on the light?!")
+    // It closes when you leave.
+    let _ = press(mut s, terminal.KEY_ESCAPE)
+    assert s.awake.is_none() && s.knocks == 0
+}
+
+test "the versions are the same as in package.blood" {
+    provide { std.sys.Host } {
+        let text = std.text.from_utf8_lossy(std.sys.Fs.read_regular_bounded("package.blood", 65536)?)
+        assert text.contains("version: \"$VERSION\"")
+        assert text.contains("toolchain: \"$BLOOD_VERSION\"")
+    }
+}

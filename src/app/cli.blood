@@ -1,0 +1,320 @@
+/// The commands: `vamp list`, `vamp play` and so on.
+namespace vamplifier.app
+
+priv const HELP: str = "Vamplifier, a hi-fi internet radio player. It only drinks FLAC.
+
+  vamp                      open the player
+  vamp list [words]         list the stations, or those with these words in their
+                            name, quality or source
+  vamp play <station>       play a station until you press Ctrl-C
+      --volume <0-100>      100 leaves the sound untouched
+      --sleep <minutes>     fade out and stop after this long
+  vamp add <address|file>   add your own stream or M3U playlist
+  vamp remove <station>     remove one of your own stations
+  vamp history              show the tracks you heard
+  vamp help, vamp version"
+
+@derive(Eq, Show)
+pub enum Order {
+    Screen
+    List(str)
+    Play { station: str, volume: Option<u8>, sleep: u32 }
+    Add(str)
+    Remove(str)
+    History
+    Help
+    Version
+}
+
+pub struct BadOrder { pub why: str }
+
+pub fn read_order(args: Vec<str>) -> Order fails { BadOrder } {
+    if args.is_empty() { return .Screen }
+    let rest = args.view_of()[1..].to_vec()
+    match args[0] {
+        "list" => .List(std.text.join(rest, " ")),
+        "play" => read_play(rest)?,
+        "add" => {
+            if rest.len() != 1 { fail BadOrder { why: "add needs one address or file" } }
+            .Add(rest[0].clone())
+        }
+        "remove" => {
+            if rest.is_empty() { fail BadOrder { why: "remove needs the name of one of your own stations" } }
+            .Remove(std.text.join(rest, " "))
+        }
+        "history" => .History,
+        "help" | "--help" | "-h" => .Help,
+        "version" | "--version" | "-V" => .Version,
+        _ => fail BadOrder { why: "there is no command \"${vamplifier.radio.clean(args[0])}\"" },
+    }
+}
+
+priv fn read_play(args: Vec<str>) -> Order fails { BadOrder } {
+    let words: Vec<str> = []
+    let volume: Option<u8> = .None
+    let sleep: u32 = 0
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if a != "--volume" && a != "--sleep" {
+            if a.starts_with("--") { fail BadOrder { why: "play has no option $a" } }
+            words.push(a)
+            continue
+        }
+        let n: Option<u64> = if i < args.len() { (try std.num.parse_u64(args[i])).ok() } else { .None }
+        i += 1
+        if a == "--volume" {
+            let .Some(v) = n else { fail BadOrder { why: "--volume needs a number from 0 to 100" } }
+            if v > 100 { fail BadOrder { why: "--volume needs a number from 0 to 100" } }
+            volume = .Some(v.to_u8())
+        } else {
+            let .Some(m) = n else { fail BadOrder { why: "--sleep needs a number of minutes" } }
+            if m == 0 || m > 1440 { fail BadOrder { why: "--sleep needs 1 to 1440 minutes" } }
+            sleep = m.to_u32()
+        }
+    }
+    if words.is_empty() { fail BadOrder { why: "play needs a station's name or address" } }
+    .Play { station: std.text.join(words, " "), volume, sleep }
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out(std.bytes.of_str("$line\n"))
+}
+
+priv fn complain(line: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("vamp: $line")
+    1
+}
+
+/// What needs the player.
+pub enum Session {
+    Screen
+    Play { station: vamplifier.radio.Station, volume: Option<u8>, sleep: u32 }
+}
+
+/// Runs a short command and gives the program's exit code, or gives the session
+/// that the user asked for.
+pub fn obey(order: Order) -> Result<Session, u8>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, http.Tls, http.HostLookup } {
+    if order is .Screen { return .Ok(.Screen) }
+    let shelf = Shelf.open()
+    if order is .Play { station, volume, sleep } {
+        return match choose(shelf, station) {
+            .Some(s) => .Ok(.Play { station: s.clone(), volume, sleep }),
+            .None => .Err(1),
+        }
+    }
+    .Err(run_short(order, shelf))
+}
+
+priv fn run_short(order: Order, shelf: Shelf) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, http.Tls, http.HostLookup } {
+    match order {
+        .Help => {
+            say(HELP)
+            0
+        }
+        .Version => {
+            say("Vamplifier $VERSION${if BUILD.is_empty() { "" } else { " ($BUILD)" }}, written in Blood $BLOOD_VERSION")
+            0
+        }
+        .List(words) => {
+            let found = all_stations(shelf).filter { s => s.found_by(words, "") }
+            if found.is_empty() { return complain(if words.is_empty() { "there are no stations" } else { "no station matches \"$words\"" }) }
+            for line in station_lines(found) { say(line) }
+            0
+        }
+        .History => show_history(shelf),
+        .Add(what) => add(shelf, what),
+        .Remove(words) => remove(shelf, words),
+        .Screen | .Play { .. } => 0,
+    }
+}
+
+/// One line per station, with the qualities below each other.
+pub fn station_lines(list: Vec<vamplifier.radio.Station>) -> Vec<str> {
+    let widest: u64 = 0
+    for s in list { widest = std.num.max(widest, s.name.str_width()) }
+    let out: Vec<str> = []
+    for s in list {
+        let label = if s.quality is .Some(q) { q.label() } else { "" }
+        let line = "${s.name}${" ".repeat(widest - s.name.str_width() + 2)}$label"
+        out.push(line.trim_end())
+    }
+    out
+}
+
+/// Your own stations first, then those of each source.
+priv fn all_stations(shelf: Shelf) -> Vec<vamplifier.radio.Station>
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, http.Tls, http.HostLookup } {
+    let out = shelf.own_stations() catch { ShelfError { why } => {
+        let _ = complain(why)
+        []
+    } }
+    let settings = shelf.settings() catch { ShelfError { why } => {
+        let _ = complain(why)
+        Settings {}
+    } }
+    for source in settings.sources {
+        if !source.on { continue }
+        let fresh = try vamplifier.radio.fetch_playlist(source)
+        let list = match fresh {
+            .Ok(text) => {
+                let _ = try shelf.keep_playlist(source.url, text)
+                vamplifier.radio.stations_of(source, text)
+            }
+            .Err(_) => {
+                let old = shelf.playlist(source)
+                let _ = complain("${no_answer(source.name)}, ${if old.is_empty() { "and there is no earlier list" } else { "so this is the last list we got" }}")
+                old
+            }
+        }
+        for s in list {
+            if !out.any({ x => x.url == s.url }) { out.push(s.clone()) }
+        }
+    }
+    out
+}
+
+/// Finds the one station the user means, or explains why that fails.
+priv fn choose(shelf: Shelf, words: str) -> Option<vamplifier.radio.Station>
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, http.Tls, http.HostLookup } {
+    let found: Vec<vamplifier.radio.Station> = if words.contains("://") {
+        // A stream can start right away. A playlist needs reading first.
+        if !vamplifier.radio.is_playlist(words) {
+            let url = vamplifier.radio.clean(words)
+            return .Some(vamplifier.radio.Station { name: vamplifier.radio.address_name(url), url, own: true })
+        }
+        vamplifier.radio.look(words) catch { vamplifier.radio.Failure { why, .. } => {
+            let _ = complain("can't play that: $why")
+            return .None
+        } }
+    } else {
+        pick(all_stations(shelf), words)
+    }
+    if found.len() == 1 { return .Some(found[0].clone()) }
+    if found.is_empty() {
+        let _ = complain("no station matches \"$words\"")
+    } else {
+        let _ = complain("which one?")
+        for line in station_lines(found) { std.sys.Stdio.eprintln("  $line") }
+    }
+    .None
+}
+
+/// The stations that match, or only the one with exactly this name.
+pub fn pick(list: Vec<vamplifier.radio.Station>, words: str) -> Vec<vamplifier.radio.Station> {
+    let exact = list.filter { s => s.name.lower() == words.lower() }
+    if exact.len() == 1 { return exact }
+    list.filter { s => s.matches(words) }
+}
+
+priv fn add(shelf: Shelf, what: str) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, http.Tls, http.HostLookup } {
+    let found: Vec<vamplifier.radio.Station> = if what.contains("://") {
+        vamplifier.radio.look(what) catch { vamplifier.radio.Failure { why, .. } => return complain("can't add that: $why") }
+    } else {
+        let bytes = std.sys.Fs.read_regular_bounded(what, 1024 * 1024) catch { std.sys.IoError { .. } => return complain("can't read $what") }
+        let list = vamplifier.radio.parse_m3u(std.text.from_utf8_lossy(bytes))
+        for s in mut list { s.own = true }
+        list
+    }
+    if found.is_empty() { return complain("there are no stations in $what") }
+    let _ = shelf.add_stations(found) catch { ShelfError { why } => return complain(why) }
+    for s in found { say("Added ${s.name}") }
+    0
+}
+
+priv fn remove(shelf: Shelf, words: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let own = shelf.own_stations() catch { ShelfError { why } => return complain(why) }
+    let found = pick(own, words)
+    if found.is_empty() { return complain("none of your own stations matches \"$words\"") }
+    if found.len() > 1 {
+        let _ = complain("which one?")
+        for line in station_lines(found) { std.sys.Stdio.eprintln("  $line") }
+        return 1
+    }
+    let _ = shelf.remove_station(found[0].url) catch { ShelfError { why } => return complain(why) }
+    say("Removed ${found[0].name}")
+    0
+}
+
+priv fn show_history(shelf: Shelf) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let list = shelf.history() catch { ShelfError { why } => return complain(why) }
+    if list.is_empty() { return complain("you haven't heard any tracks yet") }
+    for p in list { say("${local_time(p.at, "%F %H:%M")}  ${p.track.label()}  (${p.station})") }
+    0
+}
+
+priv fn playing_text(f: flac.Format, output: str) -> str { "Playing FLAC ${format_text(f)} on $output" }
+
+/// Plays one station and prints what happens, until it ends or the user stops it.
+pub fn play(desk: Desk, watcher: std.sys.SignalWatcher, station: vamplifier.radio.Station, volume: Option<u8>, sleep: u32) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals } {
+    let shelf = Shelf.open()
+    let settings = shelf.settings() catch { ShelfError { why } => {
+        let _ = complain(why)
+        Settings {}
+    } }
+    let log = Log.open()
+    let _ = log.write(start_entry())
+    say(station.name)
+    desk.order(.Output(settings.output.clone()))
+    desk.order(.Volume(volume ?? settings.volume))
+    if sleep > 0 { desk.order(.Sleep(sleep)) }
+    desk.order(.Play(station.clone()))
+    let format: Option<flac.Format> = .None
+    let output = ""
+    let playing = false
+    let helped = false
+    let last = ""
+    loop {
+        if ((try std.sys.Signals.try_recv(watcher)).ok() ?? .None).is_some() {
+            // The terminal shows "^C" without going to the next line.
+            if std.sys.Stdio.is_tty(1) { say("") }
+            return 0
+        }
+        let got = desk.inbox.recv_timeout(100_000_000)
+        let .Ok(m) = got else { continue }
+        let .Heard(u) = m else { continue }
+        if entry_of(station.name, u) is .Some(e) { let _ = log.write(e) }
+        let line = ""
+        match u {
+            .State(s) => {
+                if s is .Failed(why) { return complain(why) }
+                line = status_text(s)
+                if s is .Reviving(why) { line = "$line ($why)" }
+                playing = s is .Playing
+                if playing && format is .Some(f) { line = playing_text(f, output) }
+                if s is .Asleep {
+                    say(line)
+                    return 0
+                }
+            }
+            .Format(f) => format = .Some(f),
+            .Output(on) => {
+                output = vamplifier.radio.clean(on.name)
+                if playing && format is .Some(f) { line = playing_text(f, output) }
+                if !helped && format is .Some(f) && is_resampled(f, on.rate) {
+                    helped = true
+                    say(resampled_text(f, on))
+                    for h in resampled_help() { say("  $h".trim_end()) }
+                }
+            }
+            .Track(t) => {
+                if t.is_empty() { continue }
+                let now = unix_now()
+                say("${local_time(now, "%H:%M")}  ${t.label()}")
+                let kept = try shelf.remember(Played { at: now, station: station.name.clone(), track: t.clone() })
+                if kept is .Err(e) { let _ = complain(e.why) }
+            }
+            .TooSlow => line = TOO_SLOW,
+            .Station(_) | .Sleep(_) | .Levels(_) | .Outputs(_) | .Link(_) | .Stats(_) | .Problem(_) => (),
+        }
+        if !line.is_empty() && line != last {
+            say(line)
+            last = line
+        }
+    }
+}

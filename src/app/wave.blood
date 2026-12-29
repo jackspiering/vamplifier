@@ -1,0 +1,93 @@
+/// The sound wave above what is playing: thin bars, with the low tones in the
+/// middle and the high ones towards the edges. Below them is their reflection, as
+/// in a pool of blood.
+namespace vamplifier.app
+
+/// The player measures the sound this often.
+priv const STEP_NS: u64 = 50_000_000
+
+/// The levels and the peaks to show at a moment. Between two measurements they
+/// glide, so the wave can move at any number of frames per second.
+pub fn Screen.wave_at(s: Screen, now: u64) -> ([f64; 32], [f64; 32]) {
+    let gone = now - std.num.min(s.levels_at, now)
+    // Without a clock, such as in tests, there is nothing to glide.
+    let part = if s.levels_at == 0 { 1.0 } else { std.num.min(gone.to_f64() / STEP_NS.to_f64(), 1.0) }
+    let levels: [f64; 32] = [0.0; 32]
+    let peaks: [f64; 32] = [0.0; 32]
+    for i in 0..vamplifier.radio.BANDS {
+        levels[i] = s.levels_from[i] + (s.levels[i].to_f64() - s.levels_from[i]) * part
+        peaks[i] = s.peaks_from[i] + (s.peaks[i].to_f64() - s.peaks_from[i]) * part
+    }
+    (levels, peaks)
+}
+
+/// How high each of `count` bars is, from 0 to 100.
+priv fn heights(levels: [f64; 32], count: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let last = vamplifier.radio.BANDS - 1
+    let half = std.num.max((count - std.num.min(count, 1)).to_f64() / 2.0, 0.5)
+    for x in 0..count {
+        let at = std.num.min((x.to_f64() - half).abs() / half, 1.0) * last.to_f64()
+        let i = std.num.min(at.to_u64(), last - 1)
+        // A cosine between two bands leaves no corners.
+        let part = (1.0 - ((at - i.to_f64()) * 3.14159265).cos()) / 2.0
+        out.push((levels[i] * (1.0 - part) + levels[i + 1] * part + 0.5).to_u64())
+    }
+    out
+}
+
+/// A row of bars: how much of each cell is full, in eighths, or else its peak.
+priv fn bars(c: Ink, mut v: tui.View<Msg>, cells: Vec<u64>, caps: Vec<str>, colour: tui.Color, hangs: bool) {
+    let bar = tui.Style { foreground: colour, background: c.paper }
+    v.rich(tui.TextOptions { width: .Fill, foreground: colour, background: c.paper }) { mut v =>
+        for i in 0..cells.len() {
+            let n = cells[i]
+            if !caps[i].is_empty() {
+                v.span(caps[i], tui.Style { foreground: c.accent, background: c.paper })
+            } else if hangs && n > 0 && n < 8 {
+                // Eighths fill a cell from below, so for a bar that hangs, this paints
+                // what is under it.
+                v.span(STEPS[8 - n], tui.Style { foreground: c.paper, background: colour })
+            } else {
+                v.span(STEPS[n], bar)
+            }
+            // Not after the last one, or a line would be too long at odd widths.
+            if i + 1 < cells.len() { v.span(" ", bar) }
+        }
+    }
+}
+
+/// Draws the wave with `up` rows for the bars and `down` rows for the reflection.
+/// Without sound it is a flat line. The peaks float above it and come down slowly.
+pub fn wave(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, up: u64, down: u64, clock: u64) {
+    let count = (width + 1) / 2
+    let (levels, peaks) = s.wave_at(clock)
+    let now = heights(levels, count)
+    let top = heights(peaks, count)
+    // The peaks need some air above the highest bar.
+    let most = up * 8 - 3
+    for i in 0..up {
+        let row = up - 1 - i
+        let cells: Vec<u64> = []
+        let caps: Vec<str> = []
+        for x in 0..count {
+            let height = std.num.max(now[x] * most / 100, 1)
+            let peak = top[x] * most / 100 + 2
+            cells.push(if height > row * 8 { std.num.min(height - row * 8, 8) } else { 0 })
+            // Three lines at different heights make a peak come down smoothly.
+            let floats = height <= row * 8 && peak / 8 == row && row > 0
+            caps.push(if !floats { "" } else if peak % 8 < 3 { "▁" } else if peak % 8 < 6 { "─" } else { "▔" })
+        }
+        bars(c, mut v, cells, caps, c.dark_blood.tint(c.blood, (110 + 145 * (row + 1) / up).to_u8()), false)
+    }
+    for row in 0..down {
+        let cells: Vec<u64> = []
+        let caps: Vec<str> = []
+        for x in 0..count {
+            let depth = now[x] * down * 7 / 100
+            cells.push(if depth > row * 8 { std.num.min(depth - row * 8, 8) } else { 0 })
+            caps.push("")
+        }
+        bars(c, mut v, cells, caps, c.paper.tint(c.dark_blood, (200 - 110 * row / down).to_u8()), true)
+    }
+}

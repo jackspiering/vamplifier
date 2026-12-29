@@ -1,0 +1,71 @@
+/// The sound output, as the rest of Vamplifier sees it.
+namespace vamplifier.radio
+
+pub struct SoundError { pub why: str }
+
+/// Something that can play sound, such as headphones.
+@derive(Eq, Show)
+pub struct Output {
+    /// What the system calls it. Stays the same between sessions.
+    pub id: str
+    pub name: str
+}
+
+/// What the sound plays on now.
+@derive(Eq, Show)
+pub struct Playing {
+    /// "" when unknown.
+    pub name: str = ""
+    /// The rate it really runs at, when known. A rate other than the station's means
+    /// the system resamples.
+    pub rate: Option<u32> = .None
+    /// The rates it supports, from low to high. Empty when unknown.
+    pub rates: Vec<u32> = []
+    /// The most bits per sample it takes. 0 when unknown.
+    pub bits: u8 = 0
+}
+
+/// The rates to look for in what an output supports.
+pub const RATES: [u32; 12] = [8000, 16000, 22050, 32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000]
+
+/// The rate to set an output to for a station: the station's own when it can, or
+/// else the one that costs the least. `None` when nobody knows what it supports.
+pub fn best_rate(want: u32, supported: Vec<u32>) -> Option<u32> {
+    let best: Option<u32> = .None
+    for r in supported {
+        if r == want { return .Some(r) }
+        let .Some(b) = best else {
+            best = .Some(r)
+            continue
+        }
+        // Above the station's rate nothing gets lost, so take the lowest of those.
+        // Below it, take the highest. Whole steps come first, being the easiest to
+        // convert, but not when that costs tones that people hear.
+        let whole = r % want == 0 || want % r == 0 && r >= 44100
+        let was_whole = b % want == 0 || want % b == 0 && b >= 44100
+        let better = if (r > want) != (b > want) { r > want } else if whole != was_whole { whole } else if r > want { r < b } else { r > b }
+        if better { best = .Some(r) }
+    }
+    best
+}
+
+pub service Speaker {
+    /// The outputs to choose from.
+    fn outputs() -> Vec<Output>
+    /// Picks the output for the next `start`. "" follows the system's own choice,
+    /// and so does an output that isn't there.
+    fn choose(id: str)
+    /// Gets ready for 24-bit samples at `rate`, and moves the output to that rate
+    /// if it can. Returns the output's name.
+    fn start(rate: u32, channels: u8) -> str fails { SoundError }
+    /// Plays samples. Waits while the output has enough for now.
+    fn write(pcm: [u8]) fails { SoundError }
+    /// Waits until everything has been heard.
+    fn finish() fails { SoundError }
+    /// Silence, at once.
+    fn stop()
+    /// Lets go of the output and undoes what `start` changed about it.
+    fn release()
+    /// The system may move the sound, so ask now and then.
+    fn playing_on() -> Playing
+}

@@ -1,0 +1,66 @@
+namespace vamplifier.app
+
+test "a line in the log, as the issue template describes it" {
+    let e = warning("station", "Crypt FM: the connection broke")
+    assert entry_line(e, "2026-12-28 22:10:31") == "2026-12-28 22:10:31  WARN   station  Crypt FM: the connection broke"
+    assert entry_line(failure("file", "can't save\nthis"), "T") == "T  ERROR  file     can't save this"
+}
+
+test "the parts of a line in the log" {
+    assert split_line("2026-12-28 22:10:31  WARN   station  Crypt FM") == ("2026-12-28 22:10:31", "WARN", "station", "Crypt FM")
+    assert split_line("2026-12-28 22:10:31  ERROR  file     gone") == ("2026-12-28 22:10:31", "ERROR", "file", "gone")
+    for x in ["", "short", "2026-12-28 22:10 über alles, a line of someone else"] { assert split_line(x) == ("", "", "", x.clone()) }
+}
+
+test "the log hides passwords and what follows a question mark" {
+    assert hide_secrets("can't open https://me:secret@example.org/a?token=1 now") == "can't open https://...@example.org/a?... now"
+    assert hide_secrets("https://example.org:8000/a") == "https://example.org:8000/a"
+    assert hide_secrets("https://example.org/user@home") == "https://example.org/user@home"
+    assert hide_secrets("nothing here?") == "nothing here?"
+}
+
+test "what the player reports, in the log" {
+    let broke = vamplifier.radio.Problem { area: .Station, why: "the station doesn't answer", detail: "Timeout" }
+    assert entry_of("Crypt FM", .Problem(broke)) == .Some(warning("station", "Crypt FM: the station doesn't answer [Timeout]"))
+    assert entry_of("Crypt FM", .State(.Failed("it's gone"))) == .Some(failure("station", "Crypt FM: gave up, because it's gone"))
+    let on = vamplifier.radio.Playing { name: "Coffin Speakers", rate: .Some(48000), rates: [44100, 48000, 96000], bits: 24 }
+    assert entry_of("Crypt FM", .Output(on)) == .Some(info("output", "Coffin Speakers: 48 kHz, supports up to 24-bit / 96 kHz"))
+    // Whoever reads your log needn't know your taste in music.
+    assert entry_of("Crypt FM", .Track(vamplifier.radio.Track { title: "Dark Entries" })) == .None
+}
+
+test "the log starts over when it is full, and keeps the old one" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let l = Log { dir: "/logs/vamplifier" }
+        let _ = l.write(info("start", "one"))
+        let _ = l.write(info("start", "two"))
+        let text = std.text.from_utf8_lossy(std.sys.Fs.read_regular_bounded(l.path(), 4096)?)
+        assert text.split("\n").len() == 3 && text.contains("start    one")
+        assert l.tail(1).len() == 1 && l.tail(1)[0].contains("two") && l.tail(9).len() == 2
+        assert Log { dir: "/nowhere" }.tail(9).is_empty()
+        std.sys.Fs.write(l.path(), Vec.filled(LARGEST_LOG + 1, 'x'))?
+        let _ = l.write(info("start", "three"))
+        assert std.sys.Fs.stat(l.path())?.len < 100
+        assert std.sys.Fs.stat("${l.dir}/vamplifier.old.log")?.len == LARGEST_LOG + 1
+    }
+}
+
+test "what else ends up in the log" {
+    let s = fresh()
+    playing(mut s)
+    assert entry_about(s, .Heard(.TooSlow)) == .Some(warning("station", "Mausoleum: sends its music too slowly"))
+    assert entry_about(s, .Listed("https://a/b.m3u", .Err("gone"))) == .Some(warning("source", "https://a/b.m3u: gone"))
+    assert entry_about(s, .Refresh) == .None
+}
+
+test "a path from home" {
+    assert from_home("/home/me/.local/a", "/home/me") == "~/.local/a"
+    assert from_home("/home/mean/a", "/home/me") == "/home/mean/a"
+    assert from_home("/a", "") == "/a"
+}
+
+test "the system's name" {
+    assert read_system("NAME=\"X\"\nPRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\n", false) == "Debian GNU/Linux 13 (trixie)"
+    assert read_system("<key>ProductVersion</key>\n\t<string>27.2.1</string>", true) == "macOS 27.2.1"
+    assert read_system("", true).is_empty()
+}

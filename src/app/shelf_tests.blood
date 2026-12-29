@@ -1,0 +1,119 @@
+namespace vamplifier.app
+
+priv fn shelf(at: str) -> Shelf { Shelf { settings_dir: "$at/settings", data_dir: "$at/data", cache_dir: "$at/cache" } }
+
+priv fn radio(name: str) -> vamplifier.radio.Station {
+    vamplifier.radio.Station { name: name.clone(), url: "https://example.org/$name", quality: .Some(vamplifier.radio.Quality { bits: 24, rate: 96000 }) }
+}
+
+priv fn heard(title: str) -> Played {
+    Played { at: 1_798_000_000, station: "Crypt FM", track: vamplifier.radio.Track { artist: "Bauhaus", title: title.clone() } }
+}
+
+test "an empty shelf has sensible defaults" {
+    provide { std.sys.MemFs } {
+        let s = shelf("/home")
+        assert s.settings()? == Settings {}
+        assert s.favourites()?.is_empty()
+        assert s.history()?.is_empty()
+        assert s.playlist(vamplifier.radio.bitdial()).is_empty()
+    }
+}
+
+test "what goes on the shelf comes back" {
+    provide { std.sys.MemFs } {
+        let s = shelf("/home")
+        s.save_settings(Settings { volume: 35, last: "https://a/", animate: false })?
+        assert s.settings()? == Settings { volume: 35, last: "https://a/", animate: false }
+        assert s.toggle_favourite(radio("a"))?.len() == 1
+        assert s.toggle_favourite(radio("b"))?.len() == 2
+        assert s.toggle_favourite(radio("a"))? == [radio("b")]
+        assert s.favourites()? == [radio("b")]
+        assert s.add_stations([radio("x"), radio("y")])?.len() == 2
+        assert s.add_stations([radio("y"), radio("z")])?.len() == 3
+        assert s.remove_station(radio("y").url)? == [radio("x"), radio("z")]
+        s.keep_playlist(vamplifier.radio.BITDIAL, "#EXTM3U\n#EXTINF:-1,Crypt FM [FLAC 24-bit / 96 kHz]\nhttps://example.org/crypt\n")?
+        let mine = vamplifier.radio.Source { name: "Mine", url: "http://10.0.0.2/a.m3u" }
+        s.keep_playlist(mine.url, "http://10.0.0.2/one\nhttp://10.0.0.2/two\n")?
+        assert s.playlist(vamplifier.radio.bitdial()).len() == 1
+        let got = s.playlist(mine)
+        assert got.len() == 2 && got[0].source == "Mine"
+        // Only a source of your own may lead into your own network.
+        assert got[0].own && !s.playlist(vamplifier.radio.bitdial())[0].own
+    }
+}
+
+test "the history skips repeats and forgets the oldest" {
+    provide { std.sys.MemFs } {
+        let s = shelf("/home")
+        assert s.remember(heard("One"))?.len() == 1
+        assert s.remember(heard("One"))?.len() == 1
+        assert s.remember(heard("Two"))?.len() == 2
+        let many: Vec<Played> = []
+        for i in 0..LONGEST_HISTORY { many.push(heard("Song $i")) }
+        write(s.data_dir, "history.json", many)?
+        let list = s.remember(heard("Last"))?
+        assert list.len() == LONGEST_HISTORY
+        assert list[0].track.title == "Song 1"
+        assert list[LONGEST_HISTORY - 1].track.title == "Last"
+    }
+}
+
+test "a damaged file is kept aside, not overwritten" {
+    provide { std.sys.MemFs } {
+        let s = shelf("/home")
+        std.sys.Fs.make_dir_all("/home/data")?
+        std.sys.Fs.write("/home/data/favourites.json", std.bytes.of_str("[{\"name\": \"Cry"))?
+        let r = try s.toggle_favourite(radio("a"))
+        assert r is .Err(_)
+        assert std.sys.Fs.read_text("/home/data/favourites.json.damaged")? == "[{\"name\": \"Cry"
+        assert s.toggle_favourite(radio("a"))?.len() == 1
+    }
+}
+
+test "a setting from a later version, or a missing one, is no problem" {
+    provide { std.sys.MemFs } {
+        let s = shelf("/home")
+        std.sys.Fs.make_dir_all("/home/settings")?
+        std.sys.Fs.write("/home/settings/settings.json", std.bytes.of_str("{\"volume\": 200, \"moon\": \"full\"}"))?
+        assert s.settings()? == Settings {}
+    }
+}
+
+test "a settings file of an older version keeps working" {
+    provide { std.sys.MemFs } {
+        let s = shelf("/home")
+        std.sys.Fs.make_dir_all(s.settings_dir)?
+        std.sys.Fs.write("${s.settings_dir}/settings.json", std.bytes.of_str("{\"volume\": 40, \"last\": \"http://a/\", \"animate\": false}"))?
+        assert s.settings()? == Settings { volume: 40, last: "http://a/", animate: false }
+        assert s.settings()?.sources == [vamplifier.radio.bitdial()]
+    }
+}
+
+test "checks of servers count for a week, and for one version" {
+    provide { std.sys.MemFs } {
+        let s = shelf("/home")
+        let then: i64 = 1_798_000_000
+        let servers = Map.new<str, bool>()
+        let _ = servers.insert("https://a/", true)
+        s.keep_checks(Checks { version: VERSION, at: then, servers: servers.clone() })?
+        assert s.checks(then + 60).servers.get("https://a/")?
+        assert s.checks(then + 60).at == then
+        assert !s.checks(then + 8 * 24 * 3600).servers.contains("https://a/")
+        s.keep_checks(Checks { version: "0.1", at: then, servers })?
+        assert !s.checks(then + 60).servers.contains("https://a/")
+    }
+}
+
+test "the standard folders" {
+    if std.os.target() is .MacOs { return }
+    provide { std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("HOME", "/home/vlad")
+        std.sys.Env.TestControl.set("XDG_CACHE_HOME", "relative/is/ignored")
+        std.sys.Env.TestControl.set("XDG_DATA_HOME", "/data")
+        let s = Shelf.open()
+        assert s.settings_dir == "/home/vlad/.config/vamplifier"
+        assert s.data_dir == "/data/vamplifier"
+        assert s.cache_dir == "/home/vlad/.cache/vamplifier"
+    }
+}

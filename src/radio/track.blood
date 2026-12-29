@@ -1,0 +1,104 @@
+/// Track titles, from tags inside the FLAC stream or from ICY metadata.
+namespace vamplifier.radio
+
+@derive(Eq, Show, std.Json)
+pub struct Track { pub artist: str = "", pub title: str = "" }
+
+pub fn Track.is_empty(t: Track) -> bool { t.artist.is_empty() && t.title.is_empty() }
+
+pub fn Track.label(t: Track) -> str {
+    if t.artist.is_empty() { t.title.clone() } else if t.title.is_empty() { t.artist.clone() } else { "${t.artist} - ${t.title}" }
+}
+
+/// Some stations send "Title,1995", and leave the comma when they have no year.
+priv fn tidy_title(text: str) -> str {
+    let t = clean(text)
+    let parts = t.split(",")
+    let last = parts[parts.len() - 1].trim()
+    let year = std.num.parse_u64(last) ?? 0
+    let is_year = year >= 1900 && year < 2100
+    // "Venus in Furs, 1967" has a space, and may well be how the track is called.
+    if parts.len() < 2 || !last.is_empty() && !(is_year && t.ends_with(",$last")) { return t }
+    t[..t.len() - last.len() - 1].trim()
+}
+
+/// Reads a Vorbis comment block.
+pub fn read_tags(d: [u8]) -> Track {
+    let track = Track {}
+    let r = std.bytes.Reader.new(d)
+    let .Some(vendor) = r.u32_le() else { return track }
+    let .Some(_) = r.skip(vendor.to_u64()) else { return track }
+    let .Some(count) = r.u32_le() else { return track }
+    for _ in 0..count {
+        let .Some(n) = r.u32_le() else { break }
+        let .Some(raw) = r.take(n.to_u64()) else { break }
+        let text = std.text.from_utf8_lossy(raw)
+        let .Some((key, value)) = cut(text, "=") else { continue }
+        let k = key.upper()
+        if k == "ARTIST" { track.artist = clean(value) } else if k == "TITLE" { track.title = tidy_title(value) }
+    }
+    track
+}
+
+/// Reads "StreamTitle='Artist - Title';" from an ICY metadata block.
+pub fn read_icy(text: str) -> Option<Track> {
+    let .Some((_, rest)) = cut(text, "StreamTitle='") else { return .None }
+    // A title may contain quotes, so it ends at the last "';" before the next field.
+    let value = if cut(rest, "';StreamUrl=") is .Some((v, _)) {
+        v.clone()
+    } else if cut(rest, "';") is .Some((v, _)) {
+        v.clone()
+    } else {
+        return .None
+    }
+    let whole = tidy_title(value)
+    if cut(whole, " - ") is .Some((a, t)) {
+        return .Some(Track { artist: a.trim(), title: t.trim() })
+    }
+    .Some(Track { title: whole })
+}
+
+/// Takes ICY metadata out of a stream. It sits between the audio at a fixed distance.
+pub struct IcyFilter {
+    priv every: u64
+    priv until: u64
+    priv want: u64 = 0
+    priv block: std.bytes.Bytes
+}
+
+/// `every` is the station's `icy-metaint`. 0 means there is no metadata.
+pub fn IcyFilter.new(every: u64) -> IcyFilter { IcyFilter { every, until: every, block: std.bytes.Bytes.new() } }
+
+/// Appends the audio to `out` and returns the last title in this chunk.
+pub fn IcyFilter.feed(mut f: IcyFilter, chunk: [u8], mut out: std.bytes.Bytes) -> Option<Track> {
+    if f.every == 0 {
+        out.push_bytes(chunk)
+        return .None
+    }
+    let found: Option<Track> = .None
+    let at: u64 = 0
+    while at < chunk.len() {
+        if f.want > 0 {
+            let n = std.num.min(f.want, chunk.len() - at)
+            f.block.push_bytes(chunk[at..at + n])
+            f.want -= n
+            at += n
+            if f.want == 0 {
+                let t = read_icy(std.text.from_utf8_lossy(f.block))
+                if t.is_some() { found = t }
+                f.block.clear()
+                f.until = f.every
+            }
+        } else if f.until == 0 {
+            f.want = chunk[at].to_u64() * 16
+            at += 1
+            if f.want == 0 { f.until = f.every }
+        } else {
+            let n = std.num.min(f.until, chunk.len() - at)
+            out.push_bytes(chunk[at..at + n])
+            f.until -= n
+            at += n
+        }
+    }
+    found
+}

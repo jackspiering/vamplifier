@@ -1,0 +1,106 @@
+/// Splits a plain FLAC stream (no Ogg) into its header and frames.
+/// A frame has no length field, so its end is where the running CRC-16 is zero
+/// and the next frame's sync code follows.
+namespace vamplifier.radio
+
+pub struct FlacSplitter {
+    priv table: Vec<u16>
+    priv rx: std.bytes.Bytes
+    priv synced: bool = false
+    priv scan: u64 = 0
+    priv crc: u16 = 0
+    pub header: Vec<u8>
+    pub ready: bool = false
+    pub skipped: u64 = 0
+}
+
+priv const MAX_FRAME: u64 = 4_194_304
+
+priv fn flac_crc_table() -> Vec<u16> {
+    let table: Vec<u16> = Vec.with_capacity(256)
+    for i in 0..256u32 {
+        let r = i << 8
+        for _ in 0..8u32 {
+            r = if (r & 0x8000) != 0 { ((r << 1) ^ 0x8005) & 0xffff } else { (r << 1) & 0xffff }
+        }
+        table.push(r.to_u16())
+    }
+    table
+}
+
+pub fn FlacSplitter.new() -> FlacSplitter {
+    FlacSplitter { table: flac_crc_table(), rx: std.bytes.Bytes.new(), header: [] }
+}
+
+priv fn is_sync(d: [u8], at: u64) -> bool {
+    d[at] == 0xff && (d[at + 1] & 0xfe) == 0xf8
+}
+
+/// Length of the `fLaC` marker and metadata blocks, once all of it has arrived.
+priv fn header_len(d: [u8]) -> Option<u64> {
+    let at: u64 = 4
+    while at + 4 <= d.len() {
+        let last = (d[at] & 0x80) != 0
+        let size = (d[at + 1].to_u64() << 16) | (d[at + 2].to_u64() << 8) | d[at + 3].to_u64()
+        at += 4 + size
+        if at > d.len() { return .None }
+        if last { return .Some(at) }
+    }
+    .None
+}
+
+pub fn FlacSplitter.feed(mut s: FlacSplitter, chunk: [u8], mut out: Vec<Vec<u8>>) {
+    s.rx.push_bytes(chunk)
+    if !s.ready {
+        let found = header_len(s.rx.view_of())
+        let .Some(n) = found else { return }
+        s.header = s.rx.view_of()[..n].to_vec()
+        s.rx.consume(n)
+        s.ready = true
+    }
+    while true {
+        let have = s.rx.len()
+        if !s.synced {
+            let at: u64 = 0
+            while at + 2 <= have && !is_sync(s.rx.view_of(), at) { at += 1 }
+            s.skipped += at
+            s.rx.consume(at)
+            if s.rx.len() < 2 { return }
+            s.synced = true
+            s.scan = 0
+            s.crc = 0
+            continue
+        }
+        let end: u64 = 0
+        {
+            let d = s.rx.view_of()
+            let i = s.scan
+            let crc = s.crc.to_u32()
+            while i + 2 <= d.len() {
+                if i > 8 && crc == 0 && is_sync(d, i) {
+                    end = i
+                    break
+                }
+                crc = ((crc << 8) & 0xffff) ^ s.table[((crc >> 8) ^ d[i].to_u32()).to_u64()].to_u32()
+                i += 1
+            }
+            s.scan = i
+            s.crc = crc.to_u16()
+        }
+        if end > 0 {
+            out.push(s.rx.view_of()[..end].to_vec())
+            s.rx.consume(end)
+            s.scan = 0
+            s.crc = 0
+            continue
+        }
+        if s.scan > MAX_FRAME {
+            // This was not a real frame start. Look for the next one.
+            s.rx.consume(1)
+            s.skipped += 1
+            s.synced = false
+            continue
+        }
+        return
+    }
+}

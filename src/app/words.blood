@@ -1,0 +1,114 @@
+/// The texts that both the commands and the screen show.
+namespace vamplifier.app
+
+pub const VERSION: str = "0.12.0"
+
+pub fn status_text(s: vamplifier.radio.State) -> str {
+    match s {
+        .Idle => "Paused",
+        .Connecting => "Finding a vein...",
+        .Buffering => "Clotting...",
+        .Playing => "Playing",
+        .Reviving(_) => "Flatlined. Reviving...",
+        .Failed(_) => "Dead on arrival",
+        .Asleep => "Bled out. Good night.",
+    }
+}
+
+/// Why playing went wrong, or "".
+pub fn status_reason(s: vamplifier.radio.State) -> str {
+    match s {
+        .Reviving(why) => why.clone(),
+        .Failed(why) => why.clone(),
+        _ => "",
+    }
+}
+
+pub const NO_FAVOURITES: str = "Your blood bank is empty"
+pub const TOO_SLOW: str = "The station sends its music too slowly. Expect gaps."
+
+pub fn no_answer(source: str) -> str { "$source can't be reached" }
+
+/// Whether the system changes the sound to another rate. False when we can't tell.
+pub fn is_resampled(f: flac.Format, output: Option<u32>) -> bool {
+    let .Some(rate) = output else { return false }
+    rate != f.sample_rate
+}
+
+/// Cuts a text to at most `width` cells, with an ellipsis at the end.
+pub fn shorten(text: str, width: u64) -> str {
+    if text.str_width() <= width { return text.clone() }
+    let out = ""
+    for x in text.chars() {
+        let next = "$out${std.text.from_scalar(x)}"
+        if next.str_width() + 1 > width { break }
+        out = next
+    }
+    "$out\u{2026}"
+}
+
+/// "1 station", "90 stations".
+pub fn count_text(n: u64) -> str { if n == 1 { "1 station" } else { "$n stations" } }
+
+/// Such as "Resampled to 48 kHz, because this output can't play more than 96 kHz".
+pub fn resampled_text(f: flac.Format, on: vamplifier.radio.Playing) -> str {
+    "Resampled to ${vamplifier.radio.khz(on.rate ?? 0)}, because ${resampled_reason(f, on)}"
+}
+
+priv fn resampled_reason(f: flac.Format, on: vamplifier.radio.Playing) -> str {
+    let kept = "your system keeps the output at that rate"
+    if on.rates.is_empty() || on.rates.contains(f.sample_rate) { return kept }
+    let most = on.rates[on.rates.len() - 1]
+    if most < f.sample_rate { "this output can't play more than ${vamplifier.radio.khz(most)}" } else { "this output can't play ${vamplifier.radio.khz(f.sample_rate)}" }
+}
+
+/// The same for nerds.
+pub fn resampled_story(f: flac.Format, on: vamplifier.radio.Playing) -> str {
+    let mac = std.os.target() is .MacOs
+    let system = if mac { "macOS" } else { "PipeWire" }
+    let sent = vamplifier.radio.khz(f.sample_rate)
+    let rate = on.rate ?? 0
+    let now = vamplifier.radio.khz(rate)
+    let cause = if on.rates.is_empty() {
+        "the station sends $sent, but $system keeps the output at $now."
+    } else if !on.rates.contains(f.sample_rate) {
+        "the station sends $sent, which this output doesn't support. $system converts it to $now."
+    } else if mac {
+        "the output supports $sent, but something else set it to $now."
+    } else {
+        "the output supports $sent, but PipeWire keeps it at $now. Press ? to see how to change that."
+    }
+    if rate < 40000 || rate > f.sample_rate { return cause }
+    "$cause That drops tones above ${vamplifier.radio.khz(rate / 2)}. People hear up to 20 kHz."
+}
+
+pub fn format_text(f: flac.Format) -> str {
+    vamplifier.radio.Quality { bits: f.bits_per_sample, rate: f.sample_rate }.label()
+}
+
+/// How to let PipeWire follow the station. macOS needs no such setting.
+pub fn resampled_help() -> Vec<str> {
+    if std.os.target() is .MacOs {
+        return ["Your sound output doesn't run at the station's sample rate, so macOS", "converts the sound to the rate that it does run at."]
+    }
+    [
+        "PipeWire uses 48 kHz for everything unless you allow more. Put this in",
+        "~/.config/pipewire/pipewire.conf.d/rates.conf and log in again:",
+        "",
+        "context.properties = {",
+        "    default.clock.allowed-rates = [ 44100 48000 88200 96000 176400 192000 ]",
+        "}",
+        "",
+        "PipeWire only switches while no other program plays sound, and your",
+        "sound card must support the rate.",
+    ]
+}
+
+/// A moment as the user's clock shows it.
+pub fn local_time(at: i64, format: str) -> str needs { std.sys.Clock } {
+    let t = std.time.Timestamp { ns: at * 1_000_000_000 }
+    let here = (try std.time.local(t)).ok() ?? std.time.utc(t)
+    std.time.format_civil(here, format)
+}
+
+pub fn unix_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }

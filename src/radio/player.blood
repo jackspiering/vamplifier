@@ -1,0 +1,447 @@
+/// Plays stations: takes commands, keeps a cushion of sound and tells what happens.
+namespace vamplifier.radio
+
+pub enum Command {
+    Play(Station)
+    Stop
+    /// In percent. 100 leaves the samples untouched.
+    Volume(u8)
+    /// Fade out and stop after this many minutes. 0 turns the timer off.
+    Sleep(u32)
+    /// Play on this output from now on. "" is the system's own choice.
+    Output(str)
+    /// Report which outputs there are.
+    Outputs
+    Quit
+}
+
+@derive(Eq, Show)
+pub enum State {
+    Idle
+    Connecting
+    Buffering
+    Playing
+    /// The connection dropped, and all the sound we had is gone too.
+    Reviving(str)
+    Failed(str)
+    /// The sleep timer ended.
+    Asleep
+}
+
+pub enum Update {
+    /// Another station starts. All that follows is about this one.
+    Station(Station)
+    State(State)
+    Format(flac.Format)
+    Output(Playing)
+    Track(Track)
+    Levels([u8; 32])
+    /// The station sends its sound more slowly than it plays.
+    TooSlow
+    /// When the sleep timer ends, on the `Clock.now` scale.
+    Sleep(Option<u64>)
+    Outputs(Vec<Output>)
+    Link(Link)
+    /// Comes every second while a station is on.
+    Stats(Stats)
+    /// Something went wrong, whether you can hear it or not.
+    Problem(Problem)
+}
+
+/// What went wrong. The player usually goes on by itself.
+@derive(Eq, Show)
+pub struct Problem {
+    pub area: Area
+    pub why: str
+    /// What the system says about it, or "".
+    pub detail: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum Area { Station, Output }
+
+/// Numbers about the station that is on.
+@derive(Eq, Show)
+pub struct Stats {
+    /// Bytes per second over the last few seconds, and the bytes of sound in them.
+    pub speed: u64 = 0
+    pub unpacked: u64 = 0
+    /// Bytes since the station started, and the bytes of sound in them.
+    pub received: u64 = 0
+    pub decoded: u64 = 0
+    /// Microseconds of sound that wait to be played.
+    pub waiting: u64 = 0
+    pub seconds: u64 = 0
+    /// Blocks of sound that arrived damaged.
+    pub damaged: u64 = 0
+    /// How often the connection dropped, and how often the sound ran out.
+    pub drops: u32 = 0
+    /// How often we connected, or tried to.
+    pub tries: u32 = 0
+    pub gaps: u32 = 0
+}
+
+/// Hears what the player does. Must not wait: that would interrupt the sound.
+pub shareable service Listener { fn tell(move u: Update) }
+
+/// Sound to collect before playing, and after running dry.
+priv const CUSHION_US: u64 = 2_000_000
+priv const LARGEST_CUSHION_US: u64 = 8_000_000
+/// Running dry twice within this time means the station is too slow.
+priv const SLOW_NS: u64 = 120_000_000_000
+priv const FADE_NS: u64 = 30_000_000_000
+/// The output holds about this many slices, so the levels wait as long.
+priv const AHEAD: u64 = 5
+/// How often the output may fail in a row before we give up.
+priv const SOUND_TRIES: u32 = 5
+priv const SECOND: u64 = 1_000_000_000
+/// Stations send in bursts, so the speed is an average over this many seconds.
+priv const SPEED_OVER: u64 = 5
+
+priv enum End {
+    Switch(Station)
+    Stopped
+    Slept
+    Failed(str)
+    Quit
+}
+
+priv struct Player {
+    volume: u8
+    /// The volume of the last samples, so the next ones can glide from there.
+    gain: f64
+    sleep_at: Option<u64> = .None
+    /// The user chose another output, so the speaker has to start again.
+    moved: bool = false
+    meter: Meter
+    wide: Vec<u8> = []
+}
+
+/// Obeys commands until told to quit. Runs in a task of its own.
+pub fn run(commands: std.sync.Channel<Command>, volume: u8)
+    needs { Speaker, Listener, Handshake, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
+    let p = Player { volume, gain: loudness(volume), meter: Meter.new() }
+    let next: Option<Station> = .None
+    loop {
+        let now = std.mem.replace(mut next, .None)
+        let end: End = match move now {
+            .Some(s) => p.play(s, commands),
+            .None => {
+                let .Ok(c) = (try commands.recv()) else { break }
+                match p.obey(c) {
+                    .Some(e) => e,
+                    .None => continue,
+                }
+            }
+        }
+        match move end {
+            .Switch(s) => {
+                next = .Some(s)
+                continue
+            }
+            .Quit => break,
+            .Stopped => {
+                Speaker.release()
+                Listener.tell(.State(.Idle))
+            }
+            .Slept => {
+                Speaker.release()
+                Listener.tell(.State(.Asleep))
+            }
+            .Failed(why) => {
+                Speaker.release()
+                Listener.tell(.State(.Failed(why)))
+            }
+        }
+        // The timer belongs to what was playing.
+        if p.sleep_at.is_some() {
+            p.sleep_at = .None
+            Listener.tell(.Sleep(.None))
+        }
+    }
+    Speaker.release()
+}
+
+priv fn Player.obey(mut p: Player, move c: Command) -> Option<End> needs { Speaker, Listener, std.sys.Clock } {
+    match move c {
+        .Play(s) => .Some(.Switch(s)),
+        .Stop => .Some(.Stopped),
+        .Quit => .Some(.Quit),
+        .Volume(v) => {
+            p.volume = std.num.min(v, 100)
+            .None
+        }
+        .Sleep(minutes) => {
+            p.sleep_at = if minutes == 0 { .None } else { .Some(std.sys.Clock.now() + minutes.to_u64() * 60 * SECOND) }
+            Listener.tell(.Sleep(p.sleep_at))
+            .None
+        }
+        .Output(id) => {
+            Speaker.choose(id)
+            p.moved = true
+            .None
+        }
+        .Outputs => {
+            Listener.tell(.Outputs(Speaker.outputs()))
+            .None
+        }
+    }
+}
+
+priv fn Player.obey_all(mut p: Player, commands: std.sync.Channel<Command>) -> Option<End> needs { Speaker, Listener, std.sys.Clock } {
+    if p.sleep_at is .Some(at) && std.sys.Clock.now() >= at { return .Some(.Slept) }
+    loop {
+        let r = commands.try_recv()
+        if r is .Err(.Empty) { return .None }
+        let .Ok(c) = r else { return .Some(.Quit) }
+        let e = p.obey(c)
+        if e.is_some() { return e }
+    }
+}
+
+/// The volume to reach now: the user's, lowered while the sleep timer fades out.
+priv fn target(p: Player) -> f64 needs { std.sys.Clock } {
+    let v = loudness(p.volume)
+    let .Some(at) = p.sleep_at else { return v }
+    let now = std.sys.Clock.now()
+    let left = if at > now { at - now } else { 0 }
+    if left >= FADE_NS { return v }
+    let x = left.to_f64() / FADE_NS.to_f64()
+    v * x * x
+}
+
+priv fn Player.play(mut p: Player, station: Station, commands: std.sync.Channel<Command>) -> End
+    needs { Speaker, Listener, Handshake, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
+    Listener.tell(.Station(station.clone()))
+    Listener.tell(.State(.Connecting))
+    p.gain = target(p)
+    p.moved = false
+    let q = Queue.new()
+    let end: End = .Stopped
+    scope {
+        let feeder = fork { feed(station, q) }
+        let now = std.sys.Clock.now()
+        let deck = Deck { started: now, stats_at: now + SECOND }
+        end = deck.run(mut p, q, commands)
+        // Everything but a failure should fall silent at once.
+        if !(end is .Failed(_)) { Speaker.stop() }
+        std.sync.Channel.close(q.pieces)
+        std.tasks.Task.cancel(move feeder)
+    }
+    std.sync.Channel.release(q.pieces)
+    end
+}
+
+/// One station on its way from the queue to the speaker.
+priv struct Deck {
+    ready: std.VecDeque<Piece> = std.VecDeque.new<Piece>()
+    /// Drops and refusals in `ready`. Nothing before them is worth waiting for.
+    breaks: u64 = 0
+    holding: bool = true
+    cushion: u64 = CUSHION_US
+    dry_at: Option<u64> = .None
+    format: Option<flac.Format> = .None
+    /// Whether the speaker is open for `format`.
+    open: bool = false
+    sound_failures: u32 = 0
+    output: Playing = Playing {}
+    check_at: u64 = 0
+    track: Track = Track {}
+    state: State = .Connecting
+    levels: std.VecDeque<[u8; 32]> = std.VecDeque.new<[u8; 32]>()
+    started: u64 = 0
+    stats: Stats = Stats {}
+    stats_at: u64 = 0
+    /// The last few seconds.
+    arrivals: std.VecDeque<Arrival> = std.VecDeque.new<Arrival>()
+}
+
+/// How many bytes had arrived at a moment, and the bytes of sound in them.
+@derive(Copy)
+priv struct Arrival { at: u64, bytes: u64, sound: u64 }
+
+/// Reports the numbers once a second.
+priv fn count(mut d: Deck, q: Queue) needs { Listener, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if now < d.stats_at { return }
+    d.stats_at = now + SECOND
+    let bytes = q.received.load(.Relaxed)
+    let sound = q.decoded.load(.Relaxed)
+    d.arrivals.push_back(Arrival { at: now, bytes, sound })
+    if d.arrivals.len() > SPEED_OVER + 1 { let _ = d.arrivals.pop_front() }
+    let from = Arrival { at: d.started, bytes: 0, sound: 0 }
+    if d.arrivals.len() > 1 && d.arrivals.front() is .Some(first) { from = first.to_owned() }
+    let ms = std.num.max((now - from.at) / 1_000_000, 1)
+    d.stats.speed = (bytes - from.bytes) * 1000 / ms
+    d.stats.unpacked = (sound - from.sound) * 1000 / ms
+    d.stats.received = bytes
+    d.stats.decoded = sound
+    d.stats.tries = q.tries.load(.Relaxed)
+    d.stats.damaged = q.damaged.load(.Relaxed)
+    d.stats.waiting = q.waiting.load(.Acquire)
+    d.stats.seconds = (now - d.started) / SECOND
+    Listener.tell(.Stats(d.stats.clone()))
+}
+
+priv fn Deck.enter(mut d: Deck, move state: State) needs { Listener } {
+    if d.state == state { return }
+    d.state = state.clone()
+    Listener.tell(.State(state))
+}
+
+/// Moves everything that has arrived to `ready`, after waiting up to `ms` for the first.
+priv fn Deck.collect(mut d: Deck, q: Queue, ms: u64) {
+    if ms > 0 {
+        if (try_wait(q, ms)) is .Some(x) { d.take(x) }
+    }
+    while q.pieces.try_recv() is .Ok(x) { d.take(x) }
+}
+
+priv fn try_wait(q: Queue, ms: u64) -> Option<Piece> { q.pieces.recv_timeout(ms * 1_000_000).ok() }
+
+priv fn Deck.take(mut d: Deck, move x: Piece) {
+    if x is .Down(_) || x is .Refused(_) { d.breaks += 1 }
+    d.ready.push_back(x)
+}
+
+priv fn Deck.run(mut d: Deck, mut p: Player, q: Queue, commands: std.sync.Channel<Command>) -> End
+    needs { Speaker, Listener, std.sys.Clock, std.tasks.Tasks } {
+    loop {
+        if p.obey_all(commands) is .Some(end) { return end }
+        count(mut d, q)
+        d.collect(q, if d.holding || d.ready.is_empty() { 50 } else { 0 })
+        if d.holding {
+            let have = q.waiting.load(.Acquire)
+            if have > 0 { d.enter(.Buffering) }
+            if have < d.cushion && d.breaks == 0 { continue }
+            d.holding = false
+        }
+        let .Some(piece) = d.ready.pop_front() else {
+            d.ran_dry()
+            continue
+        }
+        match move piece {
+            .Track(t) => {
+                if t == d.track { continue }
+                d.track = t.clone()
+                Listener.tell(.Track(t))
+            }
+            .Link(l) => Listener.tell(.Link(l)),
+            .Format(f) => {
+                if d.format is .Some(old) && old == f { continue }
+                if d.open {
+                    // Let the old format play out. A failure shows up at the next start.
+                    let _ = try Speaker.finish()
+                    d.open = false
+                }
+                d.format = .Some(f)
+                Listener.tell(.Format(f))
+            }
+            .Pcm(pcm) => {
+                let .Some(f) = d.format else { continue }
+                let _ = q.waiting.fetch_sub(duration_us(pcm.len(), f), .AcqRel)
+                if d.sound(mut p, f, pcm, q, commands) is .Some(end) { return end }
+            }
+            .Down(f) => {
+                d.breaks -= 1
+                d.stats.drops += 1
+                Listener.tell(.Problem(Problem { area: .Station, why: f.why.clone(), detail: f.detail.clone() }))
+                // With new sound already here, nobody needs to know.
+                if q.waiting.load(.Acquire) > 0 { continue }
+                d.holding = true
+                d.enter(.Reviving(f.why))
+            }
+            .Refused(f) => {
+                Listener.tell(.Problem(Problem { area: .Station, why: f.why.clone(), detail: f.detail.clone() }))
+                if d.open { let _ = try Speaker.finish() }
+                return .Failed(f.why)
+            }
+        }
+    }
+}
+
+priv fn Deck.ran_dry(mut d: Deck) needs { Listener, std.sys.Clock } {
+    d.holding = true
+    d.enter(.Buffering)
+    d.stats.gaps += 1
+    let now = std.sys.Clock.now()
+    if d.dry_at is .Some(at) && now - at < SLOW_NS {
+        Listener.tell(.TooSlow)
+        d.cushion = std.num.min(d.cushion * 2, LARGEST_CUSHION_US)
+    }
+    d.dry_at = .Some(now)
+}
+
+/// Plays one block of samples in slices of 50 ms, so commands take effect quickly.
+priv fn Deck.sound(mut d: Deck, mut p: Player, f: flac.Format, pcm: [u8], q: Queue, commands: std.sync.Channel<Command>) -> Option<End>
+    needs { Speaker, Listener, std.sys.Clock, std.tasks.Tasks } {
+    widen(pcm, f.bits_per_sample, mut p.wide)
+    let slice = std.num.max(f.sample_rate.to_u64() / 20, 1) * f.channels.to_u64() * 3
+    let at: u64 = 0
+    while at < p.wide.len() {
+        let end = p.obey_all(commands)
+        if end.is_some() { return end }
+        count(mut d, q)
+        if p.moved {
+            p.moved = false
+            if d.open { Speaker.stop() }
+            d.open = false
+        }
+        if !d.open {
+            let r = try Speaker.start(f.sample_rate, f.channels)
+            match r {
+                .Ok(name) => {
+                    d.open = true
+                    d.output = Playing { name }
+                    d.check_at = std.sys.Clock.now() + SECOND
+                    Listener.tell(.Output(d.output.clone()))
+                }
+                .Err(e) => {
+                    if d.sound_failed(e.why) { return .Some(.Failed(e.why.clone())) }
+                    continue
+                }
+            }
+        }
+        let to = std.num.min(at + slice, p.wide.len())
+        d.levels.push_back(p.meter.read(p.wide.view_of()[at..to], f.channels, f.sample_rate))
+        if d.levels.len() > AHEAD && d.levels.pop_front() is .Some(l) { Listener.tell(.Levels(l)) }
+        let gain = target(p)
+        scale(mut p.wide.slice_mut(at, to), f.channels, p.gain, gain)
+        p.gain = gain
+        let r = try Speaker.write(p.wide.view_of()[at..to])
+        at = to
+        if r is .Err(e) {
+            // The output went away or changed. Try again with a fresh one.
+            d.open = false
+            if d.sound_failed(e.why) { return .Some(.Failed(e.why.clone())) }
+            continue
+        }
+        d.enter(.Playing)
+        d.check_output()
+    }
+    .None
+}
+
+/// Counts a failure of the output, and says whether to give up. Later failures
+/// are followed by a pause, because a new output may need a moment.
+priv fn Deck.sound_failed(mut d: Deck, why: str) -> bool needs { Listener, std.tasks.Tasks } {
+    Listener.tell(.Problem(Problem { area: .Output, why: why.clone() }))
+    d.sound_failures += 1
+    if d.sound_failures >= SOUND_TRIES { return true }
+    if d.sound_failures > 1 { let _ = try std.tasks.sleep(std.time.millis(500)) }
+    false
+}
+
+/// Asks now and then what the sound plays on and at which rate, and passes on
+/// changes. The system may move the sound, such as when an output is unplugged.
+priv fn Deck.check_output(mut d: Deck) needs { Speaker, Listener, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if now < d.check_at { return }
+    d.check_at = now + 5 * SECOND
+    d.sound_failures = 0
+    let on = Speaker.playing_on()
+    if on.name.is_empty() { on.name = d.output.name.clone() }
+    if on == d.output { return }
+    d.output = on.clone()
+    Listener.tell(.Output(on))
+}

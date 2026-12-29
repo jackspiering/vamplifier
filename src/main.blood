@@ -1,0 +1,109 @@
+/// Wires the program to the system it runs on. The screen needs the main thread,
+/// so the player gets a task of its own.
+namespace vamplifier
+
+/// The player has a TLS of its own, which lets it hear what stations choose.
+priv fn player(desk: vamplifier.app.Desk)
+    needs { vamplifier.radio.Speaker, vamplifier.radio.Listener, std.sys.Random, std.sys.TlsRoots, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
+    let ear = vamplifier.radio.Ear.new()
+    listen_in(ear, desk)
+    let _ = std.sync.Mutex.into_inner(move ear)
+}
+
+priv fn listen_in(ear: std.sync.Mutex<vamplifier.radio.Ear>, desk: vamplifier.app.Desk)
+    needs { vamplifier.radio.Speaker, vamplifier.radio.Listener, std.sys.Random, std.sys.TlsRoots, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
+    provide { std.sys.Net.Overhear(ear), vamplifier.radio.Handshake.Heard(ear) } {
+        provide { http.tls.Live } { vamplifier.radio.run(desk.commands, 100) }
+    }
+}
+
+priv fn mac_player(slot: std.sync.Mutex<MacSlot>, desk: vamplifier.app.Desk)
+    needs { vamplifier.mac.Audio, vamplifier.mac.Bell, std.Unsafe, vamplifier.radio.Listener, std.sys.Random, std.sys.TlsRoots, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
+    provide { vamplifier.radio.Speaker.Mac(slot) } { player(desk) }
+}
+
+priv fn pulse_player(slot: std.sync.Mutex<PulseSlot>, address: PulseAddress, desk: vamplifier.app.Desk)
+    needs { std.sys.Unix, std.sys.Fs, vamplifier.radio.Listener, std.sys.Random, std.sys.TlsRoots, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
+    provide { vamplifier.radio.Speaker.Pulse(slot, address) } { player(desk) }
+}
+
+/// Runs the screen, or plays one station, on this thread.
+priv fn front(session: vamplifier.app.Session, watcher: std.sys.SignalWatcher, desk: vamplifier.app.Desk, wake: terminal.WakeChannel) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.sys.Net, std.sys.Poll, http.Tls, http.HostLookup,
+        std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.Tasks, vamplifier.app.Usage } {
+    if session is .Play { station, volume, sleep } { return vamplifier.app.play(desk, watcher, station, volume, sleep) }
+    let errands = vamplifier.app.Errands.new()
+    let code: u8 = 0
+    scope {
+        let runner = fork { vamplifier.app.run_errands(errands, desk) }
+        let checkers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        for _ in 0..vamplifier.app.CHECKERS { checkers.push(fork { vamplifier.app.run_checks(errands, desk) }) }
+        let beater = fork { vamplifier.app.run_beats(errands, desk) }
+        code = vamplifier.app.show_screen(desk, watcher, wake, errands)
+        // The music should end now, and an errand may take a few seconds more.
+        desk.order(.Quit)
+        errands.close()
+        std.tasks.Task.cancel(move runner)
+        std.tasks.Task.cancel(move beater)
+        for c in move checkers { std.tasks.Task.cancel(move c) }
+    }
+    vamplifier.app.Errands.release(move errands)
+    code
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.PoolTasks, http.DnsLookup, http.tls.Live, vamplifier.app.Usage } {
+        let order = vamplifier.app.read_order(std.os.args()) catch { vamplifier.app.BadOrder { why } => {
+            std.sys.Stdio.eprintln("vamp: $why. Try \"vamp help\".")
+            return 2
+        } }
+        let session = match vamplifier.app.obey(order) {
+            .Ok(s) => s.clone(),
+            .Err(code) => return code,
+        }
+        // Catching these lets the player give the sound output its own settings
+        // back. It must happen before there are other threads.
+        let made = try std.sys.Signals.open([.Int, .Term, .Hup])
+        let watcher = match move made {
+            .Ok(w) => move w,
+            .Err(_) => {
+                std.sys.Stdio.eprintln("vamp: can't listen for Ctrl-C")
+                return 1
+            }
+        }
+        let wake = terminal.WakeChannel.open()
+        let desk = vamplifier.app.Desk { commands: std.sync.Channel.new(0), inbox: std.sync.Channel.new(0), waker: wake.waker() }
+        let code: u8 = 0
+        provide { vamplifier.radio.Listener.Post(desk) } {
+            if std.os.target() is .MacOs {
+                provide { std.Unsafe } {
+                    provide { vamplifier.mac.Audio, vamplifier.mac.Bell } {
+                        let slot = MacSlot.new()
+                        scope {
+                            let player = fork { mac_player(slot, desk) }
+                            code = front(session, watcher, desk, wake)
+                            desk.order(.Quit)
+                            let _ = std.tasks.Task.join_ok(move player)
+                        }
+                        close_mac(move slot)
+                    }
+                }
+            } else {
+                let slot = PulseSlot.new()
+                let address = PulseAddress.find()
+                scope {
+                    let player = fork { pulse_player(slot, address, desk) }
+                    code = front(session, watcher, desk, wake)
+                    desk.order(.Quit)
+                    let _ = std.tasks.Task.join_ok(move player)
+                }
+                close_pulse(move slot)
+            }
+        }
+        std.sync.Channel.release(desk.commands)
+        std.sync.Channel.release(desk.inbox)
+        terminal.WakeChannel.close(move wake)
+        std.sys.Signals.close(move watcher) ?? ()
+        code
+    }
+}

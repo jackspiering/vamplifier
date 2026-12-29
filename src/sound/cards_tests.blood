@@ -1,0 +1,51 @@
+namespace vamplifier
+
+test "a USB card tells what it can play" {
+    let text = "Crypt DAC at usb-0000:00:14.0-2, high speed : USB Audio
+
+Playback:
+  Status: Stop
+  Interface 1
+    Altset 1
+    Format: S16_LE
+    Rates: 44100, 48000
+    Bits: 16
+  Interface 1
+    Altset 2
+    Format: S32_LE
+    Rates: 44100, 48000, 96000, 192000
+    Bits: 24
+
+Capture:
+  Interface 2
+    Rates: 8000 - 384000 (continuous)
+    Bits: 32
+"
+    assert read_usb(text) == Limits { rates: [44100, 48000, 96000, 192000], bits: 24 }
+    assert read_usb("Playback:\n  Rates: 32000 - 50000 (continuous)\n") == Limits { rates: [32000, 44100, 48000] }
+    assert read_usb("") == Limits {}
+}
+
+test "a card on the mainboard tells what each output can play" {
+    let text = "Codec: Realtek ALC256
+Node 0x02 [Audio Output] wcaps 0x41d: Stereo Amp-Out
+  Device: name=\"ALC256 Analog\", type=\"Audio\", device=0
+  PCM:
+    rates [0x60]: 44100 48000
+    bits [0xe]: 16 20 24
+    formats [0x1]: PCM
+Node 0x06 [Audio Output] wcaps 0x611: Stereo Digital
+  Device: name=\"ALC256 Digital\", type=\"SPDIF\", device=1
+  PCM:
+    rates [0x5e0]: 44100 48000 88200 96000 192000
+    bits [0x1e]: 16 20 24 32
+Node 0x08 [Audio Input] wcaps 0x10051b: Stereo Amp-In
+  Device: name=\"ALC256 Analog\", type=\"Audio\", device=0
+  PCM:
+    rates [0x5e0]: 192000
+    bits [0x1e]: 32
+"
+    assert read_codec(text, 0) == Limits { rates: [44100, 48000], bits: 24 }
+    assert read_codec(text, 1) == Limits { rates: [44100, 48000, 88200, 96000, 192000], bits: 32 }
+    assert read_codec(text, 3) == Limits {}
+}

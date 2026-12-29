@@ -1,0 +1,262 @@
+/// Runs the full-screen player: connects keys, news and drawing to the outside.
+namespace vamplifier.app
+
+pub enum Job {
+    /// Download a source's playlist.
+    List(vamplifier.radio.Source)
+    /// Find out what plays at an address.
+    Look(str)
+}
+
+/// What the screen leaves to tasks, so it never waits for the network.
+pub struct Errands {
+    pub jobs: std.sync.Channel<Job>
+    /// Addresses of stations to ask about themselves.
+    pub checks: std.sync.Channel<str>
+    /// A message here says that something starts to move.
+    pub beats: std.sync.Channel<bool>
+    /// Whether something still moves.
+    pub lively: std.sync.Atomic<bool>
+    /// How many of them are left.
+    pub unchecked: std.sync.Atomic<u64>
+    /// Set when the user leaves.
+    pub over: std.sync.Atomic<bool>
+}
+
+pub fn Errands.new() -> Errands {
+    Errands { jobs: std.sync.Channel.new(0), checks: std.sync.Channel.new(0), beats: std.sync.Channel.new(0), lively: std.sync.Atomic.new(false), unchecked: std.sync.Atomic.new(0), over: std.sync.Atomic.new(false) }
+}
+
+/// Lets the tasks end.
+pub fn Errands.close(e: Errands) {
+    e.over.store(true, .Release)
+    std.sync.Channel.close(e.jobs)
+    std.sync.Channel.close(e.checks)
+    std.sync.Channel.close(e.beats)
+}
+
+pub fn Errands.release(move e: Errands) {
+    std.sync.Channel.release(e.jobs)
+    std.sync.Channel.release(e.checks)
+    std.sync.Channel.release(e.beats)
+}
+
+/// Fetches playlists and looks at addresses. Runs in a task.
+pub fn run_errands(e: Errands, desk: Desk)
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll, http.Tls, http.HostLookup, terminal.TermWakeSys } {
+    loop {
+        let .Ok(job) = (try e.jobs.recv()) else { return }
+        match job {
+            .List(source) => {
+                let r = try vamplifier.radio.fetch_playlist(source)
+                desk.post(.Listed(source.url.clone(), match r {
+                    .Ok(text) => .Ok(text.clone()),
+                    .Err(f) => .Err(f.why.clone()),
+                }))
+            }
+            .Look(what) => {
+                let r = try vamplifier.radio.look(what)
+                desk.post(.Found(match r {
+                    .Ok(found) => .Ok(found.clone()),
+                    .Err(f) => .Err(f.why.clone()),
+                }))
+            }
+        }
+    }
+}
+
+/// How often the screen is drawn while something moves.
+pub const FRAMES_PER_SECOND: u64 = 120
+
+/// Asks for a frame at a steady pace while something moves. Runs in a task.
+pub fn run_beats(e: Errands, desk: Desk) needs { std.sys.Clock, std.tasks.Tasks, terminal.TermWakeSys } {
+    loop {
+        if (try e.beats.recv()) is .Err(_) { return }
+        let next = std.sys.Clock.now()
+        while e.lively.load(.Acquire) {
+            if e.over.load(.Acquire) { return }
+            next += 1_000_000_000 / FRAMES_PER_SECOND
+            let now = std.sys.Clock.now()
+            // Frames that came too late are gone. Catching up would only stutter.
+            if next <= now { next = now } else if (try std.tasks.sleep(std.time.nanos(next - now))) is .Err(_) { return }
+            // A slow terminal gets fewer frames, and no queue of old ones.
+            if desk.inbox.len() == 0 { desk.post(.Beat) }
+        }
+    }
+}
+
+/// Starts or stops the beat, after anything that may change what moves.
+priv fn pace(s: Screen, e: Errands) {
+    let now = s.moves()
+    if now == e.lively.load(.Acquire) { return }
+    e.lively.store(now, .Release)
+    if now { let _ = e.beats.send(true) }
+}
+
+/// How many tasks ask stations at the same time.
+pub const CHECKERS: u64 = 8
+
+/// Asks stations what they play, and which encryption they need. Runs in several
+/// tasks.
+pub fn run_checks(e: Errands, desk: Desk)
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll, http.Tls, http.HostLookup, terminal.TermWakeSys } {
+    loop {
+        let .Ok(url) = (try e.checks.recv()) else { return }
+        if e.over.load(.Acquire) { return }
+        if vamplifier.radio.ask(url) is .Some(answer) { desk.post(.Checked(url, answer)) }
+        if e.unchecked.fetch_sub(1, .AcqRel) == 1 { desk.post(.ChecksDone) }
+    }
+}
+
+priv fn clocks(list: Vec<Played>) -> Vec<str> needs { std.sys.Clock } {
+    let out: Vec<str> = []
+    for p in list { out.push(local_time(p.at, "%d %b %H:%M")) }
+    out
+}
+
+/// Reads what the shelf holds. What can't be read becomes a notice.
+priv fn load(shelf: Shelf) -> Screen needs { std.sys.Fs, std.sys.Clock } {
+    let notice = ""
+    let settings = shelf.settings() catch { ShelfError { why } => {
+        notice = why.clone()
+        Settings {}
+    } }
+    let own: Vec<vamplifier.radio.Station> = shelf.own_stations() catch { ShelfError { why } => {
+        notice = why.clone()
+        []
+    } }
+    let favourites: Vec<vamplifier.radio.Station> = shelf.favourites() catch { ShelfError { why } => {
+        notice = why.clone()
+        []
+    } }
+    let history: Vec<Played> = shelf.history() catch { ShelfError { why } => {
+        notice = why.clone()
+        []
+    } }
+    let playlists: Vec<Playlist> = []
+    for source in settings.sources { playlists.push(Playlist { url: source.url.clone(), stations: shelf.playlist(source) }) }
+    let s = Screen.new(settings, own, playlists, favourites)
+    s.clock = std.sys.Clock.now()
+    let checks = shelf.checks(unix_now())
+    s.checks_at = checks.at
+    s.checks = checks.servers
+    s.genres = shelf.genres()
+    let times = clocks(history)
+    s.set_history(history, times)
+    if !notice.is_empty() { s.tell(notice) }
+    s
+}
+
+/// Carries out what the screen asks for. True when it's time to go.
+priv fn perform(mut s: Screen, shelf: Shelf, log: Log, desk: Desk, errands: Errands, acts: Vec<Act>) -> bool
+    needs { std.sys.Fs, std.sys.Clock } {
+    let quit = false
+    for a in acts {
+        let done = try perform_one(mut s, shelf, desk, errands, a)
+        if done is .Err(e) {
+            s.tell(e.why.clone())
+            s.log(log.write(failure("file", e.why)))
+        }
+        if a is .Quit { quit = true }
+    }
+    quit
+}
+
+priv fn perform_one(mut s: Screen, shelf: Shelf, desk: Desk, errands: Errands, a: Act)
+    needs { std.sys.Fs, std.sys.Clock } fails { ShelfError } {
+    match a {
+        .Play(x) => desk.order(.Play(x.clone())),
+        .Stop => desk.order(.Stop),
+        .Volume(v) => desk.order(.Volume(v)),
+        .Sleep(m) => desk.order(.Sleep(m)),
+        .Output(id) => desk.order(.Output(id.clone())),
+        .Outputs => desk.order(.Outputs),
+        .Look(what) => { let _ = errands.jobs.send(.Look(what.clone())) }
+        .KeepGenres => shelf.keep_genres(s.genres)?,
+        .Fetch(sources) => for x in sources { let _ = errands.jobs.send(.List(x.clone())) },
+        .Check(urls) => {
+            let _ = errands.unchecked.fetch_add(urls.len(), .AcqRel)
+            for x in urls { let _ = errands.checks.send(x.clone()) }
+        }
+        .KeepChecks => {
+            if s.checks_at == 0 { s.checks_at = unix_now() }
+            shelf.keep_checks(Checks { version: VERSION, at: s.checks_at, servers: s.checks.clone() })?
+        }
+        .SaveSettings | .Quit => shelf.save_settings(s.settings)?,
+        .KeepPlaylist(url, text) => shelf.keep_playlist(url, text)?,
+        .ToggleFavourite(x) => s.set_favourites(shelf.toggle_favourite(x)?),
+        .Remember(p) => {
+            let list = shelf.remember(p.clone())?
+            let times = clocks(list)
+            s.set_history(list, times)
+        }
+        .AddStations(list) => {
+            s.set_own(shelf.add_stations(list)?)
+            s.tell(if list.len() == 1 { "Added ${list[0].name}" } else { "Added ${list.len()} stations" })
+        }
+        .RemoveStation(url) => s.set_own(shelf.remove_station(url)?),
+    }
+}
+
+/// Shows the screen until the user leaves. Returns the program's exit code.
+pub fn show_screen(desk: Desk, watcher: std.sys.SignalWatcher, wake: terminal.WakeChannel, errands: Errands)
+    -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Signals, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, Usage } {
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) {
+        std.sys.Stdio.eprintln("vamp: the player needs a terminal. Try \"vamp help\" for the commands.")
+        return 2
+    }
+    let shelf = Shelf.open()
+    let log = Log.open()
+    let before = log.tail(LOG_LINES)
+    let state = load(shelf)
+    for x in before { state.log(x) }
+    state.log(log.write(start_entry()))
+    state.log_path = from_home(log.path(), std.sys.Env.var("HOME") ?? "")
+    state.system = system_name()
+    state.terminal = terminal_name()
+    if !state.notice.is_empty() { state.log(log.write(failure("file", state.notice))) }
+    desk.order(.Output(state.settings.output.clone()))
+    desk.order(.Volume(state.settings.volume))
+    let first = state.fetch_all()
+    let _ = perform(mut state, shelf, log, desk, errands, first)
+    let machine = Machine {}
+    // Every tick draws, which keeps the sleep timer right and notices signals.
+    let config = tui.RunConfig { title: "Vamplifier", tick_ms: 1000 }
+    let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+    let status = tui.run(
+        mut rt, mut state, config, wake, desk.inbox,
+        { mut s, mut v => {
+            if ((try std.sys.Signals.try_recv(watcher)).ok() ?? .None).is_some() { desk.post(.Quit) }
+            let now = std.sys.Clock.now()
+            s.clock = now
+            // Also without nerd mode, so there is a history once you turn it on.
+            if machine.measure(now) {
+                s.memory.add(machine.memory)
+                s.work.add(machine.work)
+                s.fps = s.frames
+                s.frames = 0
+            }
+            draw(mut s, mut v, now)
+        } },
+        { mut s, move m => {
+            s.clock = std.sys.Clock.now()
+            let is_levels = m is .Heard(.Levels(_))
+            if is_levels && !s.settings.animate { return tui.Action.None }
+            if entry_about(s, m) is .Some(e) { s.log(log.write(e)) }
+            let acts = s.hear(m, unix_now())
+            if perform(mut s, shelf, log, desk, errands, acts) { return tui.Action.Quit }
+            pace(s, errands)
+            // The next beat shows these.
+            if is_levels && s.moves() { tui.Action.None } else { tui.Action.Redraw }
+        } },
+        { mut s, ev, rx => {
+            s.clock = std.sys.Clock.now()
+            let acts = s.key(ev, rx)
+            if perform(mut s, shelf, log, desk, errands, acts) { return tui.Action.Quit }
+            pace(s, errands)
+            tui.Action.Redraw
+        } },
+    )
+    let _ = log.write(info("stop", "closed as usual"))
+    if status == 0 { 0 } else { 1 }
+}

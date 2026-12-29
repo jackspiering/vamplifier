@@ -1,0 +1,48 @@
+/// Vamplifier's colours, as docs/colours.md describes them. The player always
+/// paints its own background, because yellow and lavender need a dark one.
+namespace vamplifier.app
+
+/// The colours of the dark or the light look, by what they are for.
+@derive(Copy)
+pub struct Ink {
+    pub light: bool
+    pub paper: tui.Color
+    pub text: tui.Color
+    /// Text that matters less. The terminal's own "dim" can be hard to read on a
+    /// light background.
+    pub soft: tui.Color
+    pub blood: tui.Color
+    /// Blood in the shade: the bottom of the sound wave.
+    pub dark_blood: tui.Color
+    /// Small highlights, and what the user should know.
+    pub accent: tui.Color
+    pub purple: tui.Color
+    pub green: tui.Color
+    /// Text on blood.
+    pub on_blood: tui.Color
+}
+
+pub const BLOOD: u32 = 0xdc1f3a
+pub const PURPLE: u32 = 0x9355c8
+pub const GREEN: u32 = 0x289a4e
+pub const YELLOW: u32 = 0xfbdf3e
+pub const NIGHT: u32 = 0x140b10
+pub const BONE: u32 = 0xf6efe6
+
+pub fn dark_ink() -> Ink {
+    Ink {
+        light: false,
+        paper: tui.Color.hex(NIGHT), text: tui.Color.hex(BONE), soft: tui.Color.hex(0x9c948f), blood: tui.Color.hex(BLOOD),
+        dark_blood: tui.Color.hex(0x7a1528), accent: tui.Color.hex(YELLOW), purple: tui.Color.hex(PURPLE), green: tui.Color.hex(GREEN),
+        on_blood: tui.Color.hex(BONE),
+    }
+}
+
+pub fn light_ink() -> Ink {
+    Ink {
+        light: true,
+        paper: tui.Color.hex(BONE), text: tui.Color.hex(NIGHT), soft: tui.Color.hex(0x6b6260), blood: tui.Color.hex(BLOOD),
+        dark_blood: tui.Color.hex(0x8f1a2c), accent: tui.Color.hex(PURPLE), purple: tui.Color.hex(PURPLE), green: tui.Color.hex(GREEN),
+        on_blood: tui.Color.hex(BONE),
+    }
+}

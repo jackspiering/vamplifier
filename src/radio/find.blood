@@ -1,0 +1,195 @@
+/// Finding stations: BitDial's playlist, and addresses the user brings.
+namespace vamplifier.radio
+
+/// All of BitDial's lossless stations.
+pub const BITDIAL: str = "https://bitdial.nl/playlists/Lossless-Radio.m3u"
+
+priv const LARGEST_PLAYLIST: u64 = 1024 * 1024
+/// How much of a stream to look at before deciding what it is.
+priv const LOOK_AT: u64 = 256 * 1024
+priv const PATIENCE_NS: u64 = 20_000_000_000
+
+/// Downloads a playlist as text. Fails if there are no stations in it.
+pub fn fetch_playlist(source: Source) -> str
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { Failure } {
+    let stream = open_station(Station { name: "", url: source.url.clone(), own: source.url != BITDIAL })?
+    let r = try read_text(mut stream, "", LARGEST_PLAYLIST)
+    http.HttpStream.close(move stream)
+    let .Ok(text) = r else { fail Failure { why: "there is no playlist at that address, or it breaks off" } }
+    if parse_m3u(text).is_empty() { fail Failure { why: "there are no stations in the playlist" } }
+    text.clone()
+}
+
+/// Reads on from `start` until the end.
+priv fn read_text(mut stream: http.HttpStream, start: [u8], limit: u64) -> str
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    let end = std.sys.Clock.now() + PATIENCE_NS
+    let body = std.bytes.Bytes.new()
+    body.push_bytes(start)
+    loop {
+        let got = stream.next_chunk() catch { e => fail explain(e) }
+        let .Some(chunk) = got else { break }
+        body.push_bytes(chunk)
+        if body.len() > limit || std.sys.Clock.now() > end { fail Failure { why: "the playlist is too long" } }
+    }
+    std.text.from_utf8_lossy(body)
+}
+
+/// Finds the stations behind an address: those in a playlist, or the one that
+/// plays there. Fails with a reason when it isn't FLAC.
+pub fn look(address: str) -> Vec<Station>
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { Failure } {
+    let url = clean(address)
+    if !is_link(url) { fail Failure { why: "an address starts with http:// or https://" } }
+    let stream = open_station(Station { name: "", url: url.clone(), own: true })?
+    let r = try look_inside(mut stream, url)
+    http.HttpStream.close(move stream)
+    match move r {
+        .Ok(found) => found,
+        .Err(f) => fail Failure { why: f.why, lasting: f.lasting },
+    }
+}
+
+priv fn look_inside(mut stream: http.HttpStream, url: str) -> Vec<Station>
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    let title = clean(stream.header("icy-name") ?? "")
+    let name = if title.is_empty() { address_name(url) } else { title }
+    let icy = IcyFilter.new(std.num.parse_u64(stream.header("icy-metaint") ?? "0") ?? 0)
+    let unpacker = Unpacker.new()
+    let sound = std.bytes.Bytes.new()
+    let start = std.bytes.Bytes.new()
+    let items: Vec<Item> = []
+    let seen: u64 = 0
+    let end = std.sys.Clock.now() + PATIENCE_NS
+    loop {
+        let got = stream.next_chunk() catch { e => fail explain(e) }
+        let .Some(chunk) = got else { break }
+        seen += chunk.len()
+        if start.len() < 16 { start.push_bytes(chunk) }
+        let head = std.text.from_utf8_lossy(start)
+        if head.starts_with("#EXTM3U") || (is_playlist(url) && is_link(head)) {
+            let found = parse_m3u(read_text(mut stream, start, LARGEST_PLAYLIST)?)
+            if found.is_empty() { fail Failure { why: "there are no stations in the playlist" } }
+            for s in mut found { s.own = true }
+            return found
+        }
+        sound.clear()
+        let _ = icy.feed(chunk, mut sound)
+        unpacker.feed(sound, mut items) catch { NotFlac { what } => fail Failure { why: "it sends $what, and Vamplifier only drinks FLAC", lasting: true } }
+        for item in items {
+            let .Header(info) = item else { continue }
+            let made = (try flac.Decoder.from_streaminfo(info)).ok()
+            if made is .Some(d) {
+                let f = d.info().format
+                return [Station { name, url: url.clone(), quality: .Some(Quality { bits: f.bits_per_sample, rate: f.sample_rate }), own: true }]
+            }
+        }
+        items.clear()
+        if seen > LOOK_AT || std.sys.Clock.now() > end { break }
+    }
+    fail Failure { why: "there is no FLAC at that address" }
+}
+
+/// Whether an address looks like a playlist's.
+pub fn is_playlist(url: str) -> bool {
+    let low = url.lower()
+    low.ends_with(".m3u") || low.ends_with(".m3u8")
+}
+
+/// "radio.example.org" for "https://radio.example.org:8000/rock".
+pub fn address_host(url: str) -> str { address_name(url).split("/")[0].split(":")[0].clone() }
+
+/// "radio.example.org/rock" for "https://radio.example.org:8000/rock?x=1".
+pub fn address_name(url: str) -> str {
+    let rest = if cut(url, "://") is .Some((_, r)) { r.clone() } else { url.clone() }
+    let bare = if cut(rest, "?") is .Some((b, _)) { b.clone() } else { rest }
+    let .Some((host, path)) = cut(bare, "/") else { return bare }
+    let name = if cut(host, ":") is .Some((h, _)) { h.clone() } else { host }
+    if path.is_empty() { name } else { "$name/$path" }
+}
+
+/// Whether the name holds every word of `search`.
+pub fn Station.matches(s: Station, search: str) -> bool { holds(s.name, search) }
+
+/// Like `matches`, but the words may also be about the genre, the quality or the
+/// source: "paradise 44.1", "jazz 192khz", "bitdial 24-bit".
+pub fn Station.found_by(s: Station, search: str, genre: str) -> bool {
+    let quality = ""
+    if s.quality is .Some(q) { quality = "${q.label()} ${q.bits}bit ${khz(q.rate).replace(" ", "")}" }
+    holds("${s.name} ${s.source} $quality $genre", search)
+}
+
+// ---- Playlists as sources ----
+
+/// A playlist that Vamplifier shows and refreshes.
+@derive(Eq, Show, std.Json)
+pub struct Source {
+    pub name: str
+    pub url: str
+    pub on: bool = true
+}
+
+pub fn bitdial() -> Source { Source { name: "BitDial", url: BITDIAL } }
+
+/// A name for a new source: what the playlist calls itself, or its address.
+pub fn playlist_name(text: str, url: str) -> str {
+    for line in text.split("\n") {
+        if line.starts_with("#PLAYLIST:") {
+            let name = clean(line[10..])
+            if !name.is_empty() { return name }
+        }
+    }
+    address_name(url)
+}
+
+/// A playlist's stations, marked with where they came from.
+pub fn stations_of(source: Source, text: str) -> Vec<Station> {
+    let out = parse_m3u(text)
+    for s in mut out {
+        s.source = source.name.clone()
+        // The user chose this source, so it may be on the local network.
+        s.own = source.url != BITDIAL
+    }
+    out
+}
+
+// ---- Stations out of reach ----
+
+/// The server in an address, which decides about encryption.
+pub fn server_part(url: str) -> str {
+    let scheme = if url.lower().starts_with("https://") { "https://" } else { "http://" }
+    if url.len() < scheme.len() { return "" }
+    let rest = url[scheme.len()..].clone()
+    let host = rest.split("/")[0].lower()
+    "$scheme$host/"
+}
+
+/// What a station tells before you play it.
+pub struct Answer {
+    /// Whether its server needs encryption that Blood lacks.
+    pub locked: bool
+    /// "" when it doesn't say.
+    pub genre: str
+}
+
+/// Asks a station about itself, but not for its sound. `None` when its server
+/// can't be reached at all.
+pub fn ask(address: str) -> Option<Answer>
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } {
+    let limits = http.ClientTimeout { connect_ms: 5_000, headers_ms: 3_000, total_ms: 8_000, idle_ms: 3_000 }
+    let made = try http.HttpStream.open(http.ClientRequest.head(address).with_timeout(limits), http.StreamConfig { allow_http: true })
+    match move made {
+        .Ok(stream) => {
+            let genre = read_genre(stream.header("icy-genre") ?? "")
+            http.HttpStream.close(move stream)
+            .Some(Answer { locked: false, genre })
+        }
+        .Err(e) => match e {
+            .Request { kind: .Tls { .. }, .. } => .Some(Answer { locked: explain(e).locked, genre: "" }),
+            .Request { kind: .Dns { .. }, .. } | .Request { kind: .Connect { .. }, .. } | .Request { kind: .PrivateAddress { .. }, .. } => .None,
+            .Request { kind: .Timeout { .. }, .. } => .None,
+            // It got as far as talking to us.
+            _ => .Some(Answer { locked: false, genre: "" }),
+        },
+    }
+}

@@ -1,0 +1,48 @@
+namespace vamplifier.app
+
+priv fn why(args: Vec<str>) -> str {
+    match try read_order(args) {
+        .Ok(_) => "",
+        .Err(b) => b.why.clone(),
+    }
+}
+
+test "commands" {
+    assert read_order([])? == .Screen
+    assert read_order(["list"])? == .List("")
+    assert read_order(["list", "radio", "paradise"])? == .List("radio paradise")
+    assert read_order(["play", "SECTOR", "90s"])? == .Play { station: "SECTOR 90s", volume: .None, sleep: 0 }
+    assert read_order(["play", "--volume", "40", "SECTOR", "--sleep", "30"])? == .Play { station: "SECTOR", volume: .Some(40), sleep: 30 }
+    assert read_order(["add", "https://a/b"])? == .Add("https://a/b")
+    assert read_order(["remove", "My", "radio"])? == .Remove("My radio")
+    assert read_order(["-h"])? == .Help
+    assert read_order(["--version"])? == .Version
+}
+
+test "commands that make no sense say why" {
+    assert why(["stake"]) == "there is no command \"stake\""
+    assert why(["play"]) == "play needs a station's name or address"
+    assert why(["play", "x", "--volume", "101"]) == "--volume needs a number from 0 to 100"
+    assert why(["play", "x", "--volume"]) == "--volume needs a number from 0 to 100"
+    assert why(["play", "x", "--sleep", "0"]) == "--sleep needs 1 to 1440 minutes"
+    assert why(["play", "x", "--loud"]) == "play has no option --loud"
+    assert why(["add"]) == "add needs one address or file"
+}
+
+test "picking a station by name" {
+    let list: Vec<vamplifier.radio.Station> = [radio("Radio X"), radio("Radio X Classic"), radio("Crypt FM")]
+    assert pick(list, "crypt").len() == 1
+    assert pick(list, "radio").len() == 2
+    assert pick(list, "radio x") == [radio("Radio X")]
+    assert pick(list, "classic radio") == [radio("Radio X Classic")]
+    assert pick(list, "garlic").is_empty()
+}
+
+test "the list lines up, also with accents" {
+    let bare = vamplifier.radio.Station { name: "No label", url: "https://a/" }
+    assert station_lines([radio("Rádió"), radio("Crypt FM"), bare]) == [
+        "Rádió     24-bit / 96 kHz",
+        "Crypt FM  24-bit / 96 kHz",
+        "No label",
+    ]
+}

@@ -1,0 +1,731 @@
+/// The full-screen player, without the drawing: what it shows and what each key
+/// does. It never touches files or the network itself. It returns `Act`s for that.
+namespace vamplifier.app
+
+@derive(Copy, Eq, Show)
+pub enum Tab { Stations, Favourites, History, Settings, About }
+
+@derive(Copy, Eq, Show)
+pub enum Filter { All, Bits24, HighRate }
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Browse, Search, Add, AddSource, Help }
+
+/// Something for the outside world.
+@derive(Eq, Show)
+pub enum Act {
+    Play(vamplifier.radio.Station)
+    Stop
+    Volume(u8)
+    Sleep(u32)
+    SaveSettings
+    /// A source's address and what it sent.
+    KeepPlaylist(str, str)
+    ToggleFavourite(vamplifier.radio.Station)
+    Remember(Played)
+    AddStations(Vec<vamplifier.radio.Station>)
+    RemoveStation(str)
+    Look(str)
+    Fetch(Vec<vamplifier.radio.Source>)
+    KeepGenres
+    /// Ask the stations at these addresses about themselves.
+    Check(Vec<str>)
+    KeepChecks
+    /// Play on the output with this ID.
+    Output(str)
+    /// Find out which outputs there are.
+    Outputs
+    Quit
+}
+
+/// What went wrong last, and how many seconds after the station started.
+@derive(Eq, Show)
+pub struct Trouble { pub at: u64, pub why: str }
+
+/// What a source sent, with its address.
+pub struct Playlist { pub url: str, pub stations: Vec<vamplifier.radio.Station> }
+
+/// How many lines of the log stay in memory.
+pub const LOG_LINES: u64 = 200
+
+/// Levels below this never fill the wave, or it would show noise.
+priv const QUIETEST: u32 = 30
+
+pub struct Screen {
+    pub settings: Settings
+    pub own: Vec<vamplifier.radio.Station>
+    pub playlists: Vec<Playlist>
+    /// The stations of all sources that are on.
+    pub listed: Vec<vamplifier.radio.Station> = []
+    pub favourites: Vec<vamplifier.radio.Station>
+    pub history: Vec<Played>
+    /// The local time of each track in `history`.
+    pub clocks: Vec<str> = []
+
+    pub tab: Tab = .Stations
+    pub filter: Filter = .All
+    pub mode: Mode = .Browse
+    pub search: str = ""
+    pub address: str = ""
+    /// The stations of the current tab, for as far as it has any. `refresh` fills it,
+    /// so the frames needn't put it together again.
+    pub current: Vec<vamplifier.radio.Station> = []
+    /// What the current tab shows: places in its list.
+    pub shown: Vec<u64> = []
+    pub cursor: tui.kit.TableState = tui.kit.TableState {}
+    /// How many rows fit. The drawing sets it.
+    pub rows: u64 = 20
+    /// How many playlists are on their way.
+    pub waiting: u64 = 0
+    /// The user asked for a refresh, and had these stations then.
+    pub before: Option<Vec<str>> = .None
+    /// Sources that didn't answer.
+    pub silent: Vec<str> = []
+    /// The address of a new source that hasn't answered yet.
+    pub tasting: str = ""
+    /// Presses of Backspace in an empty search.
+    pub backs: u8 = 0
+    /// The outputs to choose from, once the system told us.
+    pub outputs: Vec<vamplifier.radio.Output> = []
+    /// A short message above the keys, for a few seconds or until the next key,
+    /// and since when it is there. See `tell`.
+    pub notice: str = ""
+    pub notice_at: u64 = 0
+    /// It's about something that still goes on, so it stays until the next one.
+    pub notice_stays: bool = false
+
+    pub station: Option<vamplifier.radio.Station> = .None
+    pub state: vamplifier.radio.State = .Idle
+    pub format: Option<flac.Format> = .None
+    pub output: vamplifier.radio.Playing = vamplifier.radio.Playing {}
+    pub track: vamplifier.radio.Track = vamplifier.radio.Track {}
+    pub levels: [u8; 32] = [0; 32]
+    /// Where each level was at its highest, on its way down.
+    pub peaks: [u8; 32] = [0; 32]
+    /// What the wave showed when these levels came in, and when that was. The
+    /// frames after that glide from there. See `wave_at`.
+    pub levels_from: [f64; 32] = [0.0; 32]
+    pub peaks_from: [f64; 32] = [0.0; 32]
+    pub levels_at: u64 = 0
+    /// Whether there is room for the wave. The drawing sets it.
+    pub has_wave: bool = true
+    /// The time of the latest event, on the scale of `Clock.now`.
+    pub clock: u64 = 0
+    /// Frames drawn for something that moves: since the last count, and in the
+    /// last full second.
+    pub frames: u64 = 0
+    pub fps: u64 = 0
+    /// The highest level of the last while, times 16. The wave uses its full height
+    /// for that, so soft music moves too.
+    pub loudest: u32 = 0
+    pub slow: bool = false
+    pub sleep_at: Option<u64> = .None
+    pub sleep_minutes: u32 = 0
+    /// Why stations couldn't play, by address.
+    pub dead: Map<str, str> = Map.new<str, str>()
+    /// Whether a server needs encryption that Blood lacks, by address.
+    pub checks: Map<str, bool> = Map.new<str, bool>()
+    /// When the checks started, in seconds since 1970. 0 for a new round.
+    pub checks_at: i64 = 0
+    pub link: Option<vamplifier.radio.Link> = .None
+    pub stats: vamplifier.radio.Stats = vamplifier.radio.Stats {}
+    pub problem: Option<Trouble> = .None
+    /// Bytes per second, and the percentage that FLAC saves, since the station started.
+    pub speeds: Trail = Trail {}
+    pub savings: Trail = Trail {}
+    /// What Vamplifier takes from the computer, since it started. See `Machine`.
+    pub memory: Trail = Trail {}
+    pub work: Trail = Trail {}
+    /// How far the nerd panel is scrolled, and the column where it starts.
+    pub nerd_skip: u64 = 0
+    pub nerd_from: u16 = 65535
+    /// What stations play, by address.
+    pub genres: Map<str, str> = Map.new<str, str>()
+    /// When the vampire took off.
+    pub egg: Option<u64> = .None
+    /// How often someone knocked on the coffin, and when it opened.
+    pub knocks: u8 = 0
+    pub awake: Option<u64> = .None
+    pub log_path: str = ""
+    /// The last lines of the log, the newest last, and whether the About tab shows
+    /// them.
+    pub log_lines: Vec<str> = []
+    pub log_open: bool = false
+    pub system: str = ""
+    pub terminal: str = ""
+}
+
+pub fn Screen.new(settings: Settings, own: Vec<vamplifier.radio.Station>, move playlists: Vec<Playlist>,
+    favourites: Vec<vamplifier.radio.Station>) -> Screen {
+    let s = Screen { settings: settings.clone(), own: own.clone(), playlists, favourites: favourites.clone(), history: [] }
+    s.listed = s.merged()
+    s.refresh(settings.last)
+    s
+}
+
+/// `clocks` holds the local time of each track.
+pub fn Screen.set_history(mut s: Screen, move history: Vec<Played>, move clocks: Vec<str>) {
+    s.history = history
+    s.clocks = clocks
+    if s.tab is .History { s.refresh("") }
+}
+
+// Rows are places in the lists, so look up the cursor's station before a list changes.
+
+pub fn Screen.set_own(mut s: Screen, move list: Vec<vamplifier.radio.Station>) {
+    let here = s.here()
+    s.own = list
+    s.refresh(here)
+}
+
+pub fn Screen.set_favourites(mut s: Screen, move list: Vec<vamplifier.radio.Station>) {
+    let here = s.here()
+    s.favourites = list
+    s.refresh(here)
+}
+
+/// Puts the playlists of all sources that are on together again.
+pub fn Screen.merge(mut s: Screen) {
+    let here = if s.listed.is_empty() { s.settings.last.clone() } else { s.here() }
+    s.listed = s.merged()
+    s.refresh(here)
+}
+
+priv fn Screen.merged(s: Screen) -> Vec<vamplifier.radio.Station> {
+    let out: Vec<vamplifier.radio.Station> = []
+    for source in s.settings.sources {
+        if !source.on { continue }
+        for p in s.playlists {
+            if p.url != source.url { continue }
+            for x in p.stations {
+                if !out.any({ o => o.url == x.url }) { out.push(x.clone()) }
+            }
+        }
+    }
+    out
+}
+
+/// Whether the list needs to say where each station comes from.
+pub fn Screen.is_mixed(s: Screen) -> bool {
+    s.settings.sources.filter({ x => x.on }).len() + (if s.own.is_empty() { 0 } else { 1 }) > 1
+}
+
+/// Why a station won't play, or "".
+pub fn Screen.trouble(s: Screen, x: vamplifier.radio.Station) -> str {
+    let why = s.dead.get(x.url) ?? ""
+    if !why.is_empty() { return why }
+    if s.checks.get(vamplifier.radio.server_part(x.url)) ?? false { vamplifier.radio.LOCKED } else { "" }
+}
+
+/// What a station plays, or "" when we don't know.
+pub fn Screen.genre(s: Screen, x: vamplifier.radio.Station) -> str { s.genres.get(x.url) ?? "" }
+
+/// The address of the station under the cursor, or "".
+pub fn Screen.here(s: Screen) -> str { if s.selected() is .Some(x) { x.url } else { "" } }
+
+/// Puts the stations of the current tab together: your own first, then those of your sources.
+pub fn Screen.stations(s: Screen) -> Vec<vamplifier.radio.Station> {
+    if s.tab is .Favourites { return s.favourites.clone() }
+    let out = s.own.clone()
+    for x in s.listed {
+        if !s.own.any({ o => o.url == x.url }) { out.push(x.clone()) }
+    }
+    out
+}
+
+/// Works out again which rows match, and moves the cursor to the station `keep`.
+pub fn Screen.refresh(mut s: Screen, keep: str) {
+    s.shown.clear()
+    s.current = if s.tab is .Stations || s.tab is .Favourites { s.stations() } else { [] }
+    if s.tab is .Settings {
+        for i in 0..s.options().len() { s.shown.push(i) }
+    } else if s.tab is .About {
+        // Nothing to choose from.
+    } else if s.tab is .History {
+        // The newest first.
+        for i in 0..s.history.len() {
+            let at = s.history.len() - 1 - i
+            if s.history[at].matches(s.search) { s.shown.push(at) }
+        }
+    } else {
+        for i in 0..s.current.len() {
+            if s.current[i].found_by(s.search, s.genre(s.current[i])) && s.filter.lets(s.current[i]) { s.shown.push(i) }
+        }
+    }
+    s.cursor.clamp(s.shown.len(), s.rows)
+    s.select(keep)
+}
+
+pub fn Played.matches(p: Played, search: str) -> bool {
+    vamplifier.radio.holds("${p.track.label()} ${p.station}", search)
+}
+
+pub fn Filter.lets(f: Filter, x: vamplifier.radio.Station) -> bool {
+    if f is .All { return true }
+    let .Some(q) = x.quality else { return false }
+    if f is .Bits24 { q.bits >= 24 } else { q.rate > 48000 }
+}
+
+pub fn Filter.label(f: Filter) -> str {
+    match f {
+        .All => "all",
+        .Bits24 => "24-bit",
+        .HighRate => "above 48 kHz",
+    }
+}
+
+/// Moves the cursor to a station, if it's there.
+priv fn Screen.select(mut s: Screen, url: str) {
+    if s.current.is_empty() || url.is_empty() { return }
+    for i in 0..s.shown.len() {
+        if s.current[s.shown[i]].url == url {
+            s.cursor.select(i, s.shown.len(), s.rows)
+            return
+        }
+    }
+}
+
+/// The station under the cursor. In the history, the one that played the track.
+pub fn Screen.selected(s: Screen) -> Option<vamplifier.radio.Station> {
+    if s.tab is .Settings || s.tab is .About || s.cursor.selected >= s.shown.len() { return .None }
+    let at = s.shown[s.cursor.selected]
+    if s.tab is .History {
+        if at >= s.history.len() { return .None }
+        let name = s.history[at].station.clone()
+        for x in s.own { if x.name == name { return .Some(x.clone()) } }
+        for x in s.listed { if x.name == name { return .Some(x.clone()) } }
+        for x in s.favourites { if x.name == name { return .Some(x.clone()) } }
+        return .None
+    }
+    if at < s.current.len() { .Some(s.current[at].clone()) } else { .None }
+}
+
+pub fn Screen.is_favourite(s: Screen, x: vamplifier.radio.Station) -> bool { s.favourites.any { f => f.url == x.url } }
+
+/// Whether a station is on, or on its way.
+pub fn Screen.is_busy(s: Screen) -> bool { !(s.state is .Idle || s.state is .Failed(_) || s.state is .Asleep) }
+
+// ---- News from the player and from errands ----
+
+pub fn Screen.hear(mut s: Screen, move m: Msg, now: i64) -> Vec<Act> {
+    match move m {
+        .Quit => return [.Quit],
+        .Listed(url, r) => return s.hear_source(url, r, now),
+        .Checked(url, answer) => {
+            let _ = s.checks.insert(vamplifier.radio.server_part(url), answer.locked)
+            if !answer.genre.is_empty() { s.genres.insert(url, answer.genre) }
+        }
+        .ChecksDone => {
+            if !s.search.is_empty() { s.refresh(s.here()) }
+            return [.KeepChecks, .KeepGenres]
+        }
+        .Refresh => return s.ask_again(),
+        .Light => return s.flip_light(),
+        .Found(r) => match move r {
+            .Ok(list) => return [.AddStations(list)],
+            .Err(why) => s.tell("Can't add that: $why"),
+        },
+        .Heard(u) => return s.follow(u, now),
+        .Row(i) => {
+            if i >= s.shown.len() { return [] }
+            s.cursor.select(i, s.shown.len(), s.rows)
+            if s.tab is .Settings { return s.change_option() }
+            // Another click shouldn't interrupt the music.
+            if s.is_busy() && s.selected() is .Some(x) && s.station is .Some(on) && on.url == x.url { return [] }
+            // Nor should one on a station that needs encryption Blood doesn't have.
+            // Enter still tries it.
+            if s.selected() is .Some(x) && s.trouble(x) == vamplifier.radio.LOCKED { return [] }
+            return s.play_selected()
+        }
+        .Toggle => return s.toggle(),
+        .Knock => return s.knock(),
+        .ShowLog => s.log_open = !s.log_open,
+        .Beat => {
+            s.frames += 1
+            if s.egg is .Some(at) && frame_since(at, s.clock) >= FLIGHT { s.egg = .None }
+        }
+        .Show(tab) => return s.show(tab),
+    }
+    []
+}
+
+priv fn Screen.follow(mut s: Screen, move u: vamplifier.radio.Update, now: i64) -> Vec<Act> {
+    match move u {
+        .Station(x) => {
+            let _ = s.dead.remove(x.url)
+            s.station = .Some(x)
+            s.format = .None
+            s.output = vamplifier.radio.Playing {}
+            s.track = vamplifier.radio.Track {}
+            s.slow = false
+            s.link = .None
+            s.stats = vamplifier.radio.Stats {}
+            s.problem = .None
+            s.speeds = Trail {}
+            s.savings = Trail {}
+        }
+        .State(x) => {
+            if x is .Failed(why) && s.station is .Some(st) { s.dead.insert(st.url.clone(), why.clone()) }
+            s.state = x
+            if !(s.state is .Playing) { s.clear_levels() }
+            // It plays, whatever an earlier check said.
+            if s.state is .Playing && s.station is .Some(st) {
+                let server = vamplifier.radio.server_part(st.url)
+                if s.checks.contains(server) { let _ = s.checks.insert(server, false) }
+            }
+        }
+        .Format(f) => s.format = .Some(f),
+        .Output(on) => {
+            s.output = on.clone()
+            s.output.name = vamplifier.radio.clean(on.name)
+        }
+        .Problem(p) => s.problem = .Some(Trouble { at: s.stats.seconds, why: p.why.clone() }),
+        .Track(t) => {
+            s.track = t.clone()
+            let .Some(st) = s.station else { return [] }
+            if !t.is_empty() { return [.Remember(Played { at: now, station: st.name.clone(), track: t })] }
+        }
+        .Levels(l) => {
+            let (levels, peaks) = s.wave_at(s.clock)
+            s.levels_from = levels
+            s.peaks_from = peaks
+            s.levels_at = s.clock
+            // Rise fast but not at once, and fall slowly, so it moves like a liquid.
+            // The peaks fall slower still.
+            let most: u32 = 0
+            for x in l { most = std.num.max(most, x.to_u32() * 16) }
+            s.loudest = std.num.max(std.num.max(most, s.loudest - std.num.min(s.loudest, 3)), QUIETEST * 16)
+            for i in 0..vamplifier.radio.BANDS {
+                // Squared, so the hills stand out from the valleys.
+                let part = l[i].to_u32() * 1600 / s.loudest
+                let to = (part * part / 100).to_u8()
+                let was = s.levels[i]
+                s.levels[i] = if to > was { was + (to - was + 1) / 2 + (to - was) / 4 } else { std.num.max(to, was - std.num.min(was, 6)) }
+                s.peaks[i] = std.num.max(s.levels[i], s.peaks[i] - std.num.min(s.peaks[i], 2))
+            }
+        }
+        .TooSlow => s.slow = true,
+        .Link(l) => {
+            let genre = vamplifier.radio.read_genre(l.genre)
+            s.link = .Some(l)
+            // Many stations only say so once you play them.
+            if s.station is .Some(st) && !genre.is_empty() && s.genre(st) != genre {
+                s.genres.insert(st.url.clone(), genre)
+                return [.KeepGenres]
+            }
+        }
+        .Stats(n) => {
+            // Connecting takes a moment, and would count as a speed of 0.
+            if n.received > 0 && n.seconds >= 2 {
+                s.speeds.add(n.speed)
+                if n.unpacked > 0 { s.savings.add(100 - std.num.min(n.speed * 100 / n.unpacked, 100)) }
+            }
+            s.stats = n
+        }
+        .Outputs(list) => {
+            s.outputs = list
+            if s.tab is .Settings { s.refresh("") }
+        }
+        .Sleep(at) => {
+            s.sleep_at = at
+            if at.is_none() { s.sleep_minutes = 0 }
+        }
+    }
+    []
+}
+
+/// Shows a message, from now on.
+pub fn Screen.tell(mut s: Screen, text: str) {
+    s.notice = text.clone()
+    s.notice_at = s.clock
+    s.notice_stays = false
+}
+
+/// Shows a message about something that takes a while.
+pub fn Screen.tell_busy(mut s: Screen, text: str) {
+    s.tell(text)
+    s.notice_stays = true
+}
+
+/// Whether the message is still there. It stays as long as it takes to read.
+pub fn Screen.has_notice(s: Screen, now: u64) -> bool {
+    if s.notice.is_empty() || s.notice_stays { return !s.notice.is_empty() }
+    let time = std.num.clamp(1_500 + s.notice.len() * 50, 3_000, 8_000) * 1_000_000
+    now < s.notice_at + time
+}
+
+/// Remembers a line of the log.
+pub fn Screen.log(mut s: Screen, line: str) {
+    s.log_lines.push(line.clone())
+    if s.log_lines.len() > LOG_LINES { s.log_lines = s.log_lines.view_of()[1..].to_vec() }
+}
+
+/// Whether something on the screen moves now, so it needs new frames.
+pub fn Screen.moves(s: Screen) -> bool {
+    s.egg.is_some() || s.awake is .Some(at) && frame_since(at, s.clock) < AWAKE || s.state is .Playing && s.settings.animate && s.has_wave
+}
+
+pub fn Screen.clear_levels(mut s: Screen) {
+    s.loudest = 0
+    s.levels = [0; 32]
+    s.peaks = [0; 32]
+    s.levels_from = [0.0; 32]
+    s.peaks_from = [0.0; 32]
+}
+
+// ---- Keys ----
+
+/// Whether a key was pressed without Ctrl or Alt. Many terminals report Shift with
+/// "?" and "+", because those need it on most keyboards. That should make no difference.
+priv fn hit(ev: terminal.Event, code: u32) -> bool {
+    let letter = code >= 'a' && code <= 'z' || code >= 'A' && code <= 'Z'
+    let symbol = code > 32 && code < 127 && !letter
+    tui.matches_chord(tui.chord(code, 0), ev) || symbol && tui.matches_chord(tui.chord(code, terminal.MOD_SHIFT), ev)
+}
+
+priv fn ctrl(ev: terminal.Event, code: u32) -> bool { tui.matches_chord(tui.chord(code, terminal.MOD_CTRL), ev) }
+
+/// Handles a key, a paste or the mouse wheel. `rx` holds what was pasted.
+pub fn Screen.key(mut s: Screen, ev: terminal.Event, rx: [u8]) -> Vec<Act> {
+    if ctrl(ev, 'c') { return [.Quit] }
+    if ev is .Mouse { kind, col, .. } {
+        let by: i64 = if kind == terminal.MOUSE_SCROLL_UP { -3 } else if kind == terminal.MOUSE_SCROLL_DOWN { 3 } else { 0 }
+        if by != 0 && col >= s.nerd_from { s.scroll_nerd(by) } else if by != 0 { let _ = s.cursor.move_by(by, s.shown.len(), s.rows) }
+        return []
+    }
+    let is_press = if ev is .Key { kind, .. } { kind != terminal.KEY_RELEASE } else { ev is .Paste { .. } }
+    let held = ev is .Key { kind, .. } && kind == terminal.KEY_REPEAT
+    // Shift and the like are half a key press.
+    if !is_press || ev is .Key { code, .. } && is_modifier(code) { return [] }
+    s.notice = ""
+    s.egg = .None
+    match s.mode {
+        .Help => {
+            // Holding "?" shouldn't make the help flicker.
+            if !held { s.mode = .Browse }
+            []
+        }
+        .Search => s.key_in_search(ev, rx, held),
+        .Add | .AddSource => s.key_in_add(ev, rx),
+        .Browse => s.key_in_list(ev),
+    }
+}
+
+/// The drawing stops this at the end.
+priv fn Screen.scroll_nerd(mut s: Screen, by: i64) {
+    s.nerd_skip = if by < 0 { s.nerd_skip - std.num.min(s.nerd_skip, (0 - by).to_u64()) } else { s.nerd_skip + by.to_u64() }
+}
+
+/// Applies a key to a line of text. False when the key means something else.
+priv fn edit(mut line: str, ev: terminal.Event, rx: [u8]) -> bool {
+    if ev is .Paste { span } {
+        let end = std.num.min(span.off.to_u64() + span.len.to_u64(), rx.len())
+        line = "$line${vamplifier.radio.clean(std.text.from_utf8_lossy(rx[std.num.min(span.off.to_u64(), end)..end]))}"
+        return true
+    }
+    if ctrl(ev, 'u') {
+        line = ""
+        return true
+    }
+    if hit(ev, terminal.KEY_BACKSPACE) {
+        let b = std.bytes.of_str(line)
+        let n = b.len()
+        // Step back over the rest of a UTF-8 character.
+        while n > 0 && (b[n - 1] & 0xc0) == 0x80 { n -= 1 }
+        if n > 0 { n -= 1 }
+        line = std.text.from_utf8_lossy(b.view_of()[..n])
+        return true
+    }
+    if ev is .Key { code, mods, .. } {
+        let plain = (mods & (terminal.MOD_CTRL | terminal.MOD_ALT)) == 0
+        if plain && code >= 32 && code != 127 && !is_named(code) {
+            line = "$line${std.text.from_scalar(code)}"
+            return true
+        }
+    }
+    false
+}
+
+/// Whether a code stands for a key such as an arrow, and not for a character.
+priv fn is_named(code: u32) -> bool { code >= 0xe000 && code < 0xf900 || code > 0x10ffff }
+
+/// Whether a code stands for Shift, Ctrl and so on, as Kitty's keyboard protocol
+/// numbers them.
+priv fn is_modifier(code: u32) -> bool { code >= 57441 && code <= 57454 || code >= 57358 && code <= 57360 }
+
+priv fn Screen.leave_search(mut s: Screen) {
+    let here = s.here()
+    // Nothing matched, so go back to what's on.
+    if here.is_empty() && s.station is .Some(x) { here = x.url.clone() }
+    s.search = ""
+    s.mode = .Browse
+    s.refresh(here)
+}
+
+/// `held` is true while a key repeats because it stays down.
+priv fn Screen.key_in_search(mut s: Screen, ev: terminal.Event, rx: [u8], held: bool) -> Vec<Act> {
+    if hit(ev, terminal.KEY_BACKSPACE) && s.search.is_empty() {
+        // Twice, so deleting a word doesn't leave the search by accident.
+        if !held { s.backs += 1 }
+        if s.backs >= 2 { s.leave_search() }
+        return []
+    }
+    s.backs = 0
+    if hit(ev, terminal.KEY_ESCAPE) {
+        s.leave_search()
+    } else if hit(ev, terminal.KEY_ENTER) {
+        s.mode = .Browse
+    } else if hit(ev, terminal.KEY_UP) || hit(ev, terminal.KEY_DOWN) {
+        let _ = s.cursor.handle_key(ev, s.shown.len(), s.rows)
+    } else if edit(mut s.search, ev, rx) {
+        s.cursor = tui.kit.TableState {}
+        s.refresh("")
+        if s.search.lower() == "vamp" {
+            s.egg = .Some(s.clock)
+        }
+    }
+    []
+}
+
+priv fn Screen.key_in_add(mut s: Screen, ev: terminal.Event, rx: [u8]) -> Vec<Act> {
+    if hit(ev, terminal.KEY_ESCAPE) {
+        s.mode = .Browse
+    } else if hit(ev, terminal.KEY_ENTER) {
+        let source = s.mode is .AddSource
+        s.mode = .Browse
+        let what = s.address.trim()
+        s.address = ""
+        if what.is_empty() { return [] }
+        if source { return s.taste_source(what) }
+        s.tell_busy("Tasting $what...")
+        return [.Look(what)]
+    } else {
+        let _ = edit(mut s.address, ev, rx)
+    }
+    []
+}
+
+/// Whether the stats take the place of the list, because there is no room for both.
+/// Keys shouldn't change what you can't see.
+pub fn Screen.covered(s: Screen) -> bool { s.settings.nerd && s.nerd_from == 0 }
+
+/// Closes the stats when they are in the way of what you ask for.
+priv fn Screen.uncover(mut s: Screen) { if s.covered() { s.settings.nerd = false } }
+
+pub fn Screen.show(mut s: Screen, tab: Tab) -> Vec<Act> {
+    s.uncover()
+    s.tab = tab
+    s.log_open = false
+    s.lie_down()
+    s.cursor = tui.kit.TableState {}
+    s.refresh(if s.station is .Some(x) { x.url.clone() } else { "" })
+    if s.tab is .Settings { [.Outputs] } else { [] }
+}
+
+priv fn Screen.play_selected(mut s: Screen) -> Vec<Act> { if s.selected() is .Some(x) { s.play(x) } else { [] } }
+
+priv fn Screen.play(mut s: Screen, x: vamplifier.radio.Station) -> Vec<Act> {
+    s.settings.last = x.url.clone()
+    [.Play(x.clone()), .SaveSettings]
+}
+
+/// Pauses, or plays the station that was on again. Radio is live, so pausing
+/// hangs up, and playing again joins what's on by then.
+pub fn Screen.toggle(mut s: Screen) -> Vec<Act> {
+    if s.is_busy() { return [.Stop] }
+    let was = s.station.clone()
+    if was is .Some(x) { s.play(x) } else { s.play_selected() }
+}
+
+pub fn Screen.flip_light(mut s: Screen) -> Vec<Act> {
+    s.settings.light = !s.settings.light
+    [.SaveSettings]
+}
+
+priv fn Screen.change_volume(mut s: Screen, by: i32) -> Vec<Act> {
+    s.settings.volume = std.num.clamp(s.settings.volume.to_i32() + by, 0, 100).to_u8()
+    [.Volume(s.settings.volume)]
+}
+
+priv fn Screen.key_in_list(mut s: Screen, ev: terminal.Event) -> Vec<Act> {
+    if hit(ev, 'q') { return [.Quit] }
+    if s.covered() && (hit(ev, terminal.KEY_ENTER) || hit(ev, 'f') || hit(ev, 'd') || hit(ev, 'h')) { return [] }
+    if s.tab is .Settings && s.key_in_settings(ev) is .Some(acts) { return acts }
+    if hit(ev, terminal.KEY_ENTER) { return if s.tab is .About { if s.log_open { [] } else { s.knock() } } else { s.play_selected() } }
+    if hit(ev, ' ') { return s.toggle() }
+    if s.covered() && (hit(ev, terminal.KEY_UP) || hit(ev, terminal.KEY_DOWN)) {
+        s.scroll_nerd(if hit(ev, terminal.KEY_UP) { -1 } else { 1 })
+        return []
+    }
+    if hit(ev, '+') || hit(ev, '=') || hit(ev, terminal.KEY_RIGHT) { return s.change_volume(5) }
+    if hit(ev, '-') || hit(ev, terminal.KEY_LEFT) { return s.change_volume(-5) }
+    if hit(ev, 'f') { return if s.selected() is .Some(x) { [.ToggleFavourite(x)] } else { [] } }
+    if hit(ev, 't') {
+        let next: u32 = if s.sleep_minutes == 0 { 15 } else if s.sleep_minutes < 60 { s.sleep_minutes * 2 } else { 0 }
+        if next > 0 && !s.is_busy() {
+            s.tell("The sleep timer needs a station that plays.")
+            return []
+        }
+        s.sleep_minutes = next
+        return [.Sleep(next)]
+    }
+    if hit(ev, 'd') {
+        let .Some(x) = s.selected() else { return [] }
+        if s.own.any({ o => o.url == x.url }) { return [.RemoveStation(x.url)] }
+        s.tell("Only stations you added yourself can be removed.")
+        return []
+    }
+    if hit(ev, 'b') {
+        s.settings.animate = !s.settings.animate
+        s.clear_levels()
+        return [.SaveSettings]
+    }
+    if hit(ev, 'l') { return s.flip_light() }
+    if s.tab is .About && (hit(ev, 'g') || s.log_open && hit(ev, terminal.KEY_ESCAPE)) {
+        s.log_open = !s.log_open
+        return []
+    }
+    if hit(ev, 'n') {
+        s.settings.nerd = !s.settings.nerd
+        return [.SaveSettings]
+    }
+    if hit(ev, 'r') { return s.ask_again() }
+    if hit(ev, 'o') {
+        let acts = s.show(.Settings)
+        s.find_output()
+        return acts
+    }
+    if hit(ev, 'h') {
+        s.filter = match s.filter { .All => .Bits24, .Bits24 => .HighRate, .HighRate => .All }
+        s.refresh(s.here())
+    } else if hit(ev, '/') {
+        s.uncover()
+        if s.tab is .Settings || s.tab is .About { let _ = s.show(.Stations) }
+        s.mode = .Search
+        s.backs = 0
+    } else if hit(ev, 'a') {
+        s.mode = .Add
+    } else if hit(ev, '?') {
+        s.mode = .Help
+    } else if hit(ev, terminal.KEY_TAB) {
+        return s.show(match s.tab { .Stations => .Favourites, .Favourites => .History, .History => .Settings, .Settings => .About, .About => .Stations })
+    } else if hit(ev, '1') {
+        return s.show(.Stations)
+    } else if hit(ev, '2') {
+        return s.show(.Favourites)
+    } else if hit(ev, '3') {
+        return s.show(.History)
+    } else if hit(ev, '4') {
+        return s.show(.Settings)
+    } else if hit(ev, '5') {
+        return s.show(.About)
+    } else if hit(ev, terminal.KEY_ESCAPE) {
+        // First out of the search, if you can see one, and then back to the stations.
+        if s.tab is .Settings || s.tab is .About || s.search.is_empty() { return if s.tab is .Stations { [] } else { s.show(.Stations) } }
+        s.search = ""
+        s.refresh(s.here())
+    } else {
+        let _ = s.cursor.handle_key(ev, s.shown.len(), s.rows)
+    }
+    []
+}

@@ -1,0 +1,152 @@
+/// Search for "vamp" to see this.
+namespace vamplifier.app
+
+priv const BIG_UP: [str; 9] = [
+    " .                               .",
+    " |\\                             /|",
+    " | `-._        _____        _.-' |",
+    " |     `-.    /\\_ _/\\    .-'     |",
+    " |        `-.|  o o  |.-'        |",
+    "  \\  .-.  .-.|   ^   |.-.  .-.  / ",
+    "   \\/   \\/    \\ V-V /    \\/   \\/  ",
+    "               )| |(              ",
+    "               ^   ^              ",
+]
+priv const BIG_MID: [str; 9] = [
+    "                                  ",
+    "                                  ",
+    "               _____              ",
+    "              /\\_ _/\\             ",
+    " .__..----..-|  o o  |-..----..__.",
+    " |           |   ^   |           |",
+    "  \\  .-. .--. \\ V-V / .--. .-.  / ",
+    "   `'   `    `-)| |(-'    `   `'  ",
+    "               ^   ^              ",
+]
+priv const BIG_DOWN: [str; 9] = [
+    "                                 ",
+    "               _____             ",
+    "              /\\_ _/\\            ",
+    "         _.-'|  o o  |`-._       ",
+    "      .-'    |   ^   |    `-.    ",
+    "    .'   .-.  \\ V-V /  .-.   `.  ",
+    "   /  .-'   `-.)| |(.-'   `-.  \\ ",
+    "  | .'         ^   ^         `. |",
+    "  |/                           \\|",
+]
+priv const MIDDLE_UP: [str; 4] = [
+    " |\\     /\\_/\\     /|",
+    " | `-._( o o )_.-' |",
+    "  \\/\\/` \\ V / `\\/\\/ ",
+    "         \" \"        ",
+]
+priv const MIDDLE_DOWN: [str; 4] = [
+    "        /\\_/\\       ",
+    "  _.-'`( o o )`'-._ ",
+    " / /\\/\\ \\ V / /\\/\\ \\",
+    " '       \" \"       '",
+]
+priv const SMALL_UP: [str; 1] = [
+    "\\_/\\^o.o^/\\_/",
+]
+priv const SMALL_DOWN: [str; 1] = [
+    " _/\\^o.o^/\\_",
+]
+
+/// How long the vampire takes to fly away, and the time between two frames.
+pub const FLIGHT: u32 = 72
+
+/// How many frames of the vampire or the coffin fit between two moments.
+pub fn frame_since(at: u64, now: u64) -> u32 { ((now - std.num.min(at, now)) / (FRAME_MS * 1_000_000)).to_u32() }
+pub const FRAME_MS: u64 = 80
+
+@derive(Copy, Eq)
+priv enum Paint { Air, Blood, Drip, Cape, Face, Fang }
+
+@derive(Copy)
+priv struct Cell { shape: u32, paint: Paint }
+
+/// The vampire at a moment of its flight: smaller as it gets further away.
+priv fn sprite(frame: u32) -> Vec<str> {
+    let beat = frame / 2 % 4
+    let art: [str] = if frame < 38 {
+        if beat == 0 { BIG_UP } else if beat == 2 { BIG_DOWN } else { BIG_MID }
+    } else if frame < 54 {
+        if beat < 2 { MIDDLE_UP } else { MIDDLE_DOWN }
+    } else if beat < 2 {
+        SMALL_UP
+    } else {
+        SMALL_DOWN
+    }
+    let out: Vec<str> = []
+    for a in art { out.push(a.clone()) }
+    out
+}
+
+/// How far blood has run down in a column, in eighths of a row. Drips are two
+/// columns wide. A few run far, some of those later than others.
+priv fn drip(x: u64, frame: u32, rows: u64) -> u64 {
+    // Looks like chance, but is the same for every frame.
+    let n = ((x / 2 + 3) * 2654435761 >> 13) % 1000
+    if n % 6 != 0 { return std.num.min(frame.to_u64() / 2, 2 + n % 11) }
+    let start = n % 23
+    if frame.to_u64() < start { return std.num.min(frame.to_u64() / 2, 6) }
+    std.num.min(6 + (frame.to_u64() - start) * (2 + n % 5), rows * 8 * (35 + n % 60) / 100)
+}
+
+/// Draws one frame in a space of `width` by `rows`.
+pub fn vampire(c: Ink, mut v: tui.View<Msg>, frame: u32, width: u64, rows: u64) {
+    let art = sprite(frame)
+    let wide = art[0].len().to_i64()
+    let high = art.len().to_i64()
+    let t = frame.to_i64()
+    // From the lower left to beyond the upper right.
+    let left = width.to_i64() * (t + 4) / FLIGHT.to_i64() - wide / 2
+    let top = rows.to_i64() * (FLIGHT.to_i64() - t - 6) / FLIGHT.to_i64() - high / 2
+    for y in 0..rows {
+        let line = ""
+        let paint: Paint = .Air
+        v.rich(tui.TextOptions { width: .Fill, foreground: c.text, background: c.paper }) { mut v =>
+            for x in 0..width {
+                let one = Cell { shape: 32, paint: .Air }
+                let blood = drip(x, frame, rows)
+                if blood >= y * 8 + 8 {
+                    one = Cell { shape: 0x2588, paint: .Blood }
+                } else if blood > y * 8 {
+                    // Eighths fill a cell from below, so this paints the air instead.
+                    one = Cell { shape: 0x2588 - (blood - y * 8).to_u32(), paint: .Drip }
+                }
+                let row = y.to_i64() - top
+                let col = x.to_i64() - left
+                if row >= 0 && row < high && col >= 0 && col < wide {
+                    let shape = std.bytes.of_str(art[row.to_u64()])[col.to_u64()].to_u32()
+                    if shape != 32 { one = Cell { shape, paint: paint_of(shape, col, wide) } }
+                }
+                if one.paint != paint {
+                    v.span(line, style_of(c, paint))
+                    line = ""
+                    paint = one.paint
+                }
+                line.push(std.text.from_scalar(one.shape))
+            }
+            v.span(line, style_of(c, paint))
+        }
+    }
+}
+
+priv fn paint_of(shape: u32, col: i64, wide: i64) -> Paint {
+    if shape == 'o' || shape == 'V' { return .Fang }
+    let from_middle = (col * 2 - wide + 1).abs()
+    if from_middle <= 8 { .Face } else { .Cape }
+}
+
+priv fn style_of(c: Ink, p: Paint) -> tui.Style {
+    match p {
+        .Air => tui.Style { foreground: c.text, background: c.paper },
+        .Blood => tui.Style { foreground: c.blood, background: c.blood },
+        .Drip => tui.Style { foreground: c.paper, background: c.blood },
+        .Cape => tui.Style { foreground: c.purple, background: c.paper, bold: true },
+        .Face => tui.Style { foreground: c.text, background: c.paper, bold: true },
+        .Fang => tui.Style { foreground: c.blood, background: c.paper, bold: true },
+    }
+}

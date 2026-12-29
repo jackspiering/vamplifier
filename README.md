@@ -20,10 +20,32 @@ It is written in [Blood](https://github.com/anomalyco/blood), a new programming 
 
 ## Install
 
-> [!NOTE]
-> The first release, 0.12.0, is almost here. Until then there is nothing to install. The code is in the [open pull requests](https://github.com/jackspiering/vamplifier/pulls).
+You need a Mac with Apple Silicon and macOS 15 or newer, or Linux on x86-64 or ARM with PipeWire.
 
-You will need a Mac with Apple Silicon and macOS 15 or newer, or Linux on x86-64 or ARM with PipeWire. Homebrew will work on both.
+### Homebrew, on macOS and Linux
+
+```sh
+brew install jackspiering/tap/vamplifier
+```
+
+Then type `vamp` to open it. `brew upgrade vamplifier` gets you the newest version.
+
+### Without Homebrew
+
+```sh
+# macOS
+curl -fL https://github.com/jackspiering/vamplifier/releases/latest/download/vamplifier-macos-arm64.tar.gz | tar -xz
+
+# Linux
+curl -fL https://github.com/jackspiering/vamplifier/releases/latest/download/vamplifier-linux-$(uname -m).tar.gz | tar -xz
+
+# Then, on both
+./vamplifier/vamp
+```
+
+This makes a folder called `vamplifier`, which you can put anywhere. If you download the file with a browser instead, macOS refuses to open it, because Vamplifier isn't signed by Apple. The command above avoids that.
+
+On Linux you need glibc 2.34 or newer. Debian 12, Ubuntu 22.04, Fedora 35 and everything after them have it.
 
 ## Use
 
@@ -104,7 +126,7 @@ If you find a security problem, please [report it privately](https://github.com/
 
 ## When something goes wrong
 
-Vamplifier writes problems with stations, sound outputs and files to `vamplifier.log`. It has at most 2 MB of them, and no track titles. To see what happens as it happens, press `5` and then `g`. [Open an issue](https://github.com/jackspiering/vamplifier/issues) and paste the last part.
+Vamplifier writes problems with stations, sound outputs and files to `vamplifier.log`. It has at most 2 MB of them, and no track titles. To see what happens as it happens, press `5` and then `g`. [Open an issue](https://github.com/jackspiering/vamplifier/issues/new/choose) and paste the last part.
 
 ## What's next
 
@@ -112,6 +134,21 @@ Vamplifier writes problems with stations, sound outputs and files to `vamplifier
 2. A web app in a Docker image, to listen in your browser at home
 3. A desktop app, planned for macOS first, and Windows and Linux later
 
+The [design](docs/design.md) explains the choices behind Vamplifier.
+
+## Build it yourself
+
+Install [Blood](https://github.com/anomalyco/blood) 0.0.25, then:
+
+```sh
+blood pkg fetch
+blood test
+blood build vamplifier.main --release -o vamplifier
+ln -s vamplifier vamp
+```
+
+On Linux, `test/linux-sound.sh ./vamp 96000 24 10` checks that every sample survives the trip through PipeWire. It needs PipeWire and WirePlumber, but leaves your own sound alone.
+
 ## Licence
 
-[MIT](LICENSE)
+[MIT](LICENSE). The downloads also contain parts of Blood and its libraries, whose licences are in the folder `licences`.

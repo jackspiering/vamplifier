@@ -1,0 +1,232 @@
+/// The About tab: which Vamplifier this is, and a coffin that isn't empty.
+namespace vamplifier.app
+
+priv const LOGO: [str; 5] = [
+    "▄   ▄  ▄▄▄  ▄   ▄ ▄▄▄▄  ▄     ▄▄▄ ▄▄▄▄▄ ▄▄▄ ▄▄▄▄▄ ▄▄▄▄ ",
+    "█   █ █▄▄▄█ █▀▄▀█ █▄▄▄▀ █      █  █▄▄▄   █  █▄▄▄  █▄▄▄▀",
+    " ▀▄▀  █   █ █   █ █     █▄▄▄▄ ▄█▄ █     ▄█▄ █▄▄▄▄ █  ▀▄",
+    "  █   █   ▀     █         █    █        █    █    ▀   █",
+    "      █         ▀              █        ▀             ▀",
+]
+
+priv const CLOSED: [str; 8] = [
+    "    ________    ",
+    "   /        \\   ",
+    "  /  R.I.P.  \\  ",
+    " /            \\ ",
+    " \\    1897    / ",
+    "  \\          /  ",
+    "   \\        /   ",
+    "    \\______/    ",
+]
+priv const PEEKING: [str; 8] = [
+    "    ________    ",
+    "   / \\      \\   ",
+    "  /   \\.I.P. \\  ",
+    " / o  \\       \\ ",
+    " \\    / 1897  / ",
+    "  \\  /       /  ",
+    "   \\/       /   ",
+    "    \\______/    ",
+]
+priv const AJAR: [str; 8] = [
+    "    ________    ",
+    "   /     \\  \\   ",
+    "  /       \\. \\  ",
+    " /  o  o   \\  \\ ",
+    " \\         / / ",
+    "  \\       / /  ",
+    "   \\     / /   ",
+    "    \\___/_/    ",
+]
+priv const AWAKE_NOW: [str; 8] = [
+    "    ________    ",
+    "   /  /\\/\\  \\   ",
+    "  /  ( oo )  \\  ",
+    " /  .-\\VV/-.  \\ ",
+    " \\  | \\  / |  / ",
+    "  \\ |  \\/  | /  ",
+    "   \\|_^__^_|/   ",
+    "    \\______/    ",
+]
+priv const BLINK: [str; 8] = [
+    "    ________    ",
+    "   /  /\\/\\  \\   ",
+    "  /  ( -- )  \\  ",
+    " /  .-\\VV/-.  \\ ",
+    " \\  | \\  / |  / ",
+    "  \\ |  \\/  | /  ",
+    "   \\|_^__^_|/   ",
+    "    \\______/    ",
+]
+priv const ASHES: [str; 8] = [
+    "    ________    ",
+    "   /        \\   ",
+    "  /    .     \\  ",
+    " /      .     \\ ",
+    " \\    .  .    / ",
+    "  \\   ..:.   /  ",
+    "   \\ .:;:;. /   ",
+    "    \\______/    ",
+]
+
+/// Every knock opens it further, and with the last one its owner is up.
+priv const KNOCKS: u8 = 3
+/// The owner blinks for this many frames in all.
+pub const AWAKE: u32 = 150
+
+/// Knocks on the coffin. Once it's open, a knock closes it.
+pub fn Screen.knock(mut s: Screen) -> Vec<Act> {
+    if s.awake.is_some() {
+        s.lie_down()
+        return []
+    }
+    s.knocks += 1
+    if s.knocks < KNOCKS { return [] }
+    s.awake = .Some(s.clock)
+    []
+}
+
+pub fn Screen.lie_down(mut s: Screen) {
+    s.knocks = 0
+    s.awake = .None
+}
+
+/// The coffin as it is now, and the words that go with it, in two parts.
+priv fn coffin(s: Screen, now: u64) -> ([str; 8], str, str) {
+    let .Some(at) = s.awake else {
+        return if s.knocks == 0 { (CLOSED, "Please do not knock.", "") } else if s.knocks == 1 { (PEEKING, "\"Who is there?\"", "") } else { (AJAR, "Creeeeak...", "") }
+    }
+    // Vampires can't stand the light.
+    if s.settings.light { return (ASHES, "\"Who turned on the light?!\"", "Press l to undo that.") }
+    // Dracula, on hearing the wolves.
+    let frame = frame_since(at, now)
+    (if frame % 40 < 3 && frame < AWAKE { BLINK } else { AWAKE_NOW }, "\"The children of the night.", "What music they make!\"")
+}
+
+priv const REPOSITORY: str = "github.com/jackspiering/vamplifier"
+
+/// What to know about this copy, such as for a report on GitHub.
+pub fn about_facts(s: Screen) -> Vec<(str, str)> {
+    [
+        ("Version", "$VERSION, ${if BUILD.is_empty() { "your own build" } else { "build $BUILD" }}"),
+        ("Written in", "Blood $BLOOD_VERSION"),
+        ("System", s.system.clone()),
+        ("Terminal", s.terminal.clone()),
+        ("Licence", "MIT"),
+        ("Home", REPOSITORY),
+        ("Log", s.log_path.clone()),
+    ]
+}
+
+/// Such as "~/.cache" for "/home/me/.cache".
+pub fn from_home(path: str, home: str) -> str {
+    if home.len() > 1 && path.starts_with("$home/") { "~${path[home.len()..]}" } else { path.clone() }
+}
+
+priv const COFFIN: u16 = 16
+/// The labels of the facts.
+priv const FACTS: u16 = 12
+priv const TAGLINE: str = "A hi-fi radio that only drinks FLAC"
+
+priv fn about(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, rows: u64, now: u64) {
+    let has_logo = width >= LOGO[0].str_width() && rows >= 14
+    if has_logo { for l in LOGO { line(c, mut v, l, tui.TextOptions { foreground: c.blood }) } }
+    let (art, first, second) = coffin(s, now)
+    let has_coffin = width >= 70 && rows >= 9
+    // The words belong below the coffin. Without room there, they go above it.
+    let below = has_coffin && rows >= 18
+    if has_coffin && !below {
+        let words = "$first $second".trim()
+        let known = if TAGLINE.len() + words.str_width() + 2 > width { "" } else { TAGLINE }
+        v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
+            cell(c, mut v, known, known.len().to_u16(), soft(c))
+            line(c, mut v, words, tui.TextOptions { align: .End })
+        }
+    } else {
+        line(c, mut v, TAGLINE, soft(c))
+        if rows >= 18 { line(c, mut v, "") }
+    }
+    v.row(tui.Box { width: .Fill, height: .Fill, gap: 2 }) { mut v =>
+        v.col(tui.Box { width: if width >= 100 { .Fixed(62) } else { .Fill }, height: .Fill, clip: true }) { mut v =>
+            for (label, value) in about_facts(s) {
+                v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
+                    cell(c, mut v, label, FACTS, soft(c))
+                    line(c, mut v, value)
+                }
+            }
+            if rows >= 18 { line(c, mut v, "") }
+            v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
+                cell(c, mut v, "", FACTS)
+                v.box_keyed("log", tui.Box { height: .Fixed(1), background: c.blood }) { mut v =>
+                    v.text(" Live log ", tui.TextOptions { foreground: c.on_blood, background: c.blood, bold: true })
+                }
+                v.on_click(.ShowLog)
+                line(c, mut v, "  or press g", soft(c))
+            }
+        }
+        if !has_coffin { return }
+        let wide = if below { COFFIN + 14 } else { COFFIN }
+        v.box_keyed("coffin", tui.Box { width: .Fixed(wide), height: .Fill, clip: true }) { mut v =>
+            v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+                for l in art { coffin_line(c, mut v, l, (wide - COFFIN) / 2) }
+                if below { for l in ["", first, second] { line(c, mut v, l, tui.TextOptions { align: .Center }) } }
+            }
+        }
+        v.on_click(.Knock)
+    }
+}
+
+priv fn coffin_line(c: Ink, mut v: tui.View<Msg>, text: str, left: u16) {
+    v.rich(tui.TextOptions { width: .Fill, foreground: c.purple, background: c.paper }) { mut v =>
+        v.span(" ".repeat(left.to_u64()), tui.Style { foreground: c.purple, background: c.paper })
+        for x in text.chars() {
+            // Its eyes and teeth.
+            let red = x == 'o' || x == 'V'
+            v.span(std.text.from_scalar(x), tui.Style { foreground: if red { c.blood } else { c.purple }, background: c.paper, bold: red })
+        }
+    }
+}
+
+/// The last lines of the log, with the newest at the bottom.
+priv fn live_log(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, rows: u64) {
+    v.row(tui.Box { width: .Fill, height: .Fixed(1), gap: 2 }) { mut v =>
+        cell(c, mut v, "LIVE LOG", 8, tui.TextOptions { bold: true })
+        line(c, mut v, s.log_path, tui.TextOptions { foreground: c.soft, cut: .Left })
+        v.box_keyed("log", tui.Box { height: .Fixed(1) }) { mut v => v.text("g closes this", painted(c, soft(c))) }
+        v.on_click(.ShowLog)
+    }
+    // Without the date when there is little room.
+    let when: u16 = if width >= 90 { 21 } else { 10 }
+    let before = when.to_u64() + LEVEL.to_u64() + AREA.to_u64()
+    let out: Vec<(str, str, str, str)> = []
+    let i = s.log_lines.len()
+    while i > 0 && out.len() + 1 < rows {
+        i -= 1
+        let (time, level, area, text) = split_line(s.log_lines[i])
+        if when < 20 && !time.is_empty() { time = time[11..].clone() }
+        let parts = wrap_words(text, width - std.num.min(width, before))
+        let n = parts.len()
+        // From the bottom up.
+        while n > 0 && out.len() + 1 < rows {
+            n -= 1
+            out.push((if n == 0 { time.clone() } else { "" }, level.clone(), if n == 0 { area.clone() } else { "" }, parts[n].clone()))
+        }
+    }
+    let n = out.len()
+    while n > 0 {
+        n -= 1
+        let (time, level, area, text) = out[n]
+        let colour = if level == "ERROR" { c.blood } else if level == "WARN" { c.accent } else { c.text }
+        v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
+            cell(c, mut v, time, when, soft(c))
+            cell(c, mut v, if area.is_empty() { "" } else { level }, LEVEL, tui.TextOptions { foreground: if level == "INFO" { c.soft } else { colour }, bold: level != "INFO" })
+            cell(c, mut v, area, AREA, soft(c))
+            line(c, mut v, text, tui.TextOptions { foreground: colour })
+        }
+    }
+}
+
+/// The columns of the log for the level and the area.
+priv const LEVEL: u16 = 7
+priv const AREA: u16 = 9

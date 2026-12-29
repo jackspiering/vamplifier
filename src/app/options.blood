@@ -1,0 +1,123 @@
+/// The Settings tab: what it lists and what each line does.
+namespace vamplifier.app
+
+/// A line the cursor can be on.
+@derive(Copy, Eq, Show)
+pub enum Setting {
+    /// A place in the sources.
+    Source(u64)
+    NewSource
+    /// A place in `choices`.
+    Output(u64)
+    Wave
+    Light
+    Nerd
+    Check
+}
+
+pub fn Screen.options(s: Screen) -> Vec<Setting> {
+    let out: Vec<Setting> = []
+    for i in 0..s.settings.sources.len() { out.push(.Source(i)) }
+    out.push(.NewSource)
+    for i in 0..s.choices().len() { out.push(.Output(i)) }
+    out.push(.Wave)
+    out.push(.Light)
+    out.push(.Nerd)
+    out.push(.Check)
+    out
+}
+
+/// The outputs to choose from: the system's own choice, those that are there, and
+/// the user's choice when it isn't.
+pub fn Screen.choices(s: Screen) -> Vec<vamplifier.radio.Output> {
+    let out = [vamplifier.radio.Output { id: "", name: "The system's choice" }]
+    for o in s.outputs { out.push(o.clone()) }
+    if !out.any({ o => o.id == s.settings.output }) {
+        out.push(vamplifier.radio.Output { id: s.settings.output.clone(), name: "${s.settings.output_name} (not connected)" })
+    }
+    out
+}
+
+/// Moves the cursor to the output in use.
+pub fn Screen.find_output(mut s: Screen) {
+    let list = s.options()
+    let choices = s.choices()
+    for i in 0..list.len() {
+        if list[i] is .Output(n) && choices[n].id == s.settings.output { s.cursor.select(i, s.shown.len(), s.rows) }
+    }
+}
+
+priv fn Screen.option_here(s: Screen) -> Option<Setting> {
+    let list = s.options()
+    if s.cursor.selected < list.len() { .Some(list[s.cursor.selected]) } else { .None }
+}
+
+/// Handles the keys that mean something else here. `None` leaves the key to the list.
+pub fn Screen.key_in_settings(mut s: Screen, ev: terminal.Event) -> Option<Vec<Act>> {
+    if hit(ev, terminal.KEY_ENTER) { return .Some(s.change_option()) }
+    if hit(ev, 'a') {
+        s.mode = .AddSource
+        return .Some([])
+    }
+    if hit(ev, 'd') { return .Some(s.remove_source()) }
+    // These are about a list of stations.
+    if hit(ev, 'h') || hit(ev, 'f') { return .Some([]) }
+    .None
+}
+
+priv fn Screen.remove_source(mut s: Screen) -> Vec<Act> {
+    let .Some(.Source(i)) = s.option_here() else { return [] }
+    let source = s.settings.sources[i].clone()
+    if source.url == vamplifier.radio.BITDIAL {
+        s.tell("BitDial stays, but Enter turns it off.")
+        return []
+    }
+    s.settings.sources = s.settings.sources.filter { x => x.url != source.url }
+    s.merge()
+    s.tell("Removed ${source.name}")
+    [.SaveSettings]
+}
+
+pub fn Screen.change_option(mut s: Screen) -> Vec<Act> {
+    let .Some(o) = s.option_here() else { return [] }
+    match o {
+        .Source(i) => {
+            s.settings.sources[i].on = !s.settings.sources[i].on
+            s.merge()
+            let source = s.settings.sources[i].clone()
+            if !source.on || s.playlists.any({ p => p.url == source.url && !p.stations.is_empty() }) { return [.SaveSettings] }
+            s.waiting += 1
+            [.SaveSettings, .Fetch([source])]
+        }
+        .NewSource => {
+            s.mode = .AddSource
+            []
+        }
+        .Output(i) => {
+            let pick = s.choices()[i].clone()
+            if pick.id == s.settings.output { return [] }
+            s.settings.output = pick.id.clone()
+            s.settings.output_name = pick.name
+            s.refresh("")
+            [.Output(pick.id), .SaveSettings]
+        }
+        .Light => s.flip_light(),
+        .Wave => {
+            s.settings.animate = !s.settings.animate
+            s.clear_levels()
+            [.SaveSettings]
+        }
+        .Nerd => {
+            s.settings.nerd = !s.settings.nerd
+            [.SaveSettings]
+        }
+        .Check => {
+            s.settings.check = !s.settings.check
+            s.checks.clear()
+            s.checks_at = 0
+            let acts: Vec<Act> = [.SaveSettings, .KeepChecks]
+            for a in move s.check_servers(true) { acts.push(a) }
+            acts
+        }
+    }
+}

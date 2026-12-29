@@ -1,0 +1,70 @@
+namespace vamplifier.radio
+
+test "reads names, qualities and addresses from BitDial's playlist" {
+    let got = parse_m3u("#EXTM3U\n#EXTINF:-1,AIDAradio [FLAC 24-bit / 48 kHz]\nhttps://cdn05.radio.cloud:8128/AIDA-OMNIA-GAI\n#EXTINF:-1,City Radio Smooth & Jazz [FLAC 24-bit / 44.1 kHz]\nhttp://cityradio.ddns.net:8000/cityradio48flac\n")
+    assert got.len() == 2
+    assert got[0] == Station { name: "AIDAradio", url: "https://cdn05.radio.cloud:8128/AIDA-OMNIA-GAI", quality: .Some(Quality { bits: 24, rate: 48000 }) }
+    assert got[1].name == "City Radio Smooth & Jazz"
+    assert got[1].quality == .Some(Quality { bits: 24, rate: 44100 })
+}
+
+test "copes with other people's playlists" {
+    let got = parse_m3u("\r\nhttp://a.example/x.flac\r\n#EXTINF:-1 tvg-id=\"1\",Rock, Pop [live]\r\nHTTP://b.example/y\r\n#EXTVLCOPT:x\r\nrtsp://no.example/z\r\nhttp://a.example/x.flac\r\n#EXTINF:-1,\r\nhttp://c.example/\r\n")
+    assert got.len() == 3
+    assert got[0].name == "http://a.example/x.flac"
+    assert got[1].name == "Rock, Pop [live]" && got[1].quality.is_none()
+    assert got[2].name == "http://c.example/"
+}
+
+test "an empty or unrelated file has no stations" {
+    assert parse_m3u("").is_empty()
+    assert parse_m3u("<html><body>Not found</body></html>").is_empty()
+}
+
+test "text from outside can't control the terminal" {
+    assert clean("  a\x1b[2Jb\tc\x7f ") == "a [2Jb c"
+    assert clean("x\u{9b}31my") == "x 31my"
+    assert clean("Beyoncé – Déjà vu 🎵") == "Beyoncé – Déjà vu 🎵"
+}
+
+test "labels" {
+    assert Quality { bits: 24, rate: 44100 }.label() == "24-bit / 44.1 kHz"
+    assert Quality { bits: 16, rate: 192000 }.label() == "16-bit / 192 kHz"
+    assert read_quality("FLAC 24-bit / 176.4 kHz]") == .Some(Quality { bits: 24, rate: 176400 })
+    assert read_quality("FLAC").is_none()
+}
+
+test "search folds accents and case, and wants every word" {
+    let s = Station { name: "Radio Fréquence Näive", url: "", source: "BitDial", quality: .Some(Quality { bits: 24, rate: 96000 }) }
+    for yes in ["frequence", "FRÉQ naive", "96khz", "96 kHz", "24-bit", "24bit radio", "bitdial", "frequence rock", ""] { std.test.assert_eq(yes, s.found_by(yes, "Pop, Rock"), true) }
+    for no in ["frequence 16-bit", "mausoleum"] { std.test.assert_eq(no, s.found_by(no, "Pop, Rock"), false) }
+    // `vamp play bitdial` is about names only.
+    assert s.matches("frequence") && !s.matches("bitdial")
+}
+
+test "sources name themselves, and tell where stations came from" {
+    assert playlist_name("#EXTM3U\n#PLAYLIST: The \x1b[31mcellar \nhttp://a/", "http://a/b.m3u").contains("cellar")
+    assert !playlist_name("#PLAYLIST:\x1b[31mred", "").contains("\x1b")
+    assert playlist_name("http://a/", "https://example.org:8000/b.m3u?x=1") == "example.org/b.m3u"
+    let mine = Source { name: "Mine", url: "http://10.0.0.2/a.m3u" }
+    let got = stations_of(mine, "#EXTINF:-1,One\nhttp://10.0.0.2/one\n")
+    assert got[0].source == "Mine" && got[0].own
+    assert !stations_of(bitdial(), "#EXTINF:-1,One\nhttp://10.0.0.2/one\n")[0].own
+}
+
+test "an output runs at the station's rate, or the closest that costs the least" {
+    let air: Vec<u32> = [44100, 48000, 88200, 96000]
+    for (want, best) in [(44100u32, 44100u32), (96000, 96000), (192000, 96000), (176400, 88200), (32000, 96000)] {
+        std.test.assert_eq("$want", best_rate(want, air), .Some(best))
+    }
+    assert best_rate(44100, [48000, 88200, 96000]) == .Some(88200)
+    assert best_rate(44100, [48000]) == .Some(48000)
+    assert best_rate(48000, [8000, 16000, 44100]) == .Some(44100)
+    assert best_rate(44100, []) == .None
+}
+
+test "the server in an address" {
+    assert server_part("https://Example.org:8443/a/b?c") == "https://example.org:8443/"
+    assert server_part("https://example.org") == "https://example.org/"
+    assert server_part("http://example.org:8000/a") == "http://example.org:8000/"
+}

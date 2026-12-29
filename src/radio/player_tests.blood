@@ -1,0 +1,505 @@
+/// Plays from a small radio station on this computer into a fake speaker.
+namespace vamplifier.radio
+
+// ---- The station ----
+
+priv enum Step {
+    Send(Vec<u8>)
+    /// In milliseconds.
+    Wait(u64)
+}
+
+/// Answers one connection per script, in order, and then stops listening.
+priv fn broadcast(listener: std.os.Fd, scripts: Vec<Vec<Step>>) needs { std.sys.Net, std.tasks.Tasks } {
+    for script in scripts {
+        let .Ok(fd) = (try std.sys.Net.accept(listener)) else { return }
+        let request = std.bytes.Bytes.new()
+        while !std.text.from_utf8_lossy(request).contains("\r\n\r\n") {
+            if (try std.sys.Net.recv(fd, mut request)).ok().unwrap_or(0) == 0 { break }
+        }
+        for step in script {
+            let gone = match step {
+                .Send(data) => (try std.sys.Net.send(fd, data)).is_err(),
+                .Wait(ms) => (try std.tasks.sleep(std.time.millis(ms.to_i64()))).is_err(),
+            }
+            if gone { break }
+        }
+        std.sys.Net.close_quiet(move fd)
+    }
+}
+
+priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+
+priv fn ok_head(extra: str) -> Step { .Send(bytes("HTTP/1.1 200 OK\r\nContent-Type: application/ogg\r\n${extra}Connection: close\r\n\r\n")) }
+
+// ---- The music ----
+
+priv const CD: flac.Format = flac.Format { sample_rate: 44100, channels: 2, bits_per_sample: 16 }
+priv const HIRES: flac.Format = flac.Format { sample_rate: 96000, channels: 2, bits_per_sample: 24 }
+
+/// For the tests about time, where the sound itself doesn't matter.
+priv const PLAIN: flac.Format = flac.Format { sample_rate: 8000, channels: 1, bits_per_sample: 16 }
+
+/// Samples that never repeat, so a missing or doubled block shows.
+priv fn music(f: flac.Format, ms: u64, seed: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let x = seed * 7919 + 1
+    for _ in 0..f.sample_rate.to_u64() * ms / 1000 * f.channels.to_u64() {
+        x = (x * 1103515245 + 12345) & 0x7fff_ffff
+        out.push(((x >> 8) & 0xff).to_u8())
+        out.push(((x >> 16) & 0x3f).to_u8())
+        if f.bits_per_sample == 24 { out.push(5) }
+    }
+    out
+}
+
+priv fn frames(f: flac.Format, pcm: [u8]) -> (Vec<u8>, Vec<Vec<u8>>) fails { flac.Error } {
+    let e = flac.Encoder.new(f)?
+    let head = e.streaminfo()[..].to_vec()
+    let size = e.block_size() * f.channels.to_u64() * (f.bits_per_sample.to_u64() / 8)
+    let out: Vec<Vec<u8>> = []
+    let at: u64 = 0
+    while at < pcm.len() {
+        let to = std.num.min(at + size, pcm.len())
+        out.push(e.encode_frame(pcm[at..to])?)
+        at = to
+    }
+    (head, out)
+}
+
+priv fn put32(mut out: Vec<u8>, v: u32) { for i in 0..4u32 { out.push(((v >> (i * 8)) & 0xff).to_u8()) } }
+
+priv fn page(flags: u8, serial: u32, number: u32, packet: [u8]) -> Vec<u8> {
+    let out = bytes("OggS")
+    out.push(0)
+    out.push(flags)
+    for _ in 0..8u32 { out.push(0) }
+    put32(mut out, serial)
+    put32(mut out, number)
+    put32(mut out, 0)
+    out.push((packet.len() / 255 + 1).to_u8())
+    for _ in 0..packet.len() / 255 { out.push(255) }
+    out.push((packet.len() % 255).to_u8())
+    out.push_bytes(packet)
+    let crc = page_crc(ogg_crc_table(), out)
+    for i in 0..4u64 { out[22 + i] = ((crc >> (i.to_u32() * 8)) & 0xff).to_u8() }
+    out
+}
+
+priv fn flac_head(info: [u8]) -> Vec<u8> {
+    let out = bytes("fLaC")
+    out.push_bytes([0x80, 0, 0, 34])
+    out.push_bytes(info)
+    out
+}
+
+/// One Ogg stream with FLAC in it, as BitDial's stations send one per song.
+priv fn song(f: flac.Format, pcm: [u8], serial: u32, artist: str, title: str) -> Vec<u8> fails { flac.Error } {
+    let (head, data) = frames(f, pcm)?
+    let first = bytes("\x7fFLAC\x01\x00\x00\x01")
+    first.push_bytes(flac_head(head))
+    let out = page(2, serial, 0, first)
+    let tags = [4u8, 0, 0, 0].to_vec()
+    put32(mut tags, 0)
+    put32(mut tags, 2)
+    for t in ["ARTIST=$artist", "TITLE=$title"] {
+        put32(mut tags, t.len().to_u32())
+        tags.push_bytes(std.bytes.of_str(t))
+    }
+    out.push_bytes(page(0, serial, 1, tags))
+    let number: u32 = 2
+    for d in data {
+        // An Ogg page holds up to 255 * 255 bytes.
+        assert d.len() < 65000
+        out.push_bytes(page(0, serial, number, d))
+        number += 1
+    }
+    out
+}
+
+// ---- The speaker and the listener ----
+
+priv struct Tape {
+    pcm: Vec<u8> = []
+    /// Samples before each start.
+    starts: Vec<str> = []
+    /// How many writes should fail.
+    broken: u64 = 0
+    stops: u64 = 0
+    released: bool = false
+    /// The rate being played, and how many times faster than real time.
+    rate: u64 = 0
+    speed: u64 = 0
+    /// When all sound so far has been played, on the `Clock.now` scale.
+    due: u64 = 0
+    choice: str = ""
+    /// Where the system moves the sound while it plays.
+    moved_to: str = ""
+}
+
+priv fn Tape.choose(mut t: Tape, id: str) { t.choice = id.clone() }
+
+/// Sound the fake speaker holds. Like a real one it keeps its pace, even when a
+/// sleep takes longer than asked.
+priv const HELD_NS: u64 = 50_000_000
+
+priv layer Speaker.Tape(tape: std.sync.Mutex<Tape>): Speaker needs { std.tasks.Tasks, std.sys.Clock } {
+    fn outputs() -> Vec<Output> { [Output { id: "tape", name: "Tape" }, Output { id: "wax", name: "Wax" }] }
+    fn choose(id: str) { tape.with { mut t => t.choose(id) } }
+    fn start(rate: u32, channels: u8) -> str fails { SoundError } {
+        tape.with { mut t =>
+            t.starts.push("$rate/$channels at ${t.pcm.len()}")
+            t.rate = rate.to_u64() * channels.to_u64() * 3
+            if t.choice.is_empty() { "Tape" } else { t.choice.clone() }
+        }
+    }
+    fn write(pcm: [u8]) fails { SoundError } {
+        let data = pcm.to_vec()
+        let now = std.sys.Clock.now()
+        let (fine, wait) = tape.with { mut t =>
+            if t.broken > 0 {
+                t.broken -= 1
+                (false, 0u64)
+            } else {
+                t.pcm.push_bytes(data)
+                if t.speed > 0 {
+                    t.due = std.num.max(t.due, now - HELD_NS) + data.len() * SECOND / t.rate / t.speed
+                }
+                (true, if t.due > now { t.due - now } else { 0u64 })
+            }
+        }
+        if !fine { fail SoundError { why: "unplugged" } }
+        if wait > 0 { let _ = try std.tasks.sleep(std.time.millis((wait / 1_000_000).to_i64())) }
+    }
+    fn finish() fails { SoundError } {}
+    fn stop() { tape.with { mut t => t.stops += 1 } }
+    fn release() { tape.with { mut t => t.released = true } }
+    fn playing_on() -> Playing {
+        Playing { name: tape.with { mut t => if t.moved_to.is_empty() { t.choice.clone() } else { t.moved_to.clone() } }, rate: .Some(48000), rates: [44100, 48000], bits: 24 }
+    }
+}
+
+priv layer Listener.Diary(diary: std.sync.Mutex<Vec<str>>): Listener {
+    fn tell(move u: Update) {
+        let line = match u {
+            .Station(_) => return,
+            .State(s) => match s {
+                .Idle => "idle",
+                .Connecting => "connecting",
+                .Buffering => "buffering",
+                .Playing => "playing",
+                .Reviving(why) => "reviving: $why",
+                .Failed(why) => "failed: $why",
+                .Asleep => "asleep",
+            },
+            .Format(f) => "format ${f.bits_per_sample}/${f.sample_rate}",
+            .Output(on) => "output ${on.name}",
+            .Track(t) => "track ${t.label()}",
+            .Levels(_) => return,
+            .TooSlow => "too slow",
+            .Sleep(_) => "sleep",
+            .Outputs(list) => "outputs ${std.text.join(list.map { o => o.id.clone() }, " ")}",
+            .Link(l) => "link ${l.host} ${if l.in_ogg { "ogg" } else { "plain" }}",
+            .Stats(s) => "stats ${s.received} ${s.decoded} ${s.speed}",
+            .Problem(p) => "problem ${p.area}: ${p.why}",
+        }
+        diary.with { mut d => d.push(line) }
+    }
+}
+
+// ---- The tests ----
+
+/// Something to do once the diary holds a line.
+priv struct Cue { when: str, act: Command }
+
+priv struct Outcome { diary: Vec<str>, tape: Tape }
+
+priv fn Outcome.has(o: Outcome, line: str) -> bool { o.diary.any { d => d.starts_with(line) } }
+
+/// Plays the scripts and follows the cues, then waits for `last` and quits.
+priv fn session(move scripts: Vec<Vec<Step>>, move tape: Tape, cues: Vec<Cue>, last: str) -> Outcome
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks } fails { std.sys.IoError } {
+    let deck = std.sync.Mutex.new(tape)
+    let diary = std.sync.Mutex.new<Vec<str>>([])
+    let r = try perform(scripts, deck, diary, cues, last)
+    let o = Outcome { diary: std.sync.Mutex.into_inner(move diary), tape: std.sync.Mutex.into_inner(move deck) }
+    if r is .Err(e) { fail e.clone() }
+    o
+}
+
+priv fn perform(scripts: Vec<Vec<Step>>, deck: std.sync.Mutex<Tape>, diary: std.sync.Mutex<Vec<str>>, cues: Vec<Cue>, last: str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks } fails { std.sys.IoError } {
+    provide { http.DnsLookup, http.tls.Live, Listener.Diary(diary) } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let test_station = Station { name: "Test", url: "http://127.0.0.1:$port/", own: true }
+        let commands = std.sync.Channel.new<Command>(8)
+        scope {
+            let server = fork { broadcast(listener, scripts) }
+            let player = fork { provide { Speaker.Tape(deck), Handshake.Unheard } { run(commands, 100) } }
+            let from: u64 = 0
+            let _ = commands.send(.Play(test_station.clone()))
+            for cue in cues {
+                from = await_line(diary, cue.when, from)
+                // Every script is on the same address, so `Play` needs no other one.
+                let act = if cue.act is .Play(_) { Command.Play(test_station.clone()) } else { cue.act.clone() }
+                let _ = commands.send(act)
+            }
+            let _ = await_line(diary, last, from)
+            let _ = commands.send(.Quit)
+            let _ = std.tasks.Task.join_ok(move player)
+            std.tasks.Task.cancel(move server)
+        }
+        std.sync.Channel.release(commands)
+    }
+}
+
+/// Waits for a line that starts with `text`, and returns the place after it.
+priv fn await_line(diary: std.sync.Mutex<Vec<str>>, text: str, from: u64) -> u64 needs { std.tasks.Tasks } {
+    for _ in 0..3000u32 {
+        let lines = diary.with { mut d => d.clone() }
+        for i in from..std.num.max(from, lines.len()) {
+            if lines[i].starts_with(text) { return i + 1 }
+        }
+        let _ = try std.tasks.sleep(std.time.millis(5))
+    }
+    from
+}
+
+priv fn wide(pcm: [u8], bits: u8) -> Vec<u8> {
+    let out: Vec<u8> = []
+    widen(pcm, bits, mut out)
+    out
+}
+
+test "every sample arrives, through a new song in another format" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let a = music(CD, 2500, 1)
+        let b = music(HIRES, 600, 2)
+        let o = session([[
+            ok_head(""),
+            .Send(song(CD, a, 7, "Bauhaus", "Dark Entries")?),
+            .Send(song(HIRES, b, 8, "Type O Negative", "Suspended in Dusk")?),
+        ]], Tape {}, [], "reviving")?
+        let want = wide(a, 16)
+        let first = want.len()
+        want.push_bytes(wide(b, 24))
+        assert o.tape.pcm.view_of().eq(want)
+        assert o.tape.starts == ["44100/2 at 0", "96000/2 at $first"]
+        assert o.diary[0] == "connecting"
+        assert o.diary[1] == "buffering"
+        assert o.has("format 16/44100")
+        assert o.has("track Bauhaus - Dark Entries")
+        assert o.has("format 24/96000")
+        assert o.has("track Type O Negative - Suspended in Dusk")
+        assert o.tape.released
+    }
+}
+
+test "after a drop it goes on without reopening the output" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let a = music(CD, 900, 1)
+        let b = music(CD, 900, 2)
+        let o = session([
+            [ok_head(""), .Send(song(CD, a, 7, "A", "One")?)],
+            [ok_head(""), .Send(song(CD, b, 8, "A", "Two")?)],
+        ], Tape {}, [Cue { when: "reviving: the station ended the stream", act: .Volume(100) }], "track A - Two")?
+        let want = wide(a, 16)
+        want.push_bytes(wide(b, 16))
+        assert o.tape.starts.len() == 1
+        assert want.view_of().starts_with(o.tape.pcm)
+        assert o.tape.pcm.len() >= wide(a, 16).len()
+    }
+}
+
+test "a station that isn't FLAC is refused with a reason" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let cases: Vec<(str, str, str)> = [
+            ("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n", "ID3\x04mp3 follows", "failed: this station sends MP3, not FLAC"),
+            ("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n", "<html>Hello</html>", "failed: this station sends a web page, not FLAC"),
+            ("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n", "", "failed: the station doesn't let you in (403)"),
+        ]
+        for (head, body, want) in cases {
+            let o = session([[.Send(bytes(head)), .Send(bytes(body))]], Tape {}, [], "failed")?
+            std.test.assert_eq("reason", o.has(want), true)
+            assert o.tape.starts.is_empty()
+        }
+    }
+}
+
+test "a station that never answers well is given up" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let busy = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n"
+        let o = session([[.Send(bytes(busy))], [.Send(bytes(busy))], [.Send(bytes(busy))], [.Send(bytes(busy))]], Tape {}, [], "failed")?
+        assert o.has("reviving: the station answered with error 503")
+        assert o.has("failed: the station answered with error 503")
+    }
+}
+
+test "a redirect to plain FLAC with ICY titles" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let a = music(CD, 800, 3)
+        let (head, data) = frames(CD, a)?
+        let plain = flac_head(head)
+        for d in data { plain.push_bytes(d) }
+        // Put a title after every 4000 bytes, and nothing after the others.
+        let mixed: Vec<u8> = []
+        let at: u64 = 0
+        let title = bytes("StreamTitle='Sisters of Mercy - Marian';")
+        while title.len() % 16 != 0 { title.push(0) }
+        while at < plain.len() {
+            let to = std.num.min(at + 4000, plain.len())
+            mixed.push_bytes(plain.view_of()[at..to])
+            if to - at == 4000 {
+                if at == 0 {
+                    mixed.push((title.len() / 16).to_u8())
+                    mixed.push_bytes(title)
+                } else {
+                    mixed.push(0)
+                }
+            }
+            at = to
+        }
+        let o = session([
+            [.Send(bytes("HTTP/1.1 302 Found\r\nLocation: /live\r\nContent-Length: 0\r\n\r\n"))],
+            [ok_head("icy-metaint: 4000\r\n"), .Send(mixed)],
+        ], Tape {}, [], "reviving")?
+        assert o.has("track Sisters of Mercy - Marian")
+        // The last frame of a plain stream has no successor to show where it ends.
+        let want = wide(a, 16)
+        assert want.view_of().starts_with(o.tape.pcm)
+        assert o.tape.pcm.len() + 4096 * 6 >= want.len()
+    }
+}
+
+test "a station that sends too slowly is named as such" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let whole = song(PLAIN, music(PLAIN, 30_000, 4), 7, "A", "Slow")?
+        let script: Vec<Step> = [ok_head("")]
+        // The speaker plays 10 times as fast as real time, and gets half of that.
+        let part = whole.len() / 150
+        for i in 0..150u64 {
+            script.push(.Send(whole.view_of()[i * part..(i + 1) * part].to_vec()))
+            script.push(.Wait(40))
+        }
+        let o = session([script], Tape { speed: 10 }, [], "too slow")?
+        assert o.has("too slow")
+        assert o.has("playing")
+    }
+}
+
+test "switching stations drops the old sound" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let a = music(CD, 6000, 5)
+        let b = music(CD, 500, 6)
+        let o = session([
+            [ok_head(""), .Send(song(CD, a, 7, "A", "Old")?), .Wait(5000)],
+            [ok_head(""), .Send(song(CD, b, 8, "B", "New")?)],
+        ], Tape { speed: 4 }, [Cue { when: "playing", act: .Play(Station { name: "", url: "" }) }], "reviving")?
+        let new = wide(b, 16)
+        let tail = o.tape.pcm.len() - new.len()
+        assert o.tape.pcm.view_of()[tail..].eq(new)
+        assert tail < wide(a, 16).len() / 2
+        assert o.tape.stops > 0
+    }
+}
+
+test "stop, and quitting while connecting" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let o = session([[ok_head(""), .Send(song(CD, music(CD, 4000, 5), 7, "A", "B")?), .Wait(5000)]], Tape { speed: 1 }, [Cue { when: "playing", act: .Stop }], "idle")?
+        assert o.has("idle")
+        assert o.tape.released
+        assert o.tape.pcm.len() < 44100 * 6
+        // This station never answers.
+        let p = session([[.Wait(20000)]], Tape {}, [], "connecting")?
+        assert p.diary == ["connecting"]
+    }
+}
+
+test "an output that fails is opened again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let a = music(CD, 1000, 1)
+        let o = session([[ok_head(""), .Send(song(CD, a, 7, "A", "B")?)]], Tape { broken: 2 }, [], "reviving")?
+        assert o.tape.starts.len() == 3
+        // The two slices that failed made up one block. The rest is whole.
+        let block: u64 = 4096 * 6
+        assert o.tape.pcm.view_of().eq(wide(a, 16).view_of()[block..])
+    }
+}
+
+test "an output that keeps failing ends in a reason" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let o = session([[ok_head(""), .Send(song(CD, music(CD, 1000, 1), 7, "A", "B")?)]], Tape { broken: 100 }, [], "failed")?
+        assert o.has("failed: unplugged")
+    }
+}
+
+test "the sleep timer fades the last 30 seconds" {
+    provide { std.sys.Clock.Test } {
+        let now = std.sys.Clock.now()
+        let p = Player { volume: 100, gain: 1.0, meter: Meter.new(), sleep_at: .Some(now + 60 * SECOND) }
+        assert target(p) == 1.0
+        p.sleep_at = .Some(now + 15 * SECOND)
+        assert target(p) == 0.25
+        p.sleep_at = .Some(now)
+        assert target(p) == 0.0
+    }
+}
+
+test "choosing another output moves the sound there, and nothing gets lost" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let a = music(CD, 2500, 1)
+        let o = session([[ok_head("Server: Icecast\r\n"), .Send(song(CD, a, 7, "A", "B")?), .Wait(5000)]], Tape { speed: 4 }, [
+            Cue { when: "playing", act: .Outputs },
+            Cue { when: "outputs tape wax", act: .Output("wax") },
+        ], "buffering")?
+        assert o.has("link 127.0.0.1 ogg")
+        assert o.has("output Tape")
+        assert o.has("output wax")
+        assert o.tape.starts.len() == 2
+        assert o.tape.stops > 0
+        assert !o.has("reviving") && !o.has("failed")
+        assert o.tape.pcm.view_of().eq(wide(a, 16))
+    }
+}
+
+test "when the system moves the sound, the new output's name shows" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let song = song(CD, music(CD, 3000, 1), 7, "A", "B")?
+        let o = session([[ok_head(""), .Send(song), .Wait(5000)]], Tape { speed: 1, moved_to: "attic" }, [], "output attic")?
+        assert o.has("output Tape") && o.has("output attic")
+        assert o.tape.starts.len() == 1
+    }
+}
+
+test "the speed is an average, and falls to nothing when nothing comes in" {
+    provide { std.sys.Clock.Test } {
+        let diary = std.sync.Mutex.new<Vec<str>>([])
+        count_seconds(diary)
+        assert std.sync.Mutex.into_inner(move diary).len() == 15
+    }
+}
+
+priv fn count_seconds(diary: std.sync.Mutex<Vec<str>>) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    let q = Queue.new()
+    provide { Listener.Diary(diary) } {
+        let d = Deck { started: std.sys.Clock.now(), stats_at: std.sys.Clock.now() + SECOND }
+        // In bursts: nothing, 200 kB, nothing, 200 kB...
+        for i in 1..11u64 {
+            std.sys.Clock.Test.advance(std.time.seconds(1))
+            if i % 2 == 0 { let _ = q.received.fetch_add(200_000, .Relaxed) }
+            count(mut d, q)
+            // Asked again too soon, it says nothing new.
+            count(mut d, q)
+        }
+        assert d.stats.speed >= 80_000 && d.stats.speed <= 120_000
+        assert d.stats.received == 1_000_000 && d.stats.seconds == 10
+        for _ in 0..5u32 {
+            std.sys.Clock.Test.advance(std.time.seconds(1))
+            count(mut d, q)
+        }
+        assert d.stats.speed == 0
+    }
+    std.sync.Channel.release(q.pieces)
+}
