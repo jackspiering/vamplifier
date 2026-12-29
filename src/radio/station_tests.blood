@@ -103,3 +103,42 @@ test "an output runs at the station's rate, or the closest that costs the least"
     assert best_rate(48000, [8000, 16000, 44100]) == .Some(44100)
     assert best_rate(44100, []) == .None
 }
+
+test "brackets that don't match are part of the name" {
+    let got = parse_m3u("#EXTINF:-1,FLAC 24-bit / 48 kHz]\nhttp://a.example/\n#EXTINF:-1,]\nhttp://b.example/\n#EXTINF:-1,[\nhttp://c.example/\n#EXTINF:-1,One [\nhttp://d.example/\n")
+    assert got.map({ s => s.name.clone() }) == ["FLAC 24-bit / 48 kHz]", "]", "[", "One ["]
+    assert got.all { s => s.quality.is_none() }
+}
+
+test "text from outside has a limit" {
+    assert brief(" Dark\nEntries ") == "Dark Entries"
+    let most = "a".repeat(LONGEST_TEXT)
+    assert brief(most) == most
+    // Characters of one to four bytes, cut at every place within them.
+    for c in ["a", "é", "…", "🎵"] {
+        for before in ["", "x", "xx", "xxx"] {
+            let got = brief("$before${c.repeat(LONGEST_TEXT + 1)}")
+            assert got.len() <= LONGEST_TEXT && got.len() + 8 > LONGEST_TEXT
+            assert got.ends_with("$c…") && !got.contains("\u{fffd}")
+            assert brief(got) == got
+        }
+    }
+    let long = "x".repeat(100_000)
+    let got = parse_m3u("#EXTINF:-1 genre=\"$long\",$long\nhttp://a.example/\nhttp://b.example/$long\nhttp://c.example/\n")
+    assert got.len() == 2 && got[1].url == "http://c.example/"
+    assert got[0].name.len() <= LONGEST_TEXT && got[0].genre.len() <= LONGEST_TEXT
+    assert playlist_name("#PLAYLIST:$long", "").len() <= LONGEST_TEXT
+}
+
+test "adding stations skips the addresses that are there" {
+    let out = parse_m3u("http://a.example/\nhttp://b.example/\n")
+    add_new(mut out, parse_m3u("#EXTINF:-1,Again\nhttp://b.example/\nhttp://c.example/\n"))
+    assert out.map({ s => s.name.clone() }) == ["http://a.example/", "http://b.example/", "http://c.example/"]
+}
+
+test "a line with very many genres is read quickly" {
+    let many = std.bytes.Bytes.new()
+    for i in 0..150_000u32 { many.push_str("$i;") }
+    let got = parse_m3u("#EXTINF:-1 genre=\"${std.text.from_utf8_lossy(many)}\",One\nhttp://a.example/\n")
+    assert got[0].genre.starts_with("0, 1, 2") && got[0].genre.len() <= 2 * LONGEST_TEXT
+}

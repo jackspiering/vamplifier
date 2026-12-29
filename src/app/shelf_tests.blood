@@ -181,3 +181,57 @@ test "the standard folders" {
         assert s.cache_dir == "/home/vlad/.cache/vamplifier"
     }
 }
+
+test "a file that couldn't be read back isn't written" {
+    provide { std.sys.MemFs } {
+        let s = shelf("/home")
+        let _ = s.add_stations([radio("a")])?
+        let many: Vec<vamplifier.radio.Station> = []
+        for i in 0..5000u64 { many.push(radio("$i${"x".repeat(500)}")) }
+        let r = try s.add_stations(many)
+        assert r is .Err(_)
+        assert s.own_stations()? == [radio("a")]
+    }
+}
+
+test "a file that is too large steps aside, so Vamplifier can go on" {
+    provide { std.sys.MemFs } {
+        let s = shelf("/home")
+        std.sys.Fs.make_dir_all(s.data_dir)?
+        let path = "${s.data_dir}/history.json"
+        std.sys.Fs.write(path, Vec.filled(LARGEST_FILE + 1, ' '))?
+        let r = try s.history()
+        assert r is .Err(_)
+        assert std.sys.Fs.stat("$path.damaged")?.len == LARGEST_FILE + 1
+        assert s.remember(heard("One"))?.len() == 1
+    }
+}
+
+test "very long texts in the files of older versions get shorter" {
+    provide { std.sys.MemFs } {
+        let s = shelf("/home")
+        let long = "x".repeat(1_500_000)
+        let old: Vec<Played> = [Played { at: 1, station: "Crypt FM", track: vamplifier.radio.Track { title: long.clone() } }]
+        let own: Vec<vamplifier.radio.Station> = [vamplifier.radio.Station { name: long.clone(), ..radio("a") }]
+        write(s.data_dir, "history.json", old)?
+        write(s.data_dir, "stations.json", own)?
+        assert s.history()?[0].track.title.len() <= vamplifier.radio.LONGEST_TEXT
+        assert s.own_stations()?[0].name.len() <= vamplifier.radio.LONGEST_TEXT
+        assert s.own_stations()?[0].url == radio("a").url
+        assert s.remember(heard("One"))?.len() == 2
+    }
+}
+
+test "a full history of the longest texts still fits" {
+    provide { std.sys.MemFs } {
+        let s = shelf("/home")
+        let worst = vamplifier.radio.brief("\"".repeat(vamplifier.radio.LONGEST_TEXT))
+        let p = Played { at: 1_798_000_000, station: worst.repeat(9), track: vamplifier.radio.Track { artist: worst.clone(), title: worst.clone() } }
+        let many: Vec<Played> = []
+        for _ in 0..LONGEST_HISTORY { many.push(Played { station: worst.clone(), ..p.clone() }) }
+        write(s.data_dir, "history.json", many)?
+        let list = s.remember(Played { at: 1_798_000_001, station: worst.repeat(9), track: vamplifier.radio.Track { title: "New" } })?
+        assert list.len() == LONGEST_HISTORY && s.history()? == list
+        assert list[LONGEST_HISTORY - 1].station.len() <= vamplifier.radio.LONGEST_TEXT
+    }
+}

@@ -125,7 +125,7 @@ priv const FAVOURITES: str = "favourites.json"
 pub fn Shelf.favourites_path(s: Shelf) -> str { "${s.data_dir}/$FAVOURITES" }
 
 pub fn Shelf.favourites(s: Shelf) -> Vec<vamplifier.radio.Station> needs { std.sys.Fs } fails { ShelfError } {
-    read<Vec<vamplifier.radio.Station>>(s.favourites_path())? ?? []
+    named(read<Vec<vamplifier.radio.Station>>(s.favourites_path())? ?? [])
 }
 
 /// Adds a favourite, or removes it when it is one already. Returns the new list.
@@ -138,16 +138,23 @@ pub fn Shelf.toggle_favourite(s: Shelf, station: vamplifier.radio.Station) -> Ve
     rest
 }
 
+/// Until version 0.15, names and titles had no limit. So files may have very long ones.
+priv fn named(move list: Vec<vamplifier.radio.Station>) -> Vec<vamplifier.radio.Station> {
+    for x in mut list {
+        x.name = vamplifier.radio.brief(x.name)
+        x.genre = vamplifier.radio.brief(x.genre)
+    }
+    list
+}
+
 pub fn Shelf.own_stations(s: Shelf) -> Vec<vamplifier.radio.Station> needs { std.sys.Fs } fails { ShelfError } {
-    read<Vec<vamplifier.radio.Station>>("${s.data_dir}/stations.json")? ?? []
+    named(read<Vec<vamplifier.radio.Station>>("${s.data_dir}/stations.json")? ?? [])
 }
 
 /// Adds stations of your own, and skips the ones that are there. Returns the new list.
 pub fn Shelf.add_stations(s: Shelf, more: Vec<vamplifier.radio.Station>) -> Vec<vamplifier.radio.Station> needs { std.sys.Fs } fails { ShelfError } {
     let list = s.own_stations()?
-    for x in more {
-        if !list.any({ y => y.url == x.url }) { list.push(x.clone()) }
-    }
+    vamplifier.radio.add_new(mut list, more)
     write(s.data_dir, "stations.json", list)?
     list
 }
@@ -162,12 +169,22 @@ pub fn Shelf.remove_station(s: Shelf, url: str) -> Vec<vamplifier.radio.Station>
 
 /// The oldest first.
 pub fn Shelf.history(s: Shelf) -> Vec<Played> needs { std.sys.Fs } fails { ShelfError } {
-    read<Vec<Played>>("${s.data_dir}/history.json")? ?? []
+    let list = read<Vec<Played>>("${s.data_dir}/history.json")? ?? []
+    for p in mut list { shorten_texts(mut p) }
+    list
+}
+
+priv fn shorten_texts(mut p: Played) {
+    p.station = vamplifier.radio.brief(p.station)
+    p.track.artist = vamplifier.radio.brief(p.track.artist)
+    p.track.title = vamplifier.radio.brief(p.track.title)
 }
 
 /// Adds a track, unless it is the one we heard last. Returns the whole history.
 pub fn Shelf.remember(s: Shelf, move p: Played) -> Vec<Played> needs { std.sys.Fs } fails { ShelfError } {
     let list = s.history()?
+    // A station's name may come from its address, which can be of any length.
+    shorten_texts(mut p)
     if !list.is_empty() {
         let last = list[list.len() - 1]
         if last.station == p.station && last.track == p.track { return list }
@@ -212,20 +229,32 @@ pub fn Shelf.keep_playlist(s: Shelf, url: str, text: str) needs { std.sys.Fs } f
 priv fn read<T: std.Json>(path: str) -> Option<T> needs { std.sys.Fs } fails { ShelfError } {
     let bytes = std.sys.Fs.read_regular_bounded(path, LARGEST_FILE) catch {
         std.sys.IoError { kind: .NotFound, .. } => return .None,
-        _ => fail ShelfError { why: "can't read $path" },
+        // Until version 0.15 it could write files that are too large to read back.
+        _ => fail if is_too_large(path) { set_aside(path, "too large") } else { ShelfError { why: "can't read $path" } },
     }
     let r = try std.json.decode<T>(std.text.from_utf8_lossy(bytes))
     match move r {
         .Ok(v) => .Some(v),
-        .Err(_) => {
-            std.sys.Fs.rename(path, "$path.damaged") catch { _ => fail ShelfError { why: "$path is damaged" } }
-            fail ShelfError { why: "$path is damaged. It is now $path.damaged, and Vamplifier starts a new one." }
-        }
+        .Err(_) => fail set_aside(path, "damaged"),
     }
 }
 
+priv fn is_too_large(path: str) -> bool needs { std.sys.Fs } {
+    let .Some(st) = (try std.sys.Fs.stat(path)).ok() else { return false }
+    st.kind is .File && st.len > LARGEST_FILE
+}
+
+/// Moves a file out of the way, and says so.
+priv fn set_aside(path: str, what: str) -> ShelfError needs { std.sys.Fs } {
+    std.sys.Fs.rename(path, "$path.damaged") catch { _ => return ShelfError { why: "$path is $what" } }
+    ShelfError { why: "$path is $what. It is now $path.damaged, and Vamplifier starts a new one." }
+}
+
 priv fn write<T: std.Json>(dir: str, name: str, value: T) needs { std.sys.Fs } fails { ShelfError } {
-    put(dir, name, std.bytes.of_str(std.json.encode_pretty(value)))?
+    let bytes = std.bytes.of_str(std.json.encode_pretty(value))
+    // It couldn't be read back.
+    if bytes.len() > LARGEST_FILE { fail ShelfError { why: "can't save $dir/$name: that is more than fits" } }
+    put(dir, name, bytes)?
 }
 
 priv fn put(dir: str, name: str, bytes: [u8]) needs { std.sys.Fs } fails { ShelfError } {

@@ -291,8 +291,9 @@ pub fn Client.start(mut c: Client, rate: u32, channels: u8, choice: str)
     let now = c.output_rate()?
     let best = vamplifier.radio.best_rate(rate, c.rates()) ?? now
     if now != best {
-        set_rate(c, best)?
+        // First, so closing puts it back when the device took the rate but was slow to say so.
         if c.old_rate == 0 { c.old_rate = now }
+        set_rate(c, best)?
     }
     c.frame = channels.to_u64() * 3
     c.size = rate.to_u64() / 20 * c.frame

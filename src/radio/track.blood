@@ -12,7 +12,7 @@ pub fn Track.label(t: Track) -> str {
 
 /// Some stations send "Title,1995", and leave the comma when they have no year.
 priv fn tidy_title(text: str) -> str {
-    let t = clean(text)
+    let t = brief(text)
     let parts = t.split(",")
     let last = parts[parts.len() - 1].trim()
     let year = std.num.parse_u64(last) ?? 0
@@ -35,7 +35,7 @@ pub fn read_tags(d: [u8]) -> Track {
         let text = std.text.from_utf8_lossy(raw)
         let .Some((key, value)) = cut(text, "=") else { continue }
         let k = key.upper()
-        if k == "ARTIST" { track.artist = clean(value) } else if k == "TITLE" { track.title = tidy_title(value) }
+        if k == "ARTIST" { track.artist = brief(value) } else if k == "TITLE" { track.title = tidy_title(value) }
     }
     track
 }

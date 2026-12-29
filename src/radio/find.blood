@@ -52,7 +52,7 @@ pub fn look(address: str) -> Vec<Station>
 
 priv fn look_inside(mut stream: http.HttpStream, url: str) -> Vec<Station>
     needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
-    let title = clean(stream.header("icy-name") ?? "")
+    let title = brief(stream.header("icy-name") ?? "")
     let name = if title.is_empty() { address_name(url) } else { title }
     let icy = IcyFilter.new(std.num.parse_u64(stream.header("icy-metaint") ?? "0") ?? 0)
     let unpacker = Unpacker.new()
@@ -135,7 +135,7 @@ pub fn bitdial() -> Source { Source { name: "BitDial", url: BITDIAL } }
 pub fn playlist_name(text: str, url: str) -> str {
     for line in text.split("\n") {
         if line.starts_with("#PLAYLIST:") {
-            let name = clean(line[10..])
+            let name = brief(line[10..])
             if !name.is_empty() { return name }
         }
     }

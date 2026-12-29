@@ -97,6 +97,8 @@ priv const SOUND_TRIES: u32 = 5
 priv const SECOND: u64 = 1_000_000_000
 /// Stations send in bursts, so the speed is an average over this many seconds.
 priv const SPEED_OVER: u64 = 5
+/// Titles to pass on per second.
+priv const MOST_TITLES: u64 = 5
 
 priv enum End {
     Switch(Station)
@@ -252,6 +254,9 @@ priv struct Deck {
     started: u64 = 0
     stats: Stats = Stats {}
     stats_at: u64 = 0
+    /// Titles told since `stats_at` moved, and whether `track` still has to be.
+    told: u64 = 0
+    untold: bool = false
     /// The last few seconds.
     arrivals: std.VecDeque<Arrival> = std.VecDeque.new<Arrival>()
 }
@@ -265,6 +270,8 @@ priv fn count(mut d: Deck, q: Queue) needs { Listener, std.sys.Clock } {
     let now = std.sys.Clock.now()
     if now < d.stats_at { return }
     d.stats_at = now + SECOND
+    d.told = 0
+    if d.untold { tell_track(mut d) }
     let bytes = q.received.load(.Relaxed)
     let sound = q.decoded.load(.Relaxed)
     d.arrivals.push_back(Arrival { at: now, bytes, sound })
@@ -281,6 +288,15 @@ priv fn count(mut d: Deck, q: Queue) needs { Listener, std.sys.Clock } {
     d.stats.waiting = q.waiting.load(.Acquire)
     d.stats.seconds = (now - d.started) / SECOND
     Listener.tell(.Stats(d.stats.clone()))
+}
+
+/// Passes on the title. Everyone who hears of it saves it or draws it, so a station that
+/// sends them without end gets a few per second through, and always the last one.
+priv fn tell_track(mut d: Deck) needs { Listener } {
+    d.untold = d.told >= MOST_TITLES
+    if d.untold { return }
+    d.told += 1
+    Listener.tell(.Track(d.track.clone()))
 }
 
 priv fn Deck.enter(mut d: Deck, move state: State) needs { Listener } {
@@ -320,11 +336,12 @@ priv fn Deck.run(mut d: Deck, mut p: Player, q: Queue, commands: std.sync.Channe
             d.ran_dry()
             continue
         }
+        if piece is .Track(_) || piece is .Link(_) || piece is .Format(_) { let _ = q.notes.fetch_sub(1, .AcqRel) }
         match move piece {
             .Track(t) => {
                 if t == d.track { continue }
-                d.track = t.clone()
-                Listener.tell(.Track(t))
+                d.track = t
+                tell_track(mut d)
             }
             .Link(l) => Listener.tell(.Link(l)),
             .Format(f) => {

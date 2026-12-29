@@ -44,3 +44,142 @@ test "nothing gets lost, wherever the network cuts the stream" {
         assert unpacked(songs, cuts)? == whole
     }
 }
+
+/// A page that holds only a part of a packet. `first` is how the packet starts.
+priv fn part(first: bool, fill: u8, last: bool) -> Vec<u8> {
+    let out = bytes("OggS")
+    out.push(0)
+    out.push(if first { 0 } else { 1 })
+    for _ in 0..20u32 { out.push(0) }
+    out.push(255)
+    for _ in 0..254u32 { out.push(255) }
+    out.push(if last { 9 } else { 255 })
+    for _ in 0..254 * 255 + (if last { 9u64 } else { 255 }) { out.push(fill) }
+    let crc = page_crc(ogg_crc_table(), out)
+    for i in 0..4u64 { out[22 + i] = ((crc >> (i.to_u32() * 8)) & 0xff).to_u8() }
+    out
+}
+
+test "a packet that never ends is dropped, and the next one arrives" {
+    let d = OggDemuxer.new()
+    let out: Vec<OggPacket> = []
+    d.feed(part(true, 1, false), mut out)
+    let more = part(false, 1, false)
+    for _ in 0..600u32 {
+        d.feed(more, mut out)
+        assert d.partial.len() <= LARGEST_PACKET
+    }
+    // The end of the endless one doesn't pass for a packet.
+    d.feed(part(false, 1, true), mut out)
+    assert out.is_empty()
+    d.feed(page(0, 1, 1, [255, 248, 1, 2, 3]), mut out)
+    assert out.len() == 1 && out[0].data == [255, 248, 1, 2, 3]
+}
+
+test "a stream that starts halfway a long packet skips all of it" {
+    let d = OggDemuxer.new()
+    let out: Vec<OggPacket> = []
+    for last in [false, false, true] { d.feed(part(false, 2, last), mut out) }
+    assert out.is_empty()
+    for i in 0..3u32 { d.feed(part(i == 0, 3, i == 2), mut out) }
+    assert out.len() == 1 && out[0].data.len() == 255 * 255 * 2 + 254 * 255 + 9
+}
+
+/// The frames that come out of a plain FLAC stream, and how many broke off.
+priv fn plain_frames(stream: [u8]) -> (Vec<Vec<u8>>, u64) fails { NotFlac } {
+    let u = Unpacker.new()
+    let items: Vec<Item> = []
+    let at: u64 = 0
+    while at < stream.len() {
+        let to = std.num.min(at + 1000, stream.len())
+        u.feed(stream[at..to], mut items)?
+        at = to
+    }
+    let good: Vec<Vec<u8>> = []
+    let broken: u64 = 0
+    for i in items {
+        let .Frame(f) = i else { continue }
+        if f.is_empty() { broken += 1 } else { good.push(f.clone()) }
+    }
+    (good, broken)
+}
+
+test "a frame that breaks off costs only itself" {
+    let (head, data) = frames(CD, music(CD, 3000, 1))?
+    let count = data.len()
+    for cut in [100u64, 5000, 9999] {
+        let stream = flac_head(head)
+        for i in 0..count { stream.push_bytes(if i == 5 { data[i].view_of()[..cut] } else { data[i].view_of()[..] }) }
+        let (good, broken) = plain_frames(stream)?
+        // The last frame has no successor to show where it ends.
+        assert broken == 1 && good.len() == count - 2
+        assert good[4] == data[4] && good[5] == data[6] && good[count - 3] == data[count - 2]
+    }
+}
+
+test "a plain stream that starts halfway a frame plays from the next one" {
+    let (head, data) = frames(CD, music(CD, 3000, 1))?
+    let stream = flac_head(head)
+    // What looks like the start of a frame, and isn't.
+    stream.push_bytes([255, 248, 201, 24, 0, 255, 248, 255, 249])
+    stream.push_bytes(data[0].view_of()[3000..])
+    for i in 1..data.len() { stream.push_bytes(data[i]) }
+    let (good, broken) = plain_frames(stream)?
+    assert broken == 0 && good.len() == data.len() - 2 && good[0] == data[1]
+}
+
+test "the header of a frame is told from other bytes" {
+    for f in [CD, HIRES, PLAIN] {
+        let (_, data) = frames(f, music(f, 1000, 1))?
+        for d in data {
+            if d.len() < FRAME_HEAD { continue }
+            assert is_frame_head(d)
+            for i in 0..6u64 {
+                let other = d.clone()
+                other[i] ^= 1
+                assert !is_frame_head(other)
+            }
+        }
+    }
+}
+
+test "a FLAC header that never ends is refused" {
+    let u = Unpacker.new()
+    let items: Vec<Item> = []
+    let start = bytes("fLaC")
+    start.push_bytes([0, 0, 0, 34])
+    start.push_bytes(Vec.filled(34, 0u8))
+    u.feed(start, mut items)?
+    let block: Vec<u8> = [1, 0, 255, 255]
+    block.push_bytes(Vec.filled(65535, 0u8))
+    let refused = false
+    for _ in 0..400u32 {
+        if (try u.feed(block, mut items)) is .Err(_) {
+            refused = true
+            break
+        }
+    }
+    assert refused && items.is_empty()
+}
+
+test "false frames between real ones don't pile up" {
+    let (head, data) = frames(PLAIN, Vec.filled(4096 * 2 * 2, 0u8))?
+    // The start of a frame, with the right checksum, and not what belongs after it.
+    let fake = data[0].view_of()[..6]
+    let chunk: Vec<u8> = []
+    while chunk.len() < 16384 {
+        chunk.push_bytes(fake)
+        chunk.push_bytes(Vec.filled(12, (chunk.len() * 7 % 251).to_u8()))
+        chunk.push_bytes(data[1])
+    }
+    let u = Unpacker.new()
+    let items: Vec<Item> = []
+    u.feed(flac_head(head), mut items)?
+    let most: u64 = 0
+    for _ in 0..1000u32 {
+        items.clear()
+        u.feed(chunk, mut items)?
+        most = std.num.max(most, u.plain.rx.len())
+    }
+    std.test.assert_eq("$most bytes wait", most <= u.plain.longest + LARGEST_PILE + chunk.len(), true)
+}

@@ -1,5 +1,19 @@
 # What changed
 
+## 0.15.1
+
+This version only fixes problems. A broken or hostile station or playlist could cause most of them, so please update.
+
+- One wrong line in a playlist, a name that ends in `]` without a `[`, no longer stops Vamplifier. It could do that at every start
+- A station can no longer fill the memory of your computer, with a piece of sound or a header that never ends, minutes of silence in a few bytes, or endless titles
+- A server on the internet can no longer redirect Vamplifier to a device in your own network. Stations and playlists that are in your own network still work
+- Names and titles have a limit. A very long one could freeze the screen, and make the file with your history too large to read again
+- Adding a playlist that is too large leaves the file with your stations as it was. A file that is too large already moves aside, so Vamplifier can go on
+- Large playlists load much faster
+- When a piece of a plain FLAC stream gets lost, you miss that piece only, and not up to half a minute. Such a stream also starts right away when it begins halfway a piece
+- A station that sends something for a minute, but no sound, counts as a failed try. Before, it stayed at "Finding a vein..." forever
+- Mac: the output goes back to its own sample rate, also when it was slow to change
+
 ## 0.15.0
 
 - Clear your history: press `d` in the History tab. It asks first if you are sure. Your favourites, stations and settings stay

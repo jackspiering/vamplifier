@@ -29,6 +29,8 @@ pub struct Queue {
     pub pieces: std.sync.Channel<Piece>
     /// Microseconds of sound waiting to be played.
     pub waiting: std.sync.Atomic<u64>
+    /// Titles and the like waiting to be told.
+    pub notes: std.sync.Atomic<u64>
     /// Bytes that arrived, and the bytes of sound that came out of them.
     pub received: std.sync.Atomic<u64>
     pub decoded: std.sync.Atomic<u64>
@@ -40,7 +42,7 @@ pub struct Queue {
 
 pub fn Queue.new() -> Queue {
     Queue {
-        pieces: std.sync.Channel.new<Piece>(0), waiting: std.sync.Atomic.new(0), received: std.sync.Atomic.new(0),
+        pieces: std.sync.Channel.new<Piece>(0), waiting: std.sync.Atomic.new(0), notes: std.sync.Atomic.new(0), received: std.sync.Atomic.new(0),
         decoded: std.sync.Atomic.new(0), damaged: std.sync.Atomic.new(0), tries: std.sync.Atomic.new(0),
     }
 }
@@ -58,6 +60,12 @@ pub const LOCKED: str = "this station needs a kind of encryption that Vamplifier
 
 /// Stop reading ahead with this much sound waiting. Stations then wait for us.
 priv const FULL_US: u64 = 20_000_000
+/// More titles than this can't belong to the sound that waits.
+priv const FULL_NOTES: u64 = 1000
+/// A station that sends something, but no sound, gets this long.
+priv const SILENCE_NS: u64 = 60_000_000_000
+/// Telephones use 8 kHz, and nobody sends music below that. At 1 Hz, a block lasts for hours.
+priv const LOWEST_RATE: u32 = 8000
 /// Without a single success, give up after this many tries.
 priv const TRIES: u32 = 4
 priv const LONGEST_PAUSE_S: u64 = 30
@@ -107,16 +115,32 @@ priv fn refuse(status: u16) -> Failure {
     }
 }
 
-/// Opens a station, following up to five redirects.
+/// Opens one address. `local` says whether it may be on the local network, and becomes
+/// whether it is.
+priv fn open_one(req: http.ClientRequest, mut local: bool) -> http.HttpStream from {}
+    needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { http.ClientError } {
+    let may = local
+    local = false
+    http.HttpStream.open(req, http.StreamConfig { allow_http: true, allow_private_ips: false }) catch {
+        http.ClientError.Request { kind: .PrivateAddress { .. }, .. } if may => {
+            local = true
+            http.HttpStream.open(req, http.StreamConfig { allow_http: true, allow_private_ips: true })?
+        },
+        e => fail e.clone(),
+    }
+}
+
+/// Opens a station, following up to five redirects. Your own stations may be on the local
+/// network, but a server on the internet can't send us there.
 pub fn open_station(station: Station) -> http.HttpStream from {}
     needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { Failure } {
-    let config = http.StreamConfig { allow_http: true, allow_private_ips: station.own }
+    let local = station.own
     let limits = http.ClientTimeout { connect_ms: 10_000, headers_ms: 15_000, total_ms: 0, idle_ms: 10_000 }
     let target = station.url.clone()
     for _ in 0..6u32 {
         let plain = http.ClientRequest.get(target).with_timeout(limits)
         let req = plain.with_header("Icy-MetaData", "1") catch { _ => fail Failure { why: "this isn't a valid address", lasting: true } }
-        let stream = http.HttpStream.open(req, config) catch { e => fail explain(e) }
+        let stream = open_one(req, mut local) catch { e => fail explain(e) }
         if !stream.is_redirect() {
             if stream.is_ok() { return move stream }
             let status = stream.status()
@@ -164,7 +188,7 @@ priv fn visit(station: Station, q: Queue, mut played: bool)
     let stream = open_station(station)?
     let link = Link {
         host: address_host(stream.url()), security: security_text(stream.is_tls(), Handshake.cipher()),
-        server: clean(stream.header("server") ?? ""), in_ogg: false,
+        server: brief(stream.header("server") ?? ""), in_ogg: false,
     }
     let r = try listen(mut stream, link, q, mut played)
     http.HttpStream.close(move stream)
@@ -176,6 +200,14 @@ priv fn security_text(tls: bool, cipher: str) -> str {
     if !tls { "" } else if cipher.is_empty() { "TLS 1.3" } else { "TLS 1.3, $cipher" }
 }
 
+/// Queues something that isn't sound. False when the player has gone.
+priv fn note(q: Queue, move x: Piece) -> bool fails { Failure } {
+    // Without sound in between, the player only collects them.
+    if q.notes.load(.Acquire) >= FULL_NOTES { fail Failure { why: "the station sends titles, but no sound" } }
+    let _ = q.notes.fetch_add(1, .AcqRel)
+    q.pieces.send(x).is_ok()
+}
+
 priv fn listen(mut stream: http.HttpStream, link: Link, q: Queue, mut played: bool)
     needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { Failure } {
     let icy = IcyFilter.new(std.num.parse_u64(stream.header("icy-metaint") ?? "0") ?? 0)
@@ -185,7 +217,9 @@ priv fn listen(mut stream: http.HttpStream, link: Link, q: Queue, mut played: bo
     let sound = std.bytes.Bytes.new()
     let items: Vec<Item> = []
     let bad: u32 = 0
+    let heard_at = std.sys.Clock.now()
     loop {
+        if std.sys.Clock.now() - heard_at > SILENCE_NS { fail Failure { why: "the station sends no sound" } }
         let got = stream.next_chunk() catch { e => {
             let f = explain(e)
             fail Failure { why: if f.why == "the station doesn't answer" { "the station went silent" } else { f.why }, detail: f.detail }
@@ -193,9 +227,7 @@ priv fn listen(mut stream: http.HttpStream, link: Link, q: Queue, mut played: bo
         let .Some(chunk) = got else { fail Failure { why: "the station ended the stream" } }
         let _ = q.received.fetch_add(chunk.len(), .Relaxed)
         sound.clear()
-        if icy.feed(chunk, mut sound) is .Some(t) {
-            if q.pieces.send(.Track(t)).is_err() { return }
-        }
+        if icy.feed(chunk, mut sound) is .Some(t) && !note(q, .Track(t))? { return }
         items.clear()
         unpacker.feed(sound, mut items) catch { NotFlac { what } => fail Failure { why: "this station sends $what, not FLAC", lasting: true } }
         for item in items {
@@ -206,14 +238,16 @@ priv fn listen(mut stream: http.HttpStream, link: Link, q: Queue, mut played: bo
                     if f.channels == 0 || f.channels > 2 {
                         fail Failure { why: "this station sends ${f.channels} channels. Only mono and stereo work.", lasting: true }
                     }
-                    if f.sample_rate == 0 { fail Failure { why: "the station sends FLAC that can't be read" } }
+                    if f.sample_rate < LOWEST_RATE {
+                        fail Failure { why: "this station sends sound at ${f.sample_rate} Hz. That is too low to play.", lasting: true }
+                    }
                     decoder = .Some(made)
                     format = .Some(f)
                     let now = Link { in_ogg: unpacker.is_ogg(), ..link.clone() }
-                    if q.pieces.send(.Link(now)).is_err() || q.pieces.send(.Format(f)).is_err() { return }
+                    if !note(q, .Link(now))? || !note(q, .Format(f))? { return }
                 }
                 .Track(t) => {
-                    if !t.is_empty() && q.pieces.send(.Track(t.clone())).is_err() { return }
+                    if !t.is_empty() && !note(q, .Track(t.clone()))? { return }
                 }
                 .Frame(data) => {
                     let .Some(d) = std.mem.replace(mut decoder, .None) else { continue }
@@ -233,11 +267,13 @@ priv fn listen(mut stream: http.HttpStream, link: Link, q: Queue, mut played: bo
                     let _ = q.decoded.fetch_add(frame.pcm_le.len(), .Relaxed)
                     played = true
                     if q.pieces.send(.Pcm(frame.pcm_le)).is_err() { return }
+                    // After every block, because a few bytes can hold minutes of silence.
+                    while q.waiting.load(.Acquire) > FULL_US {
+                        if (try std.tasks.sleep(std.time.millis(100))) is .Err(_) { return }
+                    }
+                    heard_at = std.sys.Clock.now()
                 }
             }
-        }
-        while q.waiting.load(.Acquire) > FULL_US {
-            if (try std.tasks.sleep(std.time.millis(100))) is .Err(_) { return }
         }
     }
 }

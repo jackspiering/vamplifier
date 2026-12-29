@@ -170,9 +170,7 @@ priv fn all_stations(shelf: Shelf) -> Vec<vamplifier.radio.Station>
                 old
             }
         }
-        for s in list {
-            if !out.any({ x => x.url == s.url }) { out.push(s.clone()) }
-        }
+        vamplifier.radio.add_new(mut out, list)
     }
     out
 }

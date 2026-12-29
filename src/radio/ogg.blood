@@ -2,6 +2,10 @@
 /// where a new logical stream starts at every track change.
 namespace vamplifier.radio
 
+/// The largest that FLAC has are pictures, of up to 16 MB. More than this is a packet
+/// that never ends.
+priv const LARGEST_PACKET: u64 = 17 * 1024 * 1024
+
 pub struct OggPacket {
     pub data: Vec<u8>
     /// True for the first packet of a logical stream.
@@ -89,6 +93,11 @@ pub fn OggDemuxer.feed(mut d: OggDemuxer, chunk: [u8], mut out: Vec<OggPacket>) 
         let pos = at + head
         for i in 0..segments {
             let lace = d.rx.view_of()[at + 27 + i].to_u64()
+            if keep && d.partial.len() + lace > LARGEST_PACKET {
+                // Drop it, up to where the next one starts.
+                keep = false
+                d.partial.clear()
+            }
             if keep { d.partial.push_bytes(d.rx.view_of()[pos..pos + lace]) }
             pos += lace
             if lace < 255 {
@@ -97,7 +106,8 @@ pub fn OggDemuxer.feed(mut d: OggDemuxer, chunk: [u8], mut out: Vec<OggPacket>) 
                 keep = true
             }
         }
-        d.in_packet = segments > 0 && d.rx.view_of()[at + 26 + segments] == 255
+        // A page may also carry nothing but a part of a packet that is being dropped.
+        d.in_packet = keep && segments > 0 && d.rx.view_of()[at + 26 + segments] == 255
         at += size
     }
     d.rx.consume(at)
