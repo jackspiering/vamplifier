@@ -22,13 +22,13 @@ Pure black and white are reserved for monochrome variants. The symbolic icon use
 
 ## GitHub README
 
-Copy both transparent banners from `github/` to `docs/images/` in the repository. Place this snippet in the root README. The fallback uses the light banner.
+The root README uses both transparent banners straight from `assets/github/`, so there is no copy to keep up to date. This is the snippet. The fallback uses the light banner.
 
 ```html
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-banner-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/readme-banner-light.png">
-  <img src="docs/images/readme-banner-light.png" width="800" alt="Vamplifier — Hi-fi internet radio. Lossless only.">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/github/readme-banner-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/github/readme-banner-light.png">
+  <img src="assets/github/readme-banner-light.png" width="800" alt="Vamplifier. Maximize your biterate.">
 </picture>
 ```
 
@@ -142,7 +142,7 @@ The script uses resvg for SVG rendering and FontTools for text outlines. It buil
 |---|---|---|
 | [README.md](README.md) | Markdown | Usage and file inventory |
 | [contact-sheet.png](contact-sheet.png) | 2400 × 5423 px | Paired light and dark previews |
-| [source/build.py](source/build.py) | 26,686 bytes | Build, verification and ZIP creation |
+| [source/build.py](source/build.py) | 26,694 bytes | Build, verification and ZIP creation |
 | [source/Rubik-Bold.ttf](source/Rubik-Bold.ttf) | 140,396 bytes | Openly licensed font |
 | [source/OFL.txt](source/OFL.txt) | 4,110 bytes | Font copyright and licence |
 | [source/masters/mark.svg](source/masters/mark.svg) | 460 bytes | Approved mark master |

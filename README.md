@@ -330,7 +330,7 @@ ln -s vamplifier vamp
 
 On Linux, `test/linux-sound.sh ./vamp 96000 24 10` checks that every sample survives the trip through PipeWire. It needs PipeWire and WirePlumber, but leaves your own sound alone.
 
-The logos and icons are in [`assets/`](assets/), and the [logo guide](docs/logos.md) says which one goes where.
+The logos and icons are in [`assets/`](assets/), and the [logo guide](docs/logos.md) says which one goes where. On Linux, `docs/images/screenshots.sh ./vamp` makes the pictures on this page again.
 
 ## Licence
 
