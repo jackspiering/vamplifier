@@ -5,7 +5,7 @@ priv const HELP: str = "Vamplifier, a hi-fi internet radio player. It only drink
 
   vamp                      open the player
   vamp list [words]         list the stations, or those with these words in their
-                            name, quality or source
+                            name, genre, quality or source
   vamp play <station>       play a station until you press Ctrl-C
       --volume <0-100>      100 leaves the sound untouched
       --sleep <minutes>     fade out and stop after this long
@@ -120,7 +120,7 @@ priv fn run_short(order: Order, shelf: Shelf) -> u8
             0
         }
         .List(words) => {
-            let found = all_stations(shelf).filter { s => s.found_by(words, "") }
+            let found = all_stations(shelf).filter { s => s.found_by(words) }
             if found.is_empty() { return complain(if words.is_empty() { "there are no stations" } else { "no station matches \"$words\"" }) }
             for line in station_lines(found) { say(line) }
             0
@@ -152,11 +152,11 @@ priv fn all_stations(shelf: Shelf) -> Vec<vamplifier.radio.Station>
         let _ = complain(why)
         []
     } }
-    let settings = shelf.settings() catch { ShelfError { why } => {
+    let sources: Vec<vamplifier.radio.Source> = shelf.sources() catch { ShelfError { why } => {
         let _ = complain(why)
-        Settings {}
+        [vamplifier.radio.bitdial()]
     } }
-    for source in settings.sources {
+    for source in sources {
         if !source.on { continue }
         let fresh = try vamplifier.radio.fetch_playlist(source)
         let list = match fresh {

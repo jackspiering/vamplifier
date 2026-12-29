@@ -1,5 +1,20 @@
 # What changed
 
+## 0.14.0
+
+This version is for trying everything on real devices, before 1.0.
+
+- Countries: when a playlist says where its stations are from, the list has a column for it, such as `NL`. Press `w` to see only the stations from one country
+- Genres now come from the playlist only. Vamplifier no longer asks all stations about themselves once a week, and the setting for that is gone. A red `x` now means that the station didn't play when you tried it
+- `q` asks whether you are sure. Press it twice to quit right away
+- The tabs have the numbers of their keys in front
+- In Settings, the space bar changes the selected option, and no longer pauses the music
+- The nerd stats hide while you type a search
+- About: the coffin is now below the log
+- `vamp list` can find genres too
+- The playlists you add in Settings now have a file of their own. When Vamplifier is open twice, closing one no longer undoes what you changed about them in the other
+- The ones you already have move along by themselves. If you go back to 0.13, you only see BitDial there, but your list stays safe for later
+
 ## 0.13.0
 
 - Copy text from the player: drag over it with the mouse. It stays inside one panel, and `c` copies all of About, the nerd stats or the live log

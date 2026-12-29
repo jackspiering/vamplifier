@@ -14,12 +14,11 @@ pub enum Setting {
     Nerd
     Log
     Fps
-    Check
 }
 
 pub fn Screen.options(s: Screen) -> Vec<Setting> {
     let out: Vec<Setting> = []
-    for i in 0..s.settings.sources.len() { out.push(.Source(i)) }
+    for i in 0..s.sources.len() { out.push(.Source(i)) }
     out.push(.NewSource)
     for i in 0..s.choices().len() { out.push(.Output(i)) }
     out.push(.Wave)
@@ -27,7 +26,6 @@ pub fn Screen.options(s: Screen) -> Vec<Setting> {
     out.push(.Nerd)
     out.push(.Log)
     out.push(.Fps)
-    out.push(.Check)
     out
 }
 
@@ -58,7 +56,9 @@ priv fn Screen.option_here(s: Screen) -> Option<Setting> {
 
 /// Handles the keys that mean something else here. `None` leaves the key to the list.
 pub fn Screen.key_in_settings(mut s: Screen, ev: terminal.Event) -> Option<Vec<Act>> {
-    if hit(ev, terminal.KEY_ENTER) { return .Some(s.change_option()) }
+    // Space ticks a box, as it does elsewhere. It only pauses when the stats are in the
+    // place of the options.
+    if hit(ev, terminal.KEY_ENTER) || hit(ev, ' ') && !s.covered() { return .Some(s.change_option()) }
     if hit(ev, 'a') {
         s.mode = .AddSource
         return .Some([])
@@ -71,27 +71,28 @@ pub fn Screen.key_in_settings(mut s: Screen, ev: terminal.Event) -> Option<Vec<A
 
 priv fn Screen.remove_source(mut s: Screen) -> Vec<Act> {
     let .Some(.Source(i)) = s.option_here() else { return [] }
-    let source = s.settings.sources[i].clone()
+    let source = s.sources[i].clone()
     if source.url == vamplifier.radio.BITDIAL {
         s.tell("BitDial stays, but Enter turns it off.")
         return []
     }
-    s.settings.sources = s.settings.sources.filter { x => x.url != source.url }
+    s.sources = s.sources.filter { x => x.url != source.url }
     s.merge()
     s.tell("Removed ${source.name}")
-    [.SaveSettings]
+    [.RemoveSource(source.url)]
 }
 
 pub fn Screen.change_option(mut s: Screen) -> Vec<Act> {
     let .Some(o) = s.option_here() else { return [] }
     match o {
         .Source(i) => {
-            s.settings.sources[i].on = !s.settings.sources[i].on
+            s.sources[i].on = !s.sources[i].on
             s.merge()
-            let source = s.settings.sources[i].clone()
-            if !source.on || s.playlists.any({ p => p.url == source.url && !p.stations.is_empty() }) { return [.SaveSettings] }
+            let source = s.sources[i].clone()
+            let save: Act = .SwitchSource(source.url.clone(), source.on)
+            if !source.on || s.playlists.any({ p => p.url == source.url && !p.stations.is_empty() }) { return [save] }
             s.waiting += 1
-            [.SaveSettings, .Fetch([source])]
+            [save, .Fetch([source])]
         }
         .NewSource => {
             s.mode = .AddSource
@@ -122,14 +123,6 @@ pub fn Screen.change_option(mut s: Screen) -> Vec<Act> {
         .Fps => {
             s.settings.fps = !s.settings.fps
             [.SaveSettings]
-        }
-        .Check => {
-            s.settings.check = !s.settings.check
-            s.checks.clear()
-            s.checks_at = 0
-            let acts: Vec<Act> = [.SaveSettings, .KeepChecks]
-            for a in move s.check_servers(true) { acts.push(a) }
-            acts
         }
     }
 }

@@ -140,7 +140,7 @@ pub fn Screen.copy_all(mut s: Screen) -> Vec<Act> {
     let parts: Vec<str> = []
     if s.tab is .About && !s.covered() { parts.push(table_text(about_facts(s), FACTS.to_u64())) }
     if s.shows_log() && !s.log_lines.is_empty() { parts.push(std.text.join(s.log_lines, "\n")) }
-    if s.settings.nerd { parts.push(nerd_text(s)) }
+    if s.shows_nerd() { parts.push(nerd_text(s)) }
     if parts.is_empty() {
         s.tell("To copy something here, drag over it with the mouse.")
         return []

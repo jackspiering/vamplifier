@@ -47,7 +47,7 @@ Choose a station with the arrow keys, press <kbd>Enter</kbd>, and it finds a vei
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/player-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/player-light.svg">
-  <img src="docs/images/player-light.svg" alt="Vamplifier in a terminal: a list of stations with their quality and genre, a red sound wave, and a bar with the station, the track and the volume in drops of blood" width="100%">
+  <img src="docs/images/player-light.svg" alt="Vamplifier in a terminal: a list of stations with their quality, country and genre, a red sound wave, and a bar with the station, the track and the volume in drops of blood" width="100%">
 </picture>
 
 ## Why let it in?
@@ -199,13 +199,13 @@ Type `vamp` to open the player, choose a station with the arrow keys and press <
 | Key | What it does |
 |---|---|
 | <kbd>Enter</kbd>, or a click | Play a station |
-| <kbd>Space</kbd>, or a click on the button | Pause, and play again |
+| <kbd>Space</kbd>, or a click on the button | Pause, and play again. In Settings, <kbd>Space</kbd> changes an option. |
 | <kbd>+</kbd> <kbd>-</kbd> | Volume |
 | <kbd>/</kbd> | Search by name, genre, quality or source |
 | <kbd>f</kbd> | Add a station to your favourites, or remove it |
 | <kbd>n</kbd> | Nerd stats |
 | <kbd>?</kbd> | All keys |
-| <kbd>q</kbd> | Quit |
+| <kbd>q</kbd> | Quit. It asks if you are sure, and a second <kbd>q</kbd> says yes. |
 
 <details>
 <summary><b>Show the other keys</b></summary>
@@ -215,6 +215,7 @@ Type `vamp` to open the player, choose a station with the arrow keys and press <
 | Key | What it does |
 |---|---|
 | <kbd>h</kbd> | Show only 24-bit, only above 48 kHz, or all |
+| <kbd>w</kbd> | Show only the stations from one country, or all |
 | <kbd>a</kbd> | Add a stream or a playlist |
 | <kbd>d</kbd> | Remove a station you added |
 | <kbd>t</kbd> | Sleep timer: 15, 30 or 60 minutes, or off |
@@ -229,7 +230,9 @@ Type `vamp` to open the player, choose a station with the arrow keys and press <
 
 </details>
 
-A red `x` marks a station that can't play. Either it didn't work when you tried it, or its server asks for a kind of encryption that Vamplifier doesn't support yet. That waits for Blood. Select a station to see why, above the keys.
+The genre and the country, such as `NL`, come from the playlist. Without them, there is no column for it.
+
+A red `x` marks a station that didn't play when you tried it. Select it to see why, above the keys. Some servers ask for a kind of encryption that Vamplifier doesn't support yet. That waits for Blood.
 
 ### Nerd stats
 
@@ -264,7 +267,7 @@ You can also use Vamplifier without opening the player:
 ```sh
 vamp list                        # list all stations
 vamp list paradise               # only those with this word in their name
-vamp list 24-bit 192             # or in their quality or source
+vamp list 24-bit 192             # or in their genre, quality or source
 vamp play "sector 90s"           # play one station until you press Ctrl-C
 vamp play "naim jazz" --volume 60 --sleep 30
 vamp add https://example.org/my-stream.flac
@@ -300,15 +303,14 @@ Nothing leaves your computer except these requests:
 
 - to BitDial, and to the playlists you add
 - to the stations you play
-- once a week, or when you refresh, to all listed stations, but without asking for sound: to see their genre, and whether Vamplifier can reach them. Servers that don't answer are asked again at the next start. You can turn this off in Settings.
 
 Vamplifier keeps its files here:
 
 | | Linux | macOS |
 |---|---|---|
 | Settings | `~/.config/vamplifier` | `~/Library/Application Support/Vamplifier` |
-| Favourites, history, your stations | `~/.local/share/vamplifier` | `~/Library/Application Support/Vamplifier` |
-| The last playlists, genres, and which servers can be reached | `~/.cache/vamplifier` | `~/Library/Caches/Vamplifier` |
+| Favourites, history, your stations and playlists | `~/.local/share/vamplifier` | `~/Library/Application Support/Vamplifier` |
+| The last playlists | `~/.cache/vamplifier` | `~/Library/Caches/Vamplifier` |
 | The log | `~/.local/state/vamplifier` | `~/Library/Logs/Vamplifier` |
 
 ## Security
