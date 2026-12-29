@@ -11,8 +11,9 @@ fine. Without SKIPPED_MS, nothing may be missing.
 import collections
 import sys
 
-# Old sound was always 1, 2 or 4 times 16384 samples old. BlackHole, the virtual output,
-# goes round in 65536 samples. No buffer of Vamplifier has such a length.
+# Old sound is a whole number of times 16384 samples old: we saw 1, 2 and 4. BlackHole,
+# the virtual output, goes round in 65536 samples. No buffer of Vamplifier has such a
+# length.
 RINGS = (16384, 32768, 49152, 65536)
 FRAME = 6  # bytes in a stereo sample of 24 bits
 STEP = 64 * FRAME
