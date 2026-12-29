@@ -1,10 +1,18 @@
 # Builds and tests Vamplifier on every system, and tries the downloads. For every
 # pull request, and before every release. Only "All checks" is required to merge.
+#
+# A change to only the pictures or the text skips the builds. GitHub's own filter for
+# files can't do that: "All checks" would never report, and nobody could merge.
 name: Checks
 
 on:
   pull_request:
   workflow_call:
+    inputs:
+      everything:
+        description: Build and test, whatever changed
+        type: boolean
+        default: true
   workflow_dispatch:
 
 permissions:
@@ -17,8 +25,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Does this need a build?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.look.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: look
+        run: |
+          build=yes
+          if [ "$EVERYTHING" != true ] && [ -n "$BEFORE" ]; then
+            build=$(release/needs-build.sh "$BEFORE" HEAD)
+          fi
+          echo "Build: $build" >> "$GITHUB_STEP_SUMMARY"
+          echo "build=$build" | tee -a "$GITHUB_OUTPUT"
+        env:
+          EVERYTHING: ${{ inputs.everything }}
+          # GitHub checks out a pull request as if it were merged, so the commit before
+          # that is `main`. The button has nothing to compare with.
+          BEFORE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+
   linux:
     name: Build (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.build == 'yes'
     strategy:
       fail-fast: false
       matrix:
@@ -137,6 +172,8 @@ jobs:
   # the newest.
   mac:
     name: macOS
+    needs: changes
+    if: needs.changes.outputs.build == 'yes'
     runs-on: macos-15
     timeout-minutes: 30
     env:
@@ -209,10 +246,14 @@ jobs:
   all:
     name: All checks
     if: always()
-    needs: [linux, sound, old-linux, homebrew, mac, scripts]
+    needs: [changes, linux, sound, old-linux, homebrew, mac, scripts]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - run: echo "$RESULTS" && ! grep -qvE '^(success )+$' <<< "$RESULTS "
+      - run: |
+          echo "Build: $BUILD. Results: $RESULTS"
+          if [ "$BUILD" = no ]; then fine='success|skipped'; else fine=success; fi
+          ! grep -qvE "^(($fine) )+$" <<< "$RESULTS "
         env:
+          BUILD: ${{ needs.changes.outputs.build }}
           RESULTS: ${{ join(needs.*.result, ' ') }}

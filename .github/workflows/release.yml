@@ -42,7 +42,11 @@ jobs:
 
   checks:
     name: Checks
+    needs: version
     uses: ./.github/workflows/checks.yml
+    with:
+      # Whatever changed since the last merge, a release needs the files.
+      everything: ${{ needs.version.outputs.todo != 'nothing' }}
 
   publish:
     name: Publish a pre-release
