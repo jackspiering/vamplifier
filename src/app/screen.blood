@@ -694,7 +694,8 @@ priv fn Screen.open_countries(mut s: Screen) {
     s.uncover()
     if !(s.tab is .Stations || s.tab is .Favourites) { let _ = s.show(.Stations) }
     let list = s.countries()
-    if list.is_empty() {
+    // With a country chosen, the menu is the only way back to all of them.
+    if list.is_empty() && s.country.is_empty() {
         s.tell("The playlists don't say which countries these stations are from.")
         return
     }

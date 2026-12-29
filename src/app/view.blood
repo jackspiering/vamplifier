@@ -596,7 +596,7 @@ priv fn keys(s: Screen, width: u16) -> str {
             ["? help", "Enter play the station", "Space pause", "+/- volume", "/ search", "q quit", "Esc stations", "n nerd stats", "g live log", "t sleep timer", "f favourite"]
         } else {
             // Those at the end go first when there is no room.
-            ["? help", "Enter play", "Space pause", "+/- volume", "/ search", "q quit", "f favourite", "n nerd stats", "g live log", "t sleep timer", "h quality filter", if s.has_countries() { "w country" } else { "" }, "o output", "r refresh", if s.settings.light { "l dark" } else { "l light" }]
+            ["? help", "Enter play", "Space pause", "+/- volume", "/ search", "q quit", "f favourite", "n nerd stats", "g live log", "t sleep timer", "h quality filter", if s.has_countries() || !s.country.is_empty() { "w country" } else { "" }, "o output", "r refresh", if s.settings.light { "l dark" } else { "l light" }]
         },
     }
     let out = ""

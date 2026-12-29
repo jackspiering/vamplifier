@@ -695,6 +695,25 @@ test "the menu with countries shows only the stations from one" {
     assert s.country.is_empty() && s.shown.len() == 3
 }
 
+test "you can always get back to all countries" {
+    let plain = vamplifier.radio.Source { name: "Plain", url: "http://10.0.0.2/a.m3u" }
+    let lists = from_bitdial(abroad())
+    lists.push(Playlist { url: plain.url.clone(), stations: [quiet("Plain FM", 16, 48000)] })
+    let s = Screen.new(Settings {}, [vamplifier.radio.bitdial(), plain], [], lists, [])
+    s.country = "RO"
+    s.refresh("")
+    assert s.shown.len() == 2
+    // Turn off the only playlist that has countries.
+    let _ = press(mut s, '4')
+    let _ = press(mut s, terminal.KEY_ENTER)
+    let _ = press(mut s, '1')
+    assert look(mut s, 100, 24).contains("Nothing matches") && look(mut s, 220, 24).contains("w country")
+    let _ = press(mut s, 'w')
+    assert look(mut s, 100, 24).contains("All countries")
+    let _ = press(mut s, terminal.KEY_ENTER)
+    assert s.country.is_empty() && names(s) == ["Plain FM"]
+}
+
 test "the menu with countries scrolls, and works with the mouse" {
     let list: Vec<vamplifier.radio.Station> = []
     for a in ["A", "B", "C", "D", "E", "F"] { for b in ["A", "B", "C", "D", "E", "F"] { list.push(vamplifier.radio.Station { country: "$a$b", ..quiet("Radio $a$b", 16, 48000) }) } }
