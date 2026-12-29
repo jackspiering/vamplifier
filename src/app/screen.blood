@@ -35,6 +35,8 @@ pub enum Act {
     Output(str)
     /// Find out which outputs there are.
     Outputs
+    /// Put a text on the clipboard.
+    Copy(str)
     Quit
 }
 
@@ -147,13 +149,15 @@ pub struct Screen {
     pub knocks: u8 = 0
     pub awake: Option<u64> = .None
     pub log_path: str = ""
-    /// The last lines of the log, the newest last, and whether the About tab shows
-    /// them.
+    /// The last lines of the log, the newest last.
     pub log_lines: Vec<str> = []
-    pub log_open: bool = false
     pub system: str = ""
     pub terminal: str = ""
+    pub mouse: Mouse = Mouse {}
 }
+
+/// Whether a tab has a list of stations or tracks.
+pub fn Tab.has_list(t: Tab) -> bool { !(t is .Settings || t is .About) }
 
 pub fn Screen.new(settings: Settings, own: Vec<vamplifier.radio.Station>, move playlists: Vec<Playlist>,
     favourites: Vec<vamplifier.radio.Station>) -> Screen {
@@ -320,7 +324,6 @@ pub fn Screen.hear(mut s: Screen, move m: Msg, now: i64) -> Vec<Act> {
             return [.KeepChecks, .KeepGenres]
         }
         .Refresh => return s.ask_again(),
-        .Light => return s.flip_light(),
         .Found(r) => match move r {
             .Ok(list) => return [.AddStations(list)],
             .Err(why) => s.tell("Can't add that: $why"),
@@ -339,7 +342,7 @@ pub fn Screen.hear(mut s: Screen, move m: Msg, now: i64) -> Vec<Act> {
         }
         .Toggle => return s.toggle(),
         .Knock => return s.knock(),
-        .ShowLog => s.log_open = !s.log_open,
+        .ShowLog => return s.flip_log(),
         .Beat => {
             s.frames += 1
             if s.egg is .Some(at) && frame_since(at, s.clock) >= FLIGHT { s.egg = .None }
@@ -488,9 +491,10 @@ priv fn ctrl(ev: terminal.Event, code: u32) -> bool { tui.matches_chord(tui.chor
 /// Handles a key, a paste or the mouse wheel. `rx` holds what was pasted.
 pub fn Screen.key(mut s: Screen, ev: terminal.Event, rx: [u8]) -> Vec<Act> {
     if ctrl(ev, 'c') { return [.Quit] }
-    if ev is .Mouse { kind, col, .. } {
+    if ev is .Mouse { kind, button, col, row, .. } {
         let by: i64 = if kind == terminal.MOUSE_SCROLL_UP { -3 } else if kind == terminal.MOUSE_SCROLL_DOWN { 3 } else { 0 }
-        if by != 0 && col >= s.nerd_from { s.scroll_nerd(by) } else if by != 0 { let _ = s.cursor.move_by(by, s.shown.len(), s.rows) }
+        if by == 0 { return s.point(kind, button, Spot { col: col.to_u64(), row: row.to_u64() }) }
+        if col >= s.nerd_from { s.scroll_nerd(by) } else { let _ = s.cursor.move_by(by, s.shown.len(), s.rows) }
         return []
     }
     let is_press = if ev is .Key { kind, .. } { kind != terminal.KEY_RELEASE } else { ev is .Paste { .. } }
@@ -615,7 +619,6 @@ priv fn Screen.uncover(mut s: Screen) { if s.covered() { s.settings.nerd = false
 pub fn Screen.show(mut s: Screen, tab: Tab) -> Vec<Act> {
     s.uncover()
     s.tab = tab
-    s.log_open = false
     s.lie_down()
     s.cursor = tui.kit.TableState {}
     s.refresh(if s.station is .Some(x) { x.url.clone() } else { "" })
@@ -642,6 +645,15 @@ pub fn Screen.flip_light(mut s: Screen) -> Vec<Act> {
     [.SaveSettings]
 }
 
+/// Shows or hides the live log. Where you can't see it, it opens with the stations.
+pub fn Screen.flip_log(mut s: Screen) -> Vec<Act> {
+    let seen = s.tab.has_list() && !s.covered()
+    s.settings.log = !(seen && s.settings.log)
+    s.uncover()
+    if !s.tab.has_list() { let _ = s.show(.Stations) }
+    [.SaveSettings]
+}
+
 priv fn Screen.change_volume(mut s: Screen, by: i32) -> Vec<Act> {
     s.settings.volume = std.num.clamp(s.settings.volume.to_i32() + by, 0, 100).to_u8()
     [.Volume(s.settings.volume)]
@@ -651,7 +663,7 @@ priv fn Screen.key_in_list(mut s: Screen, ev: terminal.Event) -> Vec<Act> {
     if hit(ev, 'q') { return [.Quit] }
     if s.covered() && (hit(ev, terminal.KEY_ENTER) || hit(ev, 'f') || hit(ev, 'd') || hit(ev, 'h')) { return [] }
     if s.tab is .Settings && s.key_in_settings(ev) is .Some(acts) { return acts }
-    if hit(ev, terminal.KEY_ENTER) { return if s.tab is .About { if s.log_open { [] } else { s.knock() } } else { s.play_selected() } }
+    if hit(ev, terminal.KEY_ENTER) { return if s.tab is .About { s.knock() } else { s.play_selected() } }
     if hit(ev, ' ') { return s.toggle() }
     if s.covered() && (hit(ev, terminal.KEY_UP) || hit(ev, terminal.KEY_DOWN)) {
         s.scroll_nerd(if hit(ev, terminal.KEY_UP) { -1 } else { 1 })
@@ -681,10 +693,8 @@ priv fn Screen.key_in_list(mut s: Screen, ev: terminal.Event) -> Vec<Act> {
         return [.SaveSettings]
     }
     if hit(ev, 'l') { return s.flip_light() }
-    if s.tab is .About && (hit(ev, 'g') || s.log_open && hit(ev, terminal.KEY_ESCAPE)) {
-        s.log_open = !s.log_open
-        return []
-    }
+    if hit(ev, 'g') { return s.flip_log() }
+    if hit(ev, 'c') { return s.copy_all() }
     if hit(ev, 'n') {
         s.settings.nerd = !s.settings.nerd
         return [.SaveSettings]

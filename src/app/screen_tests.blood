@@ -183,7 +183,7 @@ test "a station that can't play stays, and says why" {
     let _ = hear(mut s, .Station(three()[0].clone()))
     let _ = hear(mut s, .State(.Failed("the station isn't on the air (404)")))
     let text = look(mut s, 100, 24)
-    assert text.contains("x   Crypt FM")
+    assert text.contains("x  Crypt FM")
     // Why it failed goes below that it did.
     let rows = text.split("\n")
     assert rows[20].contains("Dead on arrival") && rows[21].contains("Isn't on the air (404)")
@@ -400,7 +400,7 @@ test "stations that need other encryption are marked before you try them" {
     let _ = s.hear(.Checked("https://example.org/Crypt FM", vamplifier.radio.Answer { locked: true, genre: "" }), NOW)
     assert s.hear(.ChecksDone, NOW) == [.KeepChecks, .KeepGenres]
     let text = look(mut s, 100, 24)
-    assert text.contains("\u{1f512}  Crypt FM") && text.contains("\u{1f512}  Belfry") && !text.contains("Encryption not supported yet")
+    assert text.contains("x  Crypt FM") && text.contains("x  Belfry") && !text.contains("Encryption not supported yet")
     assert text.contains("Crypt FM: ${vamplifier.radio.LOCKED}")
     assert look(mut s, 60, 24).contains("Crypt FM: Encryption not supported yet")
     // A click only tells why, so it doesn't end the music. Enter tries anyway.
@@ -483,11 +483,13 @@ test "nerd stats" {
     assert !look(mut s, 100, 24).contains("Mbit/s")
     assert press(mut s, 'n') == [.SaveSettings]
     let text = look(mut s, 130, 60)
-    for want in ["NERD STATS", "n closes this", "1.12 Mbit/s", "low 960 kbit/s", "avg 1.12 Mbit/s", "high 1.28 Mbit/s", "84.2 MB in 10 min 21 s", "14.2 seconds of music",
+    for want in ["NERD STATS", "c copies, n closes", "Uncompressed", "Volume            100%", "1.12 Mbit/s", "low 960 kbit/s", "avg 1.12 Mbit/s", "high 1.28 Mbit/s", "84.2 MB in 10 min 21 s", "14.2 seconds of music",
         "2.30 Mbit/s", "84.2 MB of 168.4 MB (50%)", "50% of the data", "Icecast", "TLS 1.3, AES-256-GCM, X25519", "Had to reconnect  once", "the connection broke, 0 seconds",
-        "48 kHz, bit-perfect", "Output's maximum  24-bit / 96 kHz", "44.1, 48 and 96 kHz", "48.1 MB", "2.3% of one core", "nothing moves", "Crypt FM"] {
+        "48 kHz, bit-perfect", "Output's maximum  24-bit / 96 kHz", "44.1, 48 and 96 kHz", "48.1 MB", "2.3% of one core", "Crypt FM"] {
         std.test.assert_eq(want, text.contains(want), true)
     }
+    // Only what went wrong is there.
+    for no in ["Buffer ran empty", "Damaged sound", "never", "none", "Animation", "doesn't change", "Without FLAC"] { std.test.assert_eq(no, text.contains(no), false) }
     s.settings.volume = 50
     assert look(mut s, 130, 60).contains("50%, -18.1 dB")
     // On a narrow terminal it takes the place of the list, and the arrows scroll.
@@ -634,11 +636,13 @@ test "genres show when stations give them, and nothing does when none do" {
     assert names(s) == ["Crypt FM"]
 }
 
-test "the sun and the moon" {
+test "light and dark, without a sun or a moon" {
     let s = fresh()
-    for width in [60u16, 80, 120] { assert look(mut s, width, 24).split("\n")[0].contains("\u{263c}") }
-    assert s.hear(.Light, NOW) == [.SaveSettings]
-    assert s.settings.light && look(mut s, 60, 24).split("\n")[0].contains("\u{263e}")
+    for want in ["l light", "l dark"] {
+        let text = look(mut s, 220, 24)
+        assert text.contains(want) && !text.contains("\u{263c}") && !text.contains("\u{263e}")
+        assert press(mut s, 'l') == [.SaveSettings]
+    }
 }
 
 test "reasons are short in the list" {
@@ -653,24 +657,22 @@ test "reasons are short in the list" {
     // The list only marks it. The bar says why, or the line below that when the
     // station isn't the last one you tried.
     let rows = look(mut s, 80, 24).split("\n")
-    assert rows[3].contains("x   Crypt FM") && !rows[3].contains("answer")
+    assert rows[3].contains("x  Crypt FM") && !rows[3].contains("answer")
     assert rows[21].contains("Doesn't answer") && rows[22].trim().is_empty()
     let _ = hear(mut s, .Station(three()[1].clone()))
     assert look(mut s, 80, 24).split("\n")[22].contains("Crypt FM: the station doesn't answer")
 }
 
-test "a station you can't play yet has a lock with a line through it" {
+test "a station you can't play yet has the same mark as one that failed" {
     let s = fresh()
     let _ = s.hear(.Checked(three()[1].url.clone(), vamplifier.radio.Answer { locked: true, genre: "" }), NOW)
-    let app = tui.TestApp.new<Msg>(100, 24)
-    let _ = app.draw({ mut v => draw(mut s, mut v, 0) })
-    let row = app.text().split("\n")[4]
-    assert row.contains("\u{1f512}") && row.contains("Mausoleum")
-    // 9 is the code for a line through the text.
-    assert app.ansi_str().contains(";9;") || app.ansi_str().contains(";9m") || app.ansi_str().contains("[9m")
-    assert !app.text().contains("Encryption")
+    // All three have the same server, and that is what the check is about.
+    let text = look(mut s, 100, 24)
+    assert text.split("\n")[4].starts_with(" x  Mausoleum") && !text.contains("\u{1f512}") && !text.contains("Encryption")
     let _ = press(mut s, terminal.KEY_DOWN)
     assert look(mut s, 100, 24).split("\n")[22].contains("Mausoleum: ")
+    let _ = press(mut s, '?')
+    assert look(mut s, 100, 40).contains("x can't play")
 }
 
 test "names from outside can't send codes to the terminal" {
@@ -718,32 +720,188 @@ test "messages go away, unless something is still going on" {
     assert !s.has_notice(0)
 }
 
-test "the live log" {
+test "the live log is below the list, and the list keeps working" {
     let s = fresh()
     s.log_path = "~/vamplifier.log"
     for i in 0..LOG_LINES + 10 { s.log(entry_line(info("station", "line $i"), "2026-12-28 22:10:31")) }
     assert s.log_lines.len() == LOG_LINES
     s.log(entry_line(warning("station", "the connection broke ".repeat(9)), "2026-12-28 22:10:32"))
     s.log("someone's own nöte")
-    let _ = press(mut s, 'g')
-    assert !s.log_open
-    let _ = press(mut s, '5')
-    assert look(mut s, 100, 24).contains("Live log")
-    let _ = s.hear(.ShowLog, NOW)
-    for size in [(100u16, 24u16), (60, 24), (30, 8), (10, 3)] { let _ = look(mut s, size.0, size.1) }
+    assert press(mut s, 'g') == [.SaveSettings]
+    for size in [(100u16, 24u16), (60, 24), (30, 8), (10, 3), (1, 1)] { let _ = look(mut s, size.0, size.1) }
     let rows = look(mut s, 100, 24).split("\n")
-    assert rows[2].contains("LIVE LOG") && rows[2].contains("~/vamplifier.log")
+    assert rows[3].contains("Crypt FM") && rows[5].contains("Belfry") && rows[9].trim().is_empty()
+    assert rows[10].contains("LIVE LOG") && rows[10].contains("~/vamplifier.log") && rows[10].contains("g closes")
     // The newest is at the bottom, right above the bar.
-    assert rows[15].contains("someone's own nöte")
-    assert rows[11].contains("2026-12-28 22:10:32  WARN") && rows[14].contains("broke") && rows[10].contains("line 209")
-    // Escape closes the log first, and Enter doesn't knock on what you can't see.
-    let _ = press(mut s, terminal.KEY_ENTER)
-    assert s.knocks == 0
-    let _ = press(mut s, terminal.KEY_ESCAPE)
-    assert !s.log_open && s.tab is .About
+    assert rows[15].contains("someone's own nöte") && rows[14].contains("broke") && rows[11].contains("2026-12-28 22:10:32  WARN")
+    let _ = press(mut s, terminal.KEY_DOWN)
+    assert press(mut s, terminal.KEY_ENTER) == [.Play(three()[1].clone()), .SaveSettings]
+    assert s.hear(.ShowLog, NOW) == [.SaveSettings]
+    assert !s.settings.log && !look(mut s, 100, 24).contains("LIVE LOG")
+}
+
+test "the live log isn't in About, and opens with the stations from there" {
+    let s = fresh()
+    let tabs: Vec<u32> = ['4', '5']
+    for key in tabs {
+        let _ = press(mut s, key)
+        s.settings.log = true
+        assert !look(mut s, 100, 40).contains("LIVE LOG")
+        // It was on already, but you couldn't see it.
+        let _ = press(mut s, 'g')
+        assert s.tab is .Stations && look(mut s, 100, 40).contains("LIVE LOG")
+    }
+    // The stats go away when they are in its place.
+    s.settings.nerd = true
+    assert !look(mut s, 70, 40).contains("LIVE LOG")
     let _ = press(mut s, 'g')
-    let _ = press(mut s, '1')
-    assert !s.log_open
+    assert !s.settings.nerd && look(mut s, 70, 40).contains("LIVE LOG")
+}
+
+/// Sends what a terminal sends, to a screen that is drawn after everything that
+/// happens, as `tui.run` does.
+priv fn touch(mut s: Screen, mut app: tui.TestApp<Msg>, bytes: [u8]) -> Vec<Act> {
+    let out: Vec<Act> = []
+    let _ = app.draw({ mut v => draw(mut s, mut v, 0) })
+    for ev in app.feed_bytes(bytes) {
+        if app.rt.route_event(ev) is .Some(i) {
+            if app.rt.msg_at(i) is .Some(m) { s.press(m) }
+        } else {
+            for a in move s.key(ev, bytes) { out.push(a) }
+        }
+        let _ = app.draw({ mut v => draw(mut s, mut v, 0) })
+    }
+    out
+}
+
+/// Holds the left button from one cell to another, counted from 1.
+priv fn drag(mut s: Screen, mut app: tui.TestApp<Msg>, from: (u64, u64), to: (u64, u64)) -> Vec<Act> {
+    touch(mut s, mut app, "\x1b[<0;${from.0};${from.1}M\x1b[<32;${from.0 + 1};${from.1}M\x1b[<32;${to.0};${to.1}M\x1b[<0;${to.0};${to.1}m")
+}
+
+/// Where a text is, counted from 1.
+priv fn find(app: tui.TestApp<Msg>, what: str) -> (u64, u64) needs { std.test.Asserts } {
+    let rows = app.text().split("\n")
+    for y in 0..rows.len() { if rows[y].contains(what) { return (rows[y].split(what)[0].str_width() + 1, y + 1) } }
+    std.test.assert_eq(what, false, true)
+    (1, 1)
+}
+
+/// The text that one act copies.
+priv fn copied(acts: Vec<Act>) -> str {
+    assert acts.len() == 1
+    if acts[0] is .Copy(text) { text.clone() } else { "" }
+}
+
+test "dragging copies what you see, inside one panel" {
+    let s = fresh()
+    playing(mut s)
+    let _ = hear(mut s, .Link(vamplifier.radio.Link { host: "example.org", security: "TLS 1.3, AES-256-GCM, X25519", server: "Icecast", genre: "", in_ogg: true }))
+    s.log_path = "~/vamplifier.log"
+    s.settings.nerd = true
+    let _ = press(mut s, '5')
+    let app = tui.TestApp.new<Msg>(150, 60)
+    let _ = touch(mut s, mut app, "")
+    let (x, y) = find(app, "TLS 1.3")
+    assert drag(mut s, mut app, (x, y), (x + 6, y)) == [.Copy("TLS 1.3")]
+    // From the back to the front is the same.
+    assert drag(mut s, mut app, (x + 6, y), (x, y)) == [.Copy("TLS 1.3")]
+    // Several lines, and far out of the panel, but nothing of the other one.
+    assert drag(mut s, mut app, (x, y), (1, y + 1)) == [.Copy("TLS 1.3, AES-256-GCM, X25519\nS")]
+    let (x, y) = find(app, "MIT")
+    assert drag(mut s, mut app, (x, y), (150, y + 1)) == [.Copy("MIT\nHome        github.com/jackspiering/vamplifier")]
+    assert s.mouse.to.is_none() && s.mouse.cells.is_empty() && s.knocks == 0
+}
+
+test "while you drag, the text is marked and doesn't change under the mouse" {
+    let s = fresh()
+    playing(mut s)
+    s.settings.nerd = true
+    s.memory.add(48_100_000)
+    let app = tui.TestApp.new<Msg>(150, 60)
+    let _ = touch(mut s, mut app, "")
+    let (x, y) = find(app, "48.1 MB")
+    let _ = touch(mut s, mut app, "\x1b[<0;$x;${y}M\x1b[<32;${x + 6};${y}M")
+    // Dark on light.
+    assert app.ansi_str().contains("48;2;246;239;230")
+    s.memory.add(50_000_000)
+    let _ = touch(mut s, mut app, "")
+    assert app.row(y - 1).contains("48.1 MB")
+    assert touch(mut s, mut app, "\x1b[<0;${x + 6};${y}m") == [.Copy("48.1 MB")]
+    assert app.row(y - 1).contains("50.0 MB")
+}
+
+test "a click counts when the button goes up, unless you selected something" {
+    let s = fresh()
+    let app = tui.TestApp.new<Msg>(100, 24)
+    // Mausoleum is in the fifth row.
+    assert touch(mut s, mut app, "\x1b[<0;6;5M").is_empty()
+    assert touch(mut s, mut app, "\x1b[<32;7;5M\x1b[<0;7;5m") == [.Play(three()[1].clone()), .SaveSettings]
+    playing(mut s)
+    assert drag(mut s, mut app, (5, 4), (12, 4)) == [.Copy("Crypt FM")]
+    // The tabs too, and other buttons do nothing.
+    assert touch(mut s, mut app, "\x1b[<0;15;1M\x1b[<0;15;1m").is_empty() && s.tab is .Stations
+    let (x, y) = find(app, "History")
+    assert touch(mut s, mut app, "\x1b[<0;$x;${y}M\x1b[<0;$x;${y}m").is_empty() && s.tab is .History
+    assert touch(mut s, mut app, "\x1b[<2;40;8M\x1b[<34;60;9M\x1b[<2;60;9m").is_empty()
+    // The button went up outside the window.
+    assert touch(mut s, mut app, "\x1b[<0;40;8M\x1b[<35;60;9M\x1b[<0;60;9m").is_empty()
+}
+
+test "selecting works everywhere, also around wide characters" {
+    let s = fresh()
+    playing(mut s)
+    let _ = hear(mut s, .Track(vamplifier.radio.Track { artist: "Bauhaus", title: "Dark Entries" }))
+    let app = tui.TestApp.new<Msg>(100, 24)
+    let _ = touch(mut s, mut app, "")
+    let (x, y) = find(app, "Bauhaus")
+    assert drag(mut s, mut app, (x, y), (100, y)) == [.Copy("Bauhaus - Dark Entries")]
+    let (x, y) = find(app, "\u{1fa78}")
+    let text = copied(drag(mut s, mut app, (x + 1, y), (100, y)))
+    assert text.starts_with("\u{1fa78}") && text.ends_with("100%")
+    let _ = press(mut s, '?')
+    let _ = touch(mut s, mut app, "")
+    let (x, y) = find(app, "Space")
+    assert drag(mut s, mut app, (x, y), (100, y)) == [.Copy("Space     pause, or play again")]
+    for size in [1u16, 2, 5, 12, 20] {
+        let app = tui.TestApp.new<Msg>(size * 5, size)
+        for _ in 0..2u32 {
+            let _ = drag(mut s, mut app, (1, 1), (size.to_u64() * 5, size.to_u64()))
+            s.mode = .Browse
+        }
+    }
+}
+
+test "c copies the panels that are open" {
+    let s = fresh()
+    assert press(mut s, 'c').is_empty() && s.notice.contains("drag over it")
+    s.log_path = "~/Library/Logs/Vamplifier/vamplifier.log"
+    let _ = press(mut s, '5')
+    let text = copied(press(mut s, 'c'))
+    assert text.starts_with("Version     $VERSION") && text.ends_with("Log         ~/Library/Logs/Vamplifier/vamplifier.log")
+    let _ = press(mut s, 'g')
+    s.log("one")
+    s.log("two")
+    assert press(mut s, 'c') == [.Copy("one\ntwo")]
+    s.settings.nerd = true
+    s.memory.add(48_100_000)
+    let _ = look(mut s, 150, 40)
+    let text = copied(press(mut s, 'c'))
+    assert text.starts_with("one\ntwo\n\n") && text.contains("Memory            48.1 MB\n                  lowest 48.1 MB, average 48.1 MB, highest 48.1 MB\n")
+    // On a narrow terminal, only what you can see.
+    let _ = look(mut s, 70, 40)
+    assert !copied(press(mut s, 'c')).contains("two")
+    assert copied_text("TLS 1.3") == "Copied: TLS 1.3" && copied_text("a\nb") == "Copied 2 lines"
+}
+
+test "the frames per second, for who wants them" {
+    let s = fresh()
+    s.fps = 120
+    assert !look(mut s, 100, 24).contains("fps")
+    let _ = press(mut s, '4')
+    for i in 0..s.options().len() { if s.options()[i] == .Fps { s.cursor.select(i, s.shown.len(), 20) } }
+    assert press(mut s, terminal.KEY_ENTER) == [.SaveSettings]
+    for width in [40u16, 100, 200] { assert look(mut s, width, 40).split("\n")[39].ends_with(" 120 fps") }
 }
 
 test "light mode paints everything on Bone, without yellow" {
@@ -807,6 +965,7 @@ test "the About tab, and who lives there" {
     let _ = press(mut s, '5')
     let text = look(mut s, 100, 40)
     for want in ["Version     $VERSION, your own build", "Blood $BLOOD_VERSION", "MIT", "~/vamplifier.log", "R.I.P.", "Please do not knock."] { std.test.assert_eq(want, text.contains(want), true) }
+    assert !text.contains("Live log") && !text.contains("live log")
     // Every knock shows something else, right away.
     assert press(mut s, terminal.KEY_ENTER).is_empty()
     assert look(mut s, 80, 24).contains("Who is there?")
@@ -820,6 +979,28 @@ test "the About tab, and who lives there" {
     // It closes when you leave.
     let _ = press(mut s, terminal.KEY_ESCAPE)
     assert s.awake.is_none() && s.knocks == 0
+}
+
+test "About: a long path goes on in the next line, and the coffin stands lower" {
+    let s = fresh()
+    s.log_path = "~/Library/Logs/Vamplifier/vamplifier.log"
+    let _ = press(mut s, '5')
+    // With the stats next to it, as on a wide terminal.
+    s.settings.nerd = true
+    let rows = look(mut s, 146, 59).split("\n")
+    let log = 0u64
+    let version = 0u64
+    let coffin = 0u64
+    for y in 0..rows.len() {
+        if rows[y].contains(" Log ") { log = y }
+        if rows[y].contains(" Version ") { version = y }
+        if rows[y].contains("   ________") { coffin = y }
+    }
+    assert rows[log].contains("~/Library/Logs/Vamplifier/ ") && rows[log + 1].contains("             vamplifier.log")
+    assert coffin == version + 3
+    // With less height it stays where its words still fit.
+    for height in [24u16, 25, 26, 27, 28, 30] { assert look(mut s, 146, height).contains("do not knock.") }
+    assert wrap_path("~/a/bcdef/g", 5) == ["~/a/", "bcdef", "/g"] && wrap_path("a b/c", 3) == ["a", "b/c"] && wrap_path("", 5) == [""]
 }
 
 test "the versions are the same as in package.blood" {

@@ -1,0 +1,193 @@
+/// Selecting text with the mouse, and copying it. While a program listens to the
+/// mouse, a terminal can't select anything by itself, so Vamplifier does it: inside
+/// one part of the screen at a time, because a terminal would go straight through
+/// all of them.
+namespace vamplifier.app
+
+/// A cell of the screen.
+@derive(Copy, Eq, Show)
+pub struct Spot { pub col: u64, pub row: u64 }
+
+/// A part of the screen. `right` and `bottom` are just outside it.
+@derive(Copy, Eq, Show)
+pub struct Area { pub left: u64 = 0, pub top: u64 = 0, pub right: u64 = 0, pub bottom: u64 = 0 }
+
+pub fn Area.has(a: Area, at: Spot) -> bool { at.col >= a.left && at.col < a.right && at.row >= a.top && at.row < a.bottom }
+
+pub struct Mouse {
+    /// The size of the screen, how wide its characters are, and the parts that have
+    /// a selection of their own. The drawing sets these.
+    pub width: u16 = 0
+    pub height: u16 = 0
+    pub measure: ui.tokens.WidthMethod = .Unicode
+    pub areas: Vec<Area> = []
+    /// Where the left button went down, and what a click there does.
+    pub down: Option<Spot> = .None
+    pub click: Option<Msg> = .None
+    /// Where a selection ends for now, and the part of the screen it is in.
+    pub to: Option<Spot> = .None
+    pub area: Area = Area {}
+    /// What was in each cell when the selection began, row by row. The numbers on
+    /// the screen may change meanwhile, but you copy what you saw.
+    pub cells: Vec<Vec<str>> = []
+}
+
+priv fn Mouse.let_go(mut m: Mouse) {
+    m.down = .None
+    m.click = .None
+    m.to = .None
+    m.cells = []
+}
+
+/// Keeps a click until the button goes up, because it may still become a selection.
+/// The drawing fills in where it was.
+pub fn Screen.press(mut s: Screen, move m: Msg) {
+    s.mouse.let_go()
+    s.mouse.click = .Some(m)
+}
+
+/// Handles the mouse, except for its wheel. Nothing else gets the left button when
+/// it goes down on something you can click.
+pub fn Screen.point(mut s: Screen, kind: u8, button: u8, at: Spot) -> Vec<Act> {
+    if kind == terminal.MOUSE_DRAG {
+        let .Some(from) = s.mouse.down else { return [] }
+        if s.mouse.to.is_none() {
+            // A hand that isn't steady still clicks.
+            if at.row == from.row && std.num.max(at.col, from.col) - std.num.min(at.col, from.col) < 2 { return [] }
+            s.begin_selection(from)
+        }
+        s.mouse.to = .Some(at)
+        return []
+    }
+    let click = s.mouse.click.clone()
+    let text = s.mouse.text()
+    let chose = s.mouse.to.is_some()
+    s.mouse.let_go()
+    if kind == terminal.MOUSE_PRESS && button == 0 && !(s.mode is .Add || s.mode is .AddSource) { s.mouse.down = .Some(at) }
+    if kind != terminal.MOUSE_RELEASE { return [] }
+    if chose { return if text.is_empty() { [] } else { [.Copy(text)] } }
+    if click is .Some(m) { s.hear(m, 0) } else { [] }
+}
+
+/// Draws the screen once more, without a terminal, to read what is on it.
+priv fn Screen.begin_selection(mut s: Screen, from: Spot) {
+    s.mouse.area = Area { left: 0, top: from.row, right: s.mouse.width.to_u64(), bottom: from.row + 1 }
+    for a in s.mouse.areas { if a.has(from) { s.mouse.area = a } }
+    let caps = terminal.caps_for_env("xterm-256color", "truecolor", .None, .Some("ghostty"), false)
+    caps.width_method = s.mouse.measure
+    let now = s.clock
+    let copy = tui.Runtime.new<Msg>(s.mouse.width, s.mouse.height, ui.tokens.Theme.Dark, caps, tui.RunConfig {})
+    let _ = copy.render(now, { mut v => draw(mut s, mut v, now) })
+    let cells: Vec<Vec<str>> = []
+    for y in 0..copy.grid.rows {
+        let row: Vec<str> = []
+        for x in 0..copy.grid.cols { row.push(terminal.cell_text(copy.grid, x, y)) }
+        cells.push(row)
+    }
+    s.mouse.cells = cells
+}
+
+/// What is selected in a row, and the column where that starts. "" when nothing is.
+pub fn Mouse.on_row(m: Mouse, row: u64) -> (u64, str) {
+    let .Some(from) = m.down else { return (0, "") }
+    let .Some(to) = m.to else { return (0, "") }
+    let a = m.area
+    if row < a.top || row >= a.bottom || row >= m.cells.len() || a.right <= a.left { return (0, "") }
+    let end = Spot { col: std.num.clamp(to.col, a.left, a.right - 1), row: std.num.clamp(to.row, a.top, a.bottom - 1) }
+    let ahead = end.row > from.row || end.row == from.row && end.col >= from.col
+    let (first, last) = if ahead { (from, end) } else { (end, from) }
+    if row < first.row || row > last.row { return (0, "") }
+    let cells = m.cells[row]
+    let left = if row == first.row { first.col } else { a.left }
+    let right = std.num.min(if row == last.row { last.col + 1 } else { a.right }, cells.len())
+    // The second cell of a wide character is empty, so start at the first.
+    while left > a.left && left < cells.len() && cells[left].is_empty() { left -= 1 }
+    let out = ""
+    for x in left..std.num.max(left, right) { out.push(cells[x]) }
+    let end = out.len()
+    while end > 0 && out.byte(end - 1) == 32 { end -= 1 }
+    (left, out[..end].clone())
+}
+
+/// Everything that is selected.
+pub fn Mouse.text(m: Mouse) -> str {
+    let lines: Vec<str> = []
+    for y in m.area.top..m.area.bottom {
+        let (_, text) = m.on_row(y)
+        // Not the empty lines before the text.
+        if !text.is_empty() || !lines.is_empty() { lines.push(text) }
+    }
+    while !lines.is_empty() && lines[lines.len() - 1].is_empty() { lines.truncate(lines.len() - 1) }
+    std.text.join(lines, "\n")
+}
+
+/// Shows what is selected, in reversed colours.
+priv fn selection(s: Screen, c: Ink, mut v: tui.View<Msg>) {
+    if s.mouse.to.is_none() { return }
+    for y in s.mouse.area.top..s.mouse.area.bottom {
+        let (left, text) = s.mouse.on_row(y)
+        if text.is_empty() { continue }
+        v.overlay("selected $y", tui.Overlay { anchor: .Absolute, offset_x: left.to_i16(), offset_y: y.to_i16(), width: .Fixed(text.str_width().to_u16()), height: .Fixed(1), background: c.text, backdrop: false, trap_focus: false }) { mut v =>
+            v.text_untrusted(text, tui.TextOptions { width: .Fill, foreground: c.paper, background: c.text })
+        }
+    }
+}
+
+// ---- The whole panel at once ----
+
+/// Copies all of About, the live log and the nerd stats that is open.
+pub fn Screen.copy_all(mut s: Screen) -> Vec<Act> {
+    let parts: Vec<str> = []
+    if s.tab is .About && !s.covered() { parts.push(table_text(about_facts(s), FACTS.to_u64())) }
+    if s.shows_log() && !s.log_lines.is_empty() { parts.push(std.text.join(s.log_lines, "\n")) }
+    if s.settings.nerd { parts.push(nerd_text(s)) }
+    if parts.is_empty() {
+        s.tell("To copy something here, drag over it with the mouse.")
+        return []
+    }
+    [.Copy(std.text.join(parts, "\n\n"))]
+}
+
+/// Lines with a label and a value.
+pub fn table_text(facts: Vec<(str, str)>, labels: u64) -> str {
+    let lines: Vec<str> = []
+    for (label, value) in facts { lines.push("$label${" ".repeat(labels - std.num.min(labels, label.str_width()))}$value") }
+    std.text.join(lines, "\n")
+}
+
+/// What to say after copying.
+pub fn copied_text(text: str) -> str {
+    let n = text.split("\n").len()
+    if n == 1 { "Copied: ${shorten(text, 60)}" } else { "Copied $n lines" }
+}
+
+// ---- The clipboard ----
+
+/// Both read the text from their input. The tools for Linux stay behind to hand it
+/// out, so they shouldn't hold on to our output.
+priv const MAC_COPIES: str = "LC_ALL=en_US.UTF-8 exec /usr/bin/pbcopy"
+priv const LINUX_COPIES: str = "exec > /dev/null 2>&1; if [ \"$$WAYLAND_DISPLAY\" ] && command -v wl-copy; then exec wl-copy; elif [ \"$$DISPLAY\" ] && command -v xclip; then exec xclip -selection clipboard; else exit 1; fi"
+
+/// Puts a text on the clipboard. The terminal can do that too, and does it on the
+/// right computer when you use another one through SSH. But not every terminal
+/// wants to, so the system goes first when it's this computer.
+pub fn copy_out(text: str) needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let far = !(std.sys.Env.var("SSH_CONNECTION") ?? "").is_empty()
+    if !far && ((try hand_over(text)).ok() ?? false) { return }
+    let _ = try std.sys.Stdio.write_out(std.bytes.of_str(terminal.clip_seq(text)))
+}
+
+/// Gives a text to the system's own tool. False when there is none.
+priv fn hand_over(text: str) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    let shell = std.sys.command("/bin/sh")
+    std.sys.arg(mut shell, "-c")
+    std.sys.arg(mut shell, if std.os.target() is .MacOs { MAC_COPIES } else { LINUX_COPIES })
+    shell.timeout_ns = 2_000_000_000
+    let tool = std.sys.spawn_stdin(shell)?
+    if (try tool.write_all(std.bytes.of_str(text))) is .Err(_) {
+        std.sys.PipeChild.abort(move tool)
+        return false
+    }
+    let end = std.sys.PipeChild.close_exit(move tool)?
+    end is .Code(0)
+}

@@ -144,8 +144,8 @@ pub fn most_text(on: vamplifier.radio.Playing) -> str {
 pub enum Row {
     Blank
     Hint(str)
-    /// A section, and what it is about.
-    Title(str, str)
+    /// The name of a section.
+    Title(str)
     /// Without a label, it goes on with the line above.
     Fact(str, str)
     /// A fact that has a graph, and where it is between nothing and the top.
@@ -184,9 +184,9 @@ pub const VALUES: u64 = 19
 
 priv struct Page { rows: Vec<Row> = [], width: u64, fit: Fit }
 
-priv fn Page.title(mut p: Page, text: str, about: str) {
+priv fn Page.title(mut p: Page, text: str) {
     if !(p.fit.air is .None) && !p.rows.is_empty() && !(p.rows[p.rows.len() - 1] is .Blank) { p.rows.push(.Blank) }
-    p.rows.push(.Title(text.clone(), about.clone()))
+    p.rows.push(.Title(text.clone()))
 }
 
 /// Adds a fact, on more than one line when it is long.
@@ -230,16 +230,15 @@ pub fn nerd_rows(s: Screen, width: u64, fit: Fit) -> Vec<Row> {
     } else {
         p.rows.push(.Hint("Play a station to see its numbers here."))
     }
-    p.title("Vamplifier", "what this app uses")
+    p.title("Vamplifier")
     p.trail("Memory", size_text(s.memory.now()), s.memory, 100_000_000, { x => size_text(x) })
     p.trail("Processor", "${tenths(s.work.now())}% of one core", s.work, 250, { x => "${tenths(x)}%" })
-    p.fact("Animation", if s.fps == 0 { "nothing moves" } else { "${s.fps} frames per second" })
     p.rows
 }
 
 priv fn download_rows(s: Screen, mut p: Page) {
     let n = s.stats
-    p.title("Download", "what the station sends you")
+    p.title("Download")
     p.trail("Speed now", speed_text(s.speeds.now()), s.speeds, 1, { x => speed_text(x) })
     p.fact("Downloaded", "${size_text(n.received)} in ${time_text(n.seconds)}")
     p.fact("Buffer", "${tenths(n.waiting / 100_000)} seconds of music, ready to play")
@@ -248,9 +247,9 @@ priv fn download_rows(s: Screen, mut p: Page) {
 priv fn flac_rows(s: Screen, mut p: Page) {
     let .Some(f) = s.format else { return }
     let n = s.stats
-    p.title("FLAC", "the same music in less data")
+    p.title("FLAC")
     let raw = f.sample_rate.to_u64() * f.channels.to_u64() * f.bits_per_sample.to_u64() / 8
-    p.fact("Without FLAC", speed_text(raw))
+    p.fact("Uncompressed", speed_text(raw))
     if n.decoded == 0 { return }
     if !s.savings.recent.is_empty() { p.trail("Saves now", "${s.savings.now()}% of the data", s.savings, 100, { x => "$x%" }) }
     let saved = n.decoded - std.num.min(n.received, n.decoded)
@@ -259,28 +258,28 @@ priv fn flac_rows(s: Screen, mut p: Page) {
 
 priv fn connection_rows(s: Screen, mut p: Page) {
     let n = s.stats
-    p.title("Connection", "between you and the station")
+    // Only what went wrong.
+    let bad: Vec<(str, str)> = []
+    if n.drops > 0 { bad.push(("Had to reconnect", how_often(n.drops))) }
+    if n.gaps > 0 { bad.push(("Buffer ran empty", how_often(n.gaps))) }
+    if n.damaged > 0 { bad.push(("Damaged sound", if n.damaged == 1 { "1 block" } else { "${n.damaged} blocks" })) }
+    if s.problem is .Some(x) { bad.push(("Last problem", "${x.why}, ${time_text(n.seconds - std.num.min(x.at, n.seconds))} ago")) }
+    if s.link.is_none() && bad.is_empty() { return }
+    p.title("Connection")
     if s.link is .Some(l) {
         p.fact("Server", l.host)
         if !l.server.is_empty() { p.fact("Server software", l.server) }
         p.fact("Encryption", if l.security.is_empty() { "none" } else { l.security.clone() })
         p.fact("Stream type", if l.in_ogg { "FLAC in an Ogg container" } else { "plain FLAC" })
     }
-    p.fact("Had to reconnect", how_often(n.drops))
-    p.fact("Buffer ran empty", how_often(n.gaps))
-    p.fact("Damaged sound", if n.damaged == 0 { "none" } else if n.damaged == 1 { "1 block" } else { "${n.damaged} blocks" })
-    if s.problem is .Some(x) {
-        p.fact("Last problem", "${x.why}, ${time_text(n.seconds - std.num.min(x.at, n.seconds))} ago")
-    } else {
-        p.fact("Last problem", "none")
-    }
+    for (label, value) in bad { p.fact(label, value) }
 }
 
-priv fn how_often(n: u32) -> str { if n == 0 { "never" } else if n == 1 { "once" } else { "$n times" } }
+priv fn how_often(n: u32) -> str { if n == 1 { "once" } else { "$n times" } }
 
 priv fn sound_rows(s: Screen, mut p: Page) {
     let .Some(f) = s.format else { return }
-    p.title("Sound", "from the station to your ears")
+    p.title("Sound")
     p.fact("Station sends", "${format_text(f)}, ${if f.channels == 1 { "mono" } else { "stereo" }}")
     if s.output.name.is_empty() { return }
     p.fact("Output", s.output.name)
@@ -295,12 +294,34 @@ priv fn sound_rows(s: Screen, mut p: Page) {
     if s.output.rates.len() > 1 { p.fact("Output supports", rates_text(s.output.rates)) }
     let v = s.settings.volume
     if v == 100 {
-        p.fact("Volume", "100%, doesn't change the sound")
+        p.fact("Volume", "100%")
     } else if v > 0 {
         p.fact("Volume", "$v%, -${tenths((0.0 - 600.0 * (v.to_f64() / 100.0).log10() + 0.5).to_u64())} dB")
     } else {
         p.fact("Volume", "0%, silence")
     }
+}
+
+/// All of it as text, without the graphs.
+pub fn nerd_text(s: Screen) -> str {
+    let lines: Vec<str> = []
+    // Wide enough to keep every value on one line.
+    for r in nerd_rows(s, 1000, Fit { graph: 0, air: .Sections }) {
+        match r {
+            .Blank => lines.push(""),
+            .Hint(text) | .Title(text) => lines.push(text.clone()),
+            .Fact(label, value) => lines.push(table_text([(label.clone(), value.clone())], LABELS)),
+            .Now(label, value, _) => lines.push(table_text([(label.clone(), value.clone())], LABELS)),
+            .Meter(label, value, _, _) => lines.push(table_text([(label.clone(), value.clone())], LABELS)),
+            .Graph(_, _, _) => (),
+            .Range(marks) => {
+                let parts: Vec<str> = []
+                for m in marks { parts.push("${m.label} ${m.value}") }
+                lines.push(table_text([("", std.text.join(parts, ", "))], LABELS))
+            }
+        }
+    }
+    std.text.join(lines, "\n")
 }
 
 // ---- Drawing ----
@@ -333,7 +354,7 @@ priv fn graph(c: Ink, mut v: tui.View<Msg>, bars: Vec<Option<u8>>, row: u64, row
 priv fn nerd(mut s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, rows: u64) {
     v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
         line(c, mut v, "NERD STATS", tui.TextOptions { bold: true })
-        cell(c, mut v, "n closes this", 13, soft(c))
+        cell(c, mut v, "c copies, n closes", 18, soft(c))
     }
     let room = rows - std.num.min(rows, 1)
     let all: Vec<Row> = []
@@ -358,11 +379,9 @@ priv fn nerd_row(c: Ink, mut v: tui.View<Msg>, r: Row, width: u64) {
     match r {
         .Blank => line(c, mut v, ""),
         .Hint(text) => line(c, mut v, text, soft(c)),
-        .Title(text, about) => v.rich(painted(c, tui.TextOptions { width: .Fill })) { mut v =>
+        .Title(text) => v.rich(painted(c, tui.TextOptions { width: .Fill })) { mut v =>
             v.span("$text ", tui.Style { foreground: c.blood, background: c.paper, bold: true })
-            let used = text.str_width() + about.str_width() + 2
-            ink(c, mut v, "\u{2500}".repeat(width - std.num.min(width, used)), c.paper.tint(c.soft, 110))
-            ink(c, mut v, " $about", c.soft)
+            ink(c, mut v, "\u{2500}".repeat(width - std.num.min(width, text.str_width() + 1)), c.paper.tint(c.soft, 110))
         },
         .Fact(label, value) => v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
             cell(c, mut v, label, LABELS.to_u16(), soft(c))

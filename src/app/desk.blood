@@ -18,7 +18,7 @@ pub enum Msg {
     Toggle
     /// A click on the coffin.
     Knock
-    /// A click on the button that shows or hides the log.
+    /// A click on the words that close the live log.
     ShowLog
     /// Time for the next frame of an animation.
     Beat
@@ -26,10 +26,16 @@ pub enum Msg {
     Show(Tab)
     /// A click on "Refresh".
     Refresh
-    /// A click on the sun or the moon.
-    Light
     /// The system asks us to stop.
     Quit
+}
+
+/// Whether it comes from the mouse.
+pub fn Msg.is_click(m: Msg) -> bool {
+    match m {
+        .Row(_) | .Toggle | .Knock | .ShowLog | .Show(_) | .Refresh => true,
+        _ => false,
+    }
 }
 
 pub struct Desk {
