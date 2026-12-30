@@ -5,4 +5,4 @@ namespace vamplifier.app
 /// Such as "83f21fc, 2026-12-28".
 pub const BUILD: str = ""
 /// The same as `toolchain` in package.blood. A test compares them.
-pub const BLOOD_VERSION: str = "0.0.26"
+pub const BLOOD_VERSION: str = "0.0.27"
