@@ -1,5 +1,11 @@
 # What changed
 
+## 0.15.2
+
+This version only moves to a newer Blood. Everything works as it did in 0.15.1.
+
+- Built with Blood 0.0.27
+
 ## 0.15.1
 
 This version only fixes problems. A broken or hostile station or playlist could cause most of them, so please update.

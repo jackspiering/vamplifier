@@ -229,7 +229,7 @@ priv fn session(move scripts: Vec<Vec<Step>>, move tape: Tape, cues: Vec<Cue>, l
 
 priv fn perform(scripts: Vec<Vec<Step>>, deck: std.sync.Mutex<Tape>, diary: std.sync.Mutex<Vec<str>>, cues: Vec<Cue>, last: str)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks } fails { std.sys.IoError } {
-    provide { http.DnsLookup, http.tls.Live, Listener.Diary(diary) } {
+    provide { http.DnsLookup, tls.Unaudited, http.tls.Live, Listener.Diary(diary) } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -595,7 +595,7 @@ priv fn sent_on(from: str, to: str, own: bool) -> str needs { std.sys.Net, std.s
     let out = ""
     scope {
         let server = fork { broadcast(listener, scripts) }
-        provide { Signpost, std.sys.Net.Detour, http.tls.Live } {
+        provide { Signpost, std.sys.Net.Detour, tls.Unaudited, http.tls.Live } {
             let r = try open_station(Station { name: "", url: "http://$from:$port/a", own })
             out = match move r {
                 .Ok(s) => {
