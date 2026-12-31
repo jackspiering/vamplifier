@@ -688,11 +688,14 @@ test "what is wrong with a certificate, in plain words" {
 }
 
 test "an address with a user name says what is wrong" {
-    let refused = "Vamplifier can't use addresses with a user name or password in them"
     provide { std.sys.Host, http.DnsLookup, tls.Unaudited, http.tls.Live } {
-        match try open_station(Station { name: "", url: "http://me:secret@127.0.0.1:9/a", own: true }) {
-            .Ok(s) => http.HttpStream.close(move s),
-            .Err(f) => assert f.why == refused && f.lasting,
+        let f = match try open_station(Station { name: "", url: "http://me:secret@127.0.0.1:9/a", own: true }) {
+            .Ok(s) => {
+                http.HttpStream.close(move s)
+                Failure { why: "it opened" }
+            }
+            .Err(f) => f,
         }
+        assert f == Failure { why: "Vamplifier can't use addresses with a user name or password in them", lasting: true }
     }
 }
