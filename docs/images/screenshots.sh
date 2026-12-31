@@ -16,7 +16,7 @@ set -eu
 plays="Radio Club 80 Clásicos"     # a high quality, and it sends track titles
 favourites="Radio Calico,Radio Paradise Main Mix,Radio Paradise Mellow Mix"
 log_plays="Radio Calico"
-log_fails="Radio Prahova"          # one that Vamplifier can't play
+log_fails="Radio X"                # one that Vamplifier can't play
 
 [ $# -ge 1 ] || { echo "usage: screenshots.sh VAMP [OUT_DIR]" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)

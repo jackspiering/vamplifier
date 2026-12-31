@@ -1,5 +1,11 @@
 # What changed
 
+## 0.16.0
+
+- 16 more stations play, such as the three from ISEKOI and Radio Prahova. They need a kind of encryption that Vamplifier didn't support before, called P-384
+- For `https` addresses, Vamplifier now uses Amazon's encryption library, AWS-LC, through a package of Blood that is unaudited. This is temporary: as soon as Blood's own library can do the same, Vamplifier goes back to it
+- The download is larger, because AWS-LC is in it
+
 ## 0.15.3
 
 This version only moves to a newer Blood. Everything works as it did in 0.15.2.

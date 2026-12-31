@@ -251,7 +251,7 @@ Press <kbd>g</kbd> to see what happens as it happens: which server a station use
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/live-log-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/live-log-light.svg">
-  <img src="docs/images/live-log-light.svg" alt="The live log below the list of stations: Radio Calico plays, and Radio Prahova needs a kind of encryption that Vamplifier doesn't support yet" width="100%">
+  <img src="docs/images/live-log-light.svg" alt="The live log below the list of stations: Radio Calico plays, and Radio X needs a kind of encryption that Vamplifier doesn't support yet" width="100%">
 </picture>
 
 ### Copy text
@@ -316,9 +316,11 @@ Vamplifier keeps its files here:
 ## Security
 
 > [!WARNING]
-> Vamplifier uses Blood's own encryption for `https` addresses. Its makers call it [early pre-alpha and unaudited](https://github.com/anomalyco/blood/blob/v0.0.28/pkg/http/tls/README.md), and say not to use it in production.
+> For `https` addresses, Vamplifier uses Amazon's encryption library, AWS-LC, through a package of Blood. Blood's makers call that package [unaudited](https://github.com/anomalyco/blood/releases/tag/v0.0.28), and say not to use it in production.
 
 So don't count on it to hide what you listen to, and don't add addresses with a password that matters to you. Vamplifier itself never asks for one.
+
+AWS-LC is temporary. Some stations need a kind of encryption that Blood's own library can't offer yet. As soon as it can, Vamplifier goes back to that.
 
 If you find a security problem, please [report it privately](https://github.com/jackspiering/vamplifier/security/advisories/new).
 

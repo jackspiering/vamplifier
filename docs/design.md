@@ -27,7 +27,7 @@ It adds no features, and comes out as soon as the checks on real devices pass. I
 - **It has no known fault** that stops the music, changes the sound or loses what you saved.
 - **Commands, their options and their exit codes** keep working until 2.0. What they print is for people, and may change. So may the keys and the look of the player.
 - **Your settings, favourites, history, stations and playlists** can be read by every later version.
-- **It doesn't wait for Blood.** Stations that need encryption that Blood lacks still get a red `x` when you try them, and the warning about that encryption stays until Blood takes back its own.
+- **It doesn't wait for Blood.** Stations that need encryption that Vamplifier lacks still get a red `x` when you try them, and the warning about its encryption stays until Blood takes back its own.
 
 ### Included
 
@@ -164,15 +164,31 @@ Checked on 29 December 2026, with Blood 0.0.26:
 
 - **Licence:** MIT.
 - **Platforms:** macOS 15 or newer on Apple Silicon, and Linux with glibc 2.34 or newer on x86-64 and ARM. Nothing else. Blood by default makes Linux programs for recent processors and glibc 2.36, so `release/build.sh` turns that off. A Raspberry Pi 4 and an old laptop then work too.
-- **Encryption:** Blood's own TLS is early pre-alpha and unaudited. The README and every release say so.
+- **Encryption:** Amazon's AWS-LC, through Blood's package `tls.awslc`. That is [temporary](#encryption). The package is unaudited, and the README and every release say so.
 - **Blood version:** pinned, and updated only on purpose.
-- **When Blood can't do something:** report it to the Blood project and wait. The exceptions are the sound output, and later the media keys, as described above.
+- **When Blood can't do something:** report it to the Blood project and wait. The exceptions are the sound output, the [encryption](#encryption) for now, and later the media keys.
+
+### Encryption
+
+**AWS-LC is a temporary solution, to make more stations work.** As soon as Blood can do this by itself, Vamplifier goes back to Blood's own TLS, in the first version after that.
+
+- **Why:** some stations only accept P-384 for their key exchange. Blood's own TLS, `tls.Unaudited`, only offers X25519 and P-256. `tls.awslc` offers all three.
+- **What it costs:** C code in a program that has none otherwise, a download that is larger, and one more licence. It also doesn't renew the keys of a very long connection by itself.
+- **What Blood still lacks:** in 0.0.28 its own TLS knows P-384 already, but `tls.Tls.open_client` has no way to ask for it. [#245](https://github.com/anomalyco/blood/issues/245) is about that.
+- **What stays impossible:** servers without TLS 1.3, see [#177](https://github.com/anomalyco/blood/issues/177). `tls.awslc` doesn't do those either.
+
+Look at this with every new Blood. To go back:
+
+1. Provide `tls.Unaudited`, or what Blood has by then, instead of `tls.awslc.Sys` and `tls.awslc.Live` in `src/main.blood`.
+2. Build it, and run `test/encryption.sh` on it. If that passes, Blood can do it.
+3. Remove `tls.awslc` from `package.blood`, `release/licences/aws-lc` and its line in `release/build.sh`.
+4. Change the warnings in the README and in `release/notes.sh`, and this section.
 
 ## Releases
 
 Raising the version number on `main` starts a release. The number is in `package.blood` and `src/app/words.blood`, and `CHANGELOG.md` needs a section for it.
 
-1. **Checks:** every pull request, and every commit on `main`, is built and tested on macOS and on both kinds of Linux. A test station plays noise, and the samples that come out of the system have to be the same. The Linux build also plays on an emulated old processor and starts on old systems, and Homebrew installs all of them. The full player may use at most 25% of one processor core and 25 MB of memory on Linux, and 40% and 50 MB on macOS. That is well above what it needs, because GitHub's computers vary. A change to only `assets/`, `docs/` or `README.md` skips all this, except when there is a version to release.
+1. **Checks:** every pull request, and every commit on `main`, is built and tested on macOS and on both kinds of Linux. A test station plays noise, and the samples that come out of the system have to be the same. Every build has to agree on P-384 with a server that takes nothing else. The Linux build also plays on an emulated old processor and starts on old systems, and Homebrew installs all of them. The full player may use at most 25% of one processor core and 25 MB of memory on Linux, and 40% and 50 MB on macOS. That is well above what it needs, because GitHub's computers vary. A change to only `assets/`, `docs/` or `README.md` skips all this, except when there is a version to release.
 2. **Pre-release:** GitHub publishes exactly those files, with checksums. From then on nobody can change them, and the version number can't be used again.
 3. **Install from the internet,** with and without Homebrew, on every system.
 4. **Approval:** the run waits until the author has tried it and presses *Approve*. The run's page has the command to try it.
