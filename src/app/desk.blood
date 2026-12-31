@@ -20,6 +20,8 @@ pub enum Msg {
     Beat
     /// A click on a tab.
     Show(Tab)
+    /// A click on the title of a column.
+    Sort(Column)
     /// A click on "Refresh".
     Refresh
     /// A click on a line of the menu with countries, counted from the top.
@@ -35,7 +37,7 @@ pub enum Msg {
 /// Whether it comes from the mouse.
 pub fn Msg.is_click(m: Msg) -> bool {
     match m {
-        .Row(_) | .Toggle | .Knock | .ShowLog | .Show(_) | .Refresh | .Country(_) | .Clear | .Stay => true,
+        .Row(_) | .Toggle | .Knock | .ShowLog | .Show(_) | .Sort(_) | .Refresh | .Country(_) | .Clear | .Stay => true,
         _ => false,
     }
 }

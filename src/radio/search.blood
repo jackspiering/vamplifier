@@ -1,0 +1,54 @@
+/// What the user types to find stations: words for all columns, or for one of them.
+namespace vamplifier.radio
+
+/// Where a word has to be.
+@derive(Copy, Eq, Show)
+pub enum Field { Any, Name, Genre, Quality, Country, Source }
+
+/// One word of a search, as `fold` writes it.
+@derive(Eq, Show)
+pub struct Term {
+    pub field: Field
+    pub word: str
+    /// The codes of the countries that the word can be about.
+    pub countries: Vec<str>
+}
+
+/// A search such as "sector c:ru q:24". Everything in it has to be true.
+@derive(Eq, Show)
+pub struct Search { pub terms: Vec<Term> }
+
+/// What can be in front of a word. The letters are those of the titles in the list.
+/// "Station" and "Source" both start with an "s", and people look for names more often.
+priv fn read_field(name: str) -> Option<Field> {
+    match name {
+        "s" | "station" => .Some(.Name),
+        "g" | "genre" => .Some(.Genre),
+        "q" | "quality" => .Some(.Quality),
+        "c" | "country" => .Some(.Country),
+        "source" => .Some(.Source),
+        _ => .None,
+    }
+}
+
+/// Takes a search apart once, and not again for every station. Without words it finds
+/// everything, and so does a "c:" with nothing behind it yet.
+pub fn Search.read(text: str) -> Search {
+    let terms: Vec<Term> = []
+    let field: Field = .Any
+    for w in fold(text).split(" ") {
+        let word = w.clone()
+        if cut(w, ":") is .Some((before, after)) && read_field(before) is .Some(f) {
+            field = f
+            word = after
+        }
+        // In "c: ru", the "c:" is about the next word.
+        if word.is_empty() { continue }
+        let countries: Vec<str> = if field is .Any || field is .Country { countries_like(word) } else { [] }
+        // One letter is in a lot of names already.
+        if field is .Any && word.len() == 1 { countries = [] }
+        terms.push(Term { field, word, countries })
+        field = .Any
+    }
+    Search { terms }
+}

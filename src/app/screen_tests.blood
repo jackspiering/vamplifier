@@ -387,6 +387,162 @@ test "search looks at names, qualities and sources, and ignores accents" {
     }
 }
 
+test "every line of the help fits" {
+    let s = fresh()
+    let _ = press(mut s, '?')
+    let text = look(mut s, 80, 24)
+    assert text.contains("Shift-S") && text.contains("can't play. Select it to see why.") && !text.contains("…")
+}
+
+test "searching in one column" {
+    let s = Screen.new(Settings {}, [vamplifier.radio.bitdial()], [], from_bitdial(abroad()), [])
+    let _ = press(mut s, '/')
+    assert look(mut s, 100, 24).split("\n")[1].trim() == "/_                                                    c: country  g: genre  q: quality  s: station"
+    // The hint goes when there is no room.
+    assert look(mut s, 44, 24).split("\n")[1].trim() == "/_"
+    type_text(mut s, "C:")
+    assert s.shown.len() == 3
+    type_text(mut s, "RO")
+    assert names(s) == ["Crypt FM", "Belfry"]
+    type_text(mut s, " q:24")
+    assert names(s) == ["Belfry"]
+    s.search = "romania"
+    s.refresh("")
+    assert names(s) == ["Crypt FM", "Belfry"]
+    // Without countries or genres in the list, there is no hint about them.
+    let plain = fresh()
+    let _ = press(mut plain, '/')
+    assert look(mut plain, 100, 24).contains("  q: quality  s: station") && !look(mut plain, 100, 24).contains("c: country")
+}
+
+test "a search in the history knows tracks and stations" {
+    let s = fresh()
+    let track = vamplifier.radio.Track { artist: "Bauhaus", title: "Mausoleum Blues" }
+    s.set_history([Played { at: NOW, station: "Crypt FM", track }], ["today"])
+    let _ = press(mut s, '3')
+    for (what, want) in [("bauhaus", 1u64), ("crypt blues", 1), ("s:crypt", 1), ("s:crypt blues", 1), ("s:bauhaus", 0), ("c:ro", 0), ("s:", 1)] {
+        s.search = what.clone()
+        s.refresh("")
+        std.test.assert_eq(what, s.shown.len(), want)
+    }
+}
+
+test "a click on a tab ends the typing, and the search stays" {
+    let s = fresh()
+    let app = tui.TestApp.new<Msg>(100, 24)
+    let _ = press(mut s, '/')
+    type_text(mut s, "maus")
+    let _ = touch(mut s, mut app, "")
+    let (x, y) = find(app, "About")
+    let _ = touch(mut s, mut app, "\x1b[<0;$x;${y}M\x1b[<0;$x;${y}m")
+    assert s.tab is .About && s.mode is .Browse && !app.text().contains("/maus")
+    let _ = press(mut s, '1')
+    assert names(s) == ["Mausoleum"] && look(mut s, 100, 24).contains("/maus  (Esc shows all)")
+}
+
+priv fn sortable() -> Vec<vamplifier.radio.Station> {
+    [
+        vamplifier.radio.Station { genre: "Rock", country: "RO", ..quiet("crypt FM", 16, 192000) },
+        vamplifier.radio.Station { quality: .None, ..quiet("Éclipse", 16, 48000) },
+        vamplifier.radio.Station { genre: "Ambient", country: "NL", ..quiet("Belfry", 24, 48000) },
+        vamplifier.radio.Station { genre: "Rock", country: "NL", ..quiet("Attic", 16, 44100) },
+        vamplifier.radio.Station { genre: "Zydeco", ..quiet("Dungeon", 24, 192000) },
+    ]
+}
+
+test "a click on a title sorts, the other way around, and then not at all" {
+    let s = Screen.new(Settings {}, [vamplifier.radio.bitdial()], [], from_bitdial(sortable()), [])
+    let app = tui.TestApp.new<Msg>(100, 24)
+    let before = names(s)
+    for (title, up, down) in [
+        ("Station", ["Attic", "Belfry", "crypt FM", "Dungeon", "Éclipse"], ["Éclipse", "Dungeon", "crypt FM", "Belfry", "Attic"]),
+        // By the numbers. What isn't known is last both times, and the rest goes by name.
+        ("Quality", ["Attic", "crypt FM", "Belfry", "Dungeon", "Éclipse"], ["Dungeon", "Belfry", "crypt FM", "Attic", "Éclipse"]),
+        ("Country", ["Attic", "Belfry", "crypt FM", "Dungeon", "Éclipse"], ["crypt FM", "Attic", "Belfry", "Dungeon", "Éclipse"]),
+        ("Genre", ["Belfry", "Attic", "crypt FM", "Dungeon", "Éclipse"], ["Dungeon", "Attic", "crypt FM", "Belfry", "Éclipse"]),
+    ] {
+        let _ = touch(mut s, mut app, "")
+        // The third row, because a tab is called "Stations".
+        let x = app.text().split("\n")[2].split(title)[0].str_width() + 1
+        let click = "\x1b[<0;$x;3M\x1b[<0;$x;3m"
+        assert touch(mut s, mut app, click).is_empty()
+        std.test.assert_eq(title, names(s), up.to_vec())
+        assert app.text().split("\n")[2].contains("$title↑")
+        assert touch(mut s, mut app, click).is_empty()
+        std.test.assert_eq(title, names(s), down.to_vec())
+        assert app.text().split("\n")[2].contains("$title↓")
+        assert touch(mut s, mut app, click).is_empty()
+        std.test.assert_eq(title, names(s), before)
+        assert !app.text().contains("↑") && !app.text().contains("↓")
+    }
+}
+
+test "sorting with the keys goes through the columns that you see" {
+    let s = Screen.new(Settings {}, [vamplifier.radio.bitdial()], [], from_bitdial(sortable()), [])
+    assert look(mut s, 100, 24).contains("Station") && s.titles == [.Station, .Quality, .Country, .Genre]
+    let before = names(s)
+    // There is nothing to turn around yet.
+    let _ = press(mut s, 'S')
+    assert s.sorting.is_none() && s.notice.contains("isn't sorted")
+    for want in [Column.Station, .Quality, .Country, .Genre] {
+        assert press(mut s, 's').is_empty()
+        assert s.sorting == .Some(Sorting { by: want })
+        let _ = press(mut s, 'S')
+        assert s.sorting == .Some(Sorting { by: want, down: true })
+    }
+    let _ = press(mut s, 's')
+    assert s.sorting.is_none() && names(s) == before
+    // A narrow list has fewer columns.
+    let _ = look(mut s, 50, 24)
+    assert s.titles == [.Station, .Quality]
+    // Shift-S as Kitty's keyboard protocol sends it.
+    let _ = press(mut s, 's')
+    let _ = send_bytes(mut s, "\x1b[115:83;2;83u")
+    assert s.sorting == .Some(Sorting { by: .Station, down: true })
+    // It stays in the favourites and while you search, and means nothing elsewhere.
+    s.search = "f"
+    s.refresh("")
+    assert names(s) == ["crypt FM", "Belfry"]
+    for tab in [51u32, 52, 53] {
+        let _ = press(mut s, tab)
+        let _ = press(mut s, 's')
+        let _ = press(mut s, 'S')
+    }
+    assert s.sorting == .Some(Sorting { by: .Station, down: true })
+}
+
+test "a sorted list keeps its cursor and its order when stations come in" {
+    let s = Screen.new(Settings {}, [vamplifier.radio.bitdial()], [], from_bitdial(sortable()), [])
+    let _ = press(mut s, 's')
+    // It starts at the top.
+    assert s.cursor.selected == 0 && s.selected() is .Some(x) && x.name == "Attic"
+    let _ = press(mut s, terminal.KEY_DOWN)
+    s.set_own([vamplifier.radio.Station { source: "", ..quiet("Abbey", 16, 48000) }])
+    assert names(s)[0] == "Abbey" && s.selected() is .Some(x) && x.name == "Belfry"
+    // Now that there are two sources, there is a column for that. Your own say "Yours".
+    assert look(mut s, 120, 24).contains("Source") && s.titles.contains(.Source)
+    s.sort_by(.Source)
+    s.sort_by(.Source)
+    assert names(s)[0] == "Abbey" && names(s).len() == 6
+}
+
+test "the arrow above a column fits at every width" {
+    let list = sortable()
+    for x in mut list { x.name = "${x.name}, a station with a name that needs a lot of room" }
+    let bare = list.clone()
+    for x in mut bare { x.genre = "" }
+    for stations in [list, bare] {
+        let s = Screen.new(Settings {}, [vamplifier.radio.bitdial()], [], from_bitdial(stations.clone()), [])
+        for width in 24..130u16 {
+            let _ = look(mut s, width, 24)
+            for x in s.titles.clone() {
+                s.sorting = .Some(Sorting { by: x })
+                std.test.assert_eq("${x.title()} at $width", look(mut s, width, 24).split("\n")[2].contains("↑"), true)
+            }
+        }
+    }
+}
+
 test "a refresh says what changed" {
     let s = fresh()
     assert press(mut s, 'r') == [.Fetch([vamplifier.radio.bitdial()])]

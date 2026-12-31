@@ -75,12 +75,43 @@ test "labels" {
     assert read_quality("FLAC").is_none()
 }
 
+priv fn finds(s: Station, what: str) -> bool { s.found_by(Search.read(what)) }
+
 test "search folds accents and case, and wants every word" {
     let s = Station { name: "Radio Fréquence Näive", url: "", source: "BitDial", quality: .Some(Quality { bits: 24, rate: 96000 }), genre: "Pop, Rock", country: "DE" }
-    for yes in ["frequence", "FRÉQ naive", "96khz", "96 kHz", "24-bit", "24bit radio", "bitdial", "frequence rock", ""] { std.test.assert_eq(yes, s.found_by(yes), true) }
-    for no in ["frequence 16-bit", "mausoleum", "de"] { std.test.assert_eq(no, s.found_by(no), false) }
+    for yes in ["frequence", "FRÉQ naive", "96khz", "96 kHz", "24-bit", "24bit radio", "bitdial", "frequence rock", "", "de", "DE rock", "germany", "germ 24"] { std.test.assert_eq(yes, finds(s, yes), true) }
+    for no in ["frequence 16-bit", "mausoleum", "fr 16", "nl", "many"] { std.test.assert_eq(no, finds(s, no), false) }
     // `vamp play bitdial` is about names only.
     assert s.matches("frequence") && !s.matches("bitdial")
+}
+
+test "a letter in front keeps a word of the search in one column" {
+    let s = Station { name: "Drum FM", url: "", source: "Crypt Lists", quality: .Some(Quality { bits: 24, rate: 96000 }), genre: "Rock, Drum & Bass", country: "RU" }
+    for yes in [
+        "c:ru", "C:RU", "country:ru", "c:russia", "C:Russia", "c:rus", "c:r", "g:rock", "genre:bass", "q:24", "q:24-bit", "quality:96khz", "s:drum", "station:fm", "source:crypt",
+        // All of it together, also with plain words.
+        "c:ru g:rock q:24 s:fm", "drum c:ru", "c: ru", "c: ru rock",
+        // Nothing to look for yet.
+        "c:", "c: ", "c: g:rock", " ",
+    ] { std.test.assert_eq(yes, finds(s, yes), true) }
+    for no in ["c:drum", "c:us", "c:rock", "g:fm", "s:rock", "s:nl", "q:drum", "q:16", "source:drum", "c:ru q:16", "c:nl drum", "c: nl", "x:ru", "http://ru"] { std.test.assert_eq(no, finds(s, no), false) }
+    // Other words with a colon are just words.
+    assert finds(Station { name: "GGRN: Global", url: "" }, "ggrn: global")
+    // Your own stations have no source, and the list calls that "Yours".
+    assert finds(Station { name: "One", url: "" }, "source:yours") && !finds(s, "source:yours")
+    // Without a country or a quality there is nothing to find there.
+    for no in ["c:ru", "q:24", "ru"] { std.test.assert_eq(no, finds(Station { name: "One", url: "" }, no), false) }
+}
+
+test "a country is found by its code, or by the start of a word in its name" {
+    for (word, want) in [
+        ("us", ["US"]), ("in", ["IN"]), ("uk", ["GB"]), ("usa", ["US"]), ("russ", ["RU"]), ("turkiye", ["TR"]), ("zeal", ["NZ"]), ("kinshasa", ["CD"]), ("bissau", ["GW"]),
+        ("king", ["GB"]), ("rus", ["RU"]), ("q", ["QA"]),
+        // Not known here, but a playlist may have it.
+        ("xk", ["XK"]),
+    ] { std.test.assert_eq(word, countries_like(word), want.to_vec()) }
+    for word in ["", "ussia", "drum", "rock"] { std.test.assert_eq(word, countries_like(word).len(), 0) }
+    assert countries_like("united").contains("US") && countries_like("united").contains("GB")
 }
 
 test "sources name themselves, and tell where stations came from" {

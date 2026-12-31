@@ -20,6 +20,9 @@ pub struct Station {
     pub country: str = ""
 }
 
+/// What the column with sources says.
+pub fn Station.source_name(s: Station) -> str { if s.source.is_empty() { "Yours" } else { s.source.clone() } }
+
 /// Such as "24-bit / 44.1 kHz".
 pub fn Quality.label(q: Quality) -> str { "${q.bits}-bit / ${khz(q.rate)}" }
 

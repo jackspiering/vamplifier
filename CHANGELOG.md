@@ -1,5 +1,12 @@
 # What changed
 
+## 0.17.0
+
+- Sort the stations: click the title of a column, such as Quality or Country. Another click turns the order around, and a third one brings back the normal order. With the keyboard, press `s` for the next column and `Shift-S` to turn it around
+- Search finds countries: `/ru` and `/russia` now find the stations from Russia, and so does `vamp list russia`
+- Search in one column, with a letter in front: `c:ru` for the country, `g:rock` for the genre, `q:24` for the quality and `s:paradise` for the name of the station. You can combine them, as in `c:ru q:24`
+- When you click on another tab during a search, you no longer go on typing there
+
 ## 0.16.0
 
 - 16 more stations play, such as the three from ISEKOI and Radio Prahova. They need a kind of encryption that Vamplifier didn't support before, called P-384
