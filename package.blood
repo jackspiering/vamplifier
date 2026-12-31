@@ -1,10 +1,10 @@
 /// A hi-fi internet radio player for macOS and Linux.
 Package {
     name: "vamplifier"
-    version: "0.15.2"
+    version: "0.15.3"
     src: "src"
     entry: "vamplifier.main"
-    toolchain: "0.0.27"
+    toolchain: "0.0.28"
     ffi: Ffi {
         symbols: ["AudioQueue*", "AudioObject*", "CFRelease", "CFString*", "clock", "dispatch_*", "memcpy", "vamplifier_*"]
         macos: Link { frameworks: ["AudioToolbox", "CoreAudio", "CoreFoundation"] }
