@@ -36,6 +36,8 @@ cp LICENSE README.md "$pack/"
 # The program contains parts of Blood and its libraries.
 mkdir "$pack/licences/blood"
 cp "$blood/LICENSE" "$blood/THIRD-PARTY-NOTICES.md" "$blood/UNICODE-LICENSE.txt" "$pack/licences/blood/"
+# Blood's notices don't mention this one. Goes away together with `tls.awslc`.
+cp -R release/licences/aws-lc "$pack/licences/"
 
 export COPYFILE_DISABLE=1 # no macOS extras in the archive
 tar -czf "$out/vamplifier-$platform.tar.gz" -C "$work" vamplifier
