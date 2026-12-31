@@ -824,6 +824,18 @@ test "genres and countries show when the playlist has them, and nothing does whe
     assert names(s) == ["Crypt FM"]
 }
 
+test "a favourite may be on the local network once you add it yourself" {
+    let far = quiet("My cellar", 16, 48000)
+    let s = Screen.new(Settings {}, [vamplifier.radio.bitdial()], [], from_bitdial(three()), [far.clone()])
+    let _ = s.show(.Favourites)
+    assert !s.stations()[0].own
+    // The playlist of someone else can still bring it along.
+    s.set_own([far.clone()])
+    assert !s.stations()[0].own
+    s.set_own([vamplifier.radio.Station { own: true, ..far.clone() }])
+    assert press(mut s, terminal.KEY_ENTER)[0] == .Play(vamplifier.radio.Station { own: true, ..far })
+}
+
 test "a favourite from before the playlist had genres and countries gets them too" {
     let gone = vamplifier.radio.Station { genre: "Swing", country: "NL", ..quiet("Gone FM", 16, 48000) }
     let s = Screen.new(Settings {}, [vamplifier.radio.bitdial()], [three()[1].clone()], from_bitdial(abroad()), [three()[0].clone(), gone.clone()])

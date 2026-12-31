@@ -16,6 +16,11 @@ test "the log hides passwords and what follows a question mark" {
     assert hide_secrets("can't open https://me:secret@example.org/a?token=1 now") == "can't open https://...@example.org/a?... now"
     assert hide_secrets("https://example.org:8000/a") == "https://example.org:8000/a"
     assert hide_secrets("https://example.org/user@home") == "https://example.org/user@home"
+    assert hide_secrets("https://example.org/a?mail=me@example.net") == "https://example.org/a?..."
+    // As Blood repeats an address that it can't read.
+    for login in ["me:se/cret", "me:se?cret", "me:se#cret", "me:12/3"] {
+        std.test.assert_eq(login, hide_secrets("[bad url: https://$login@example.org/a ]"), "[bad url: https://...@example.org/a ]")
+    }
     assert hide_secrets("nothing here?") == "nothing here?"
 }
 

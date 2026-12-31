@@ -89,9 +89,8 @@ pub fn hide_secrets(text: str) -> str {
             out.push(w.clone())
             continue
         }
-        let host = rest.split("/")[0].clone()
-        let parts = host.split("@")
-        if parts.len() > 1 { rest = "...@${rest[host.len() - parts[parts.len() - 1].len()..]}" }
+        let bare = vamplifier.radio.without_login(rest)
+        if bare.len() < rest.len() { rest = "...@$bare" }
         let ends = rest.split("?")
         out.push("$scheme://${ends[0]}${if ends.len() > 1 { "?..." } else { "" }}")
     }
