@@ -1,0 +1,67 @@
+# Every day: can the newest Blood do P-384 by itself? Then Vamplifier can go back to
+# Blood's own TLS. Opens an issue if so, and removing this workflow is part of going
+# back. See "Encryption" in docs/design.md.
+name: Daily
+
+on:
+  schedule:
+    - cron: "47 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  try:
+    name: Try the newest Blood's own encryption
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      blood: ${{ steps.try.outputs.blood }}
+      answer: ${{ steps.try.outputs.answer }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: try
+        # Also when we use that version already, because nobody may have looked at this.
+        run: |
+          blood=$(gh release view --repo anomalyco/blood --json tagName --jq .tagName | sed 's/^v//')
+          answer=$(test/own-encryption.sh "$blood")
+          echo "Blood $blood: $answer" | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "blood=$blood"; echo "answer=$answer"; } >> "$GITHUB_OUTPUT"
+
+  tell:
+    name: Open an issue
+    needs: try
+    if: needs.try.outputs.answer != 'no'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      BLOOD: ${{ needs.try.outputs.blood }}
+      ANSWER: ${{ needs.try.outputs.answer }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      GUIDE: ${{ github.server_url }}/${{ github.repository }}/blob/main/docs/design.md#encryption
+    steps:
+      - run: |
+          case $ANSWER in
+            yes)
+              title="Blood can do P-384 by itself now"
+              text="Blood $BLOOD plays from a server that only takes P-384, without AWS-LC. So Vamplifier can [go back to Blood's own TLS]($GUIDE)." ;;
+            ask)
+              title="Blood may let programs ask for P-384 now"
+              text="Blood $BLOOD doesn't offer P-384 by itself, but something changed that may let Vamplifier ask for it. If it does, Vamplifier can [go back to Blood's own TLS]($GUIDE)." ;;
+            broken)
+              title="Couldn't try the encryption of Blood $BLOOD"
+              text="Vamplifier doesn't build or work with that version's own TLS. Maybe Blood replaced it with [what Vamplifier is waiting for]($GUIDE)." ;;
+            *) echo "What is \"$ANSWER\"?"; exit 1 ;;
+          esac
+          # Once is enough, also when someone closed it.
+          known=$(gh issue list --state all --limit 200 --json title --jq "map(select(.title == \"$title\")) | length")
+          if [ "$known" -eq 0 ]; then gh issue create --title "$title" --body "$text See [the run]($RUN)."; fi

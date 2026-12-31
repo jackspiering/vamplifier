@@ -177,12 +177,13 @@ Checked on 29 December 2026, with Blood 0.0.26:
 - **What Blood still lacks:** in 0.0.28 its own TLS knows P-384 already, but `tls.Tls.open_client` has no way to ask for it. [#245](https://github.com/anomalyco/blood/issues/245) is about that.
 - **What stays impossible:** servers without TLS 1.3, see [#177](https://github.com/anomalyco/blood/issues/177). `tls.awslc` doesn't do those either.
 
-Look at this with every new Blood. To go back:
+Every day, the Daily workflow builds Vamplifier with the newest Blood's own TLS and tries a server that only takes P-384. It opens an issue as soon as that works. Blood leaves P-384 out on purpose unless a program asks for it, so the workflow also opens one when Blood seems to allow asking, or when it can't try that version. To go back:
 
 1. Provide `tls.Unaudited`, or what Blood has by then, instead of `tls.awslc.Sys` and `tls.awslc.Live` in `src/main.blood`.
 2. Build it, and run `test/encryption.sh` on it. If that passes, Blood can do it.
 3. Remove `tls.awslc` from `package.blood`, `release/licences/aws-lc` and its line in `release/build.sh`.
-4. Change the warnings in the README and in `release/notes.sh`, and this section.
+4. Remove `.github/workflows/daily.yml` and `test/own-encryption.sh`.
+5. Change the warnings in the README and in `release/notes.sh`, and this section.
 
 ## Releases
 
