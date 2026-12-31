@@ -29,6 +29,8 @@ pub struct Queue {
     pub pieces: std.sync.Channel<Piece>
     /// Microseconds of sound waiting to be played.
     pub waiting: std.sync.Atomic<u64>
+    /// Blocks of sound that wait. Each takes memory, however short it is.
+    pub blocks: std.sync.Atomic<u64>
     /// Titles and the like waiting to be told.
     pub notes: std.sync.Atomic<u64>
     /// Bytes that arrived, and the bytes of sound that came out of them.
@@ -42,7 +44,7 @@ pub struct Queue {
 
 pub fn Queue.new() -> Queue {
     Queue {
-        pieces: std.sync.Channel.new<Piece>(0), waiting: std.sync.Atomic.new(0), notes: std.sync.Atomic.new(0), received: std.sync.Atomic.new(0),
+        pieces: std.sync.Channel.new<Piece>(0), waiting: std.sync.Atomic.new(0), blocks: std.sync.Atomic.new(0), notes: std.sync.Atomic.new(0), received: std.sync.Atomic.new(0),
         decoded: std.sync.Atomic.new(0), damaged: std.sync.Atomic.new(0), tries: std.sync.Atomic.new(0),
     }
 }
@@ -60,12 +62,16 @@ pub const LOCKED: str = "this station needs a kind of encryption that Vamplifier
 
 /// Stop reading ahead with this much sound waiting. Stations then wait for us.
 priv const FULL_US: u64 = 20_000_000
+/// More blocks than this in 20 seconds isn't music.
+priv const FULL_BLOCKS: u64 = 50_000
 /// More titles than this can't belong to the sound that waits.
 priv const FULL_NOTES: u64 = 1000
 /// A station that sends something, but no sound, gets this long.
 priv const SILENCE_NS: u64 = 60_000_000_000
 /// Telephones use 8 kHz, and nobody sends music below that. At 1 Hz, a block lasts for hours.
 priv const LOWEST_RATE: u32 = 8000
+/// Nothing plays faster than this. Above 1 MHz, a sample would last 0 microseconds.
+priv const HIGHEST_RATE: u32 = 768_000
 /// Without a single success, give up after this many tries.
 priv const TRIES: u32 = 4
 priv const LONGEST_PAUSE_S: u64 = 30
@@ -85,10 +91,15 @@ priv fn plainly(e: http.ClientError) -> Failure {
         .Request { kind, .. } => match kind {
             .Tls { kind: tls, detail } => if detail.contains("code: 40") || detail.contains("code: 70") {
                 Failure { why: LOCKED, lasting: true }
-            } else if tls is .Expired {
-                Failure { why: "the station's security certificate has expired" }
             } else {
-                Failure { why: "no secure connection: $detail" }
+                Failure { why: match tls {
+                    // Blood says "expired" for both.
+                    .Expired => if detail.contains("NotYetValid") { "the station's security certificate isn't valid yet. Is the clock of this computer right?" } else { "the station's security certificate has expired" },
+                    .HostnameMismatch => "the station's security certificate belongs to another address",
+                    .UnknownCa => "this computer doesn't trust the station's security certificate",
+                    .BadCert => "the station's security certificate is wrong",
+                    _ => "no secure connection: $detail",
+                } }
             },
             .PrivateAddress { addr, .. } => if addr == "0.0.0.0" || addr == "::" {
                 Failure { why: "your network blocks this station's address", lasting: true }
@@ -134,6 +145,8 @@ priv fn open_one(req: http.ClientRequest, mut local: bool) -> http.HttpStream fr
 /// network, but a server on the internet can't send us there.
 pub fn open_station(station: Station) -> http.HttpStream from {}
     needs { http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup } fails { Failure } {
+    // Blood refuses these too, but only says that the address is wrong.
+    if has_login(station.url) { fail Failure { why: "Vamplifier can't use addresses with a user name or password in them", lasting: true } }
     let local = station.own
     let limits = http.ClientTimeout { connect_ms: 10_000, headers_ms: 15_000, total_ms: 0, idle_ms: 10_000 }
     let target = station.url.clone()
@@ -241,6 +254,9 @@ priv fn listen(mut stream: http.HttpStream, link: Link, q: Queue, mut played: bo
                     if f.sample_rate < LOWEST_RATE {
                         fail Failure { why: "this station sends sound at ${f.sample_rate} Hz. That is too low to play.", lasting: true }
                     }
+                    if f.sample_rate > HIGHEST_RATE {
+                        fail Failure { why: "this station sends sound at ${f.sample_rate} Hz. That is too high to play.", lasting: true }
+                    }
                     decoder = .Some(made)
                     format = .Some(f)
                     let now = Link { in_ogg: unpacker.is_ogg(), ..link.clone() }
@@ -263,6 +279,8 @@ priv fn listen(mut stream: http.HttpStream, link: Link, q: Queue, mut played: bo
                     bad = 0
                     let .Some(f) = format else { continue }
                     let us = duration_us(frame.pcm_le.len(), f)
+                    if q.blocks.load(.Acquire) >= FULL_BLOCKS { fail Failure { why: "the station sends its sound in crumbs", lasting: true } }
+                    let _ = q.blocks.fetch_add(1, .AcqRel)
                     let _ = q.waiting.fetch_add(us, .AcqRel)
                     let _ = q.decoded.fetch_add(frame.pcm_le.len(), .Relaxed)
                     played = true

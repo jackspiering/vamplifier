@@ -70,7 +70,7 @@ priv fn look_inside(mut stream: http.HttpStream, url: str) -> Vec<Station>
         if head.starts_with("#EXTM3U") || (is_playlist(url) && is_link(head)) {
             let found = parse_m3u(read_text(mut stream, start, LARGEST_PLAYLIST)?)
             if found.is_empty() { fail Failure { why: "there are no stations in the playlist" } }
-            for s in mut found { s.own = true }
+            for s in mut found { s.own = is_at_home(url) }
             return found
         }
         sound.clear()
@@ -101,11 +101,62 @@ pub fn address_host(url: str) -> str { address_name(url).split("/")[0].split(":"
 
 /// "radio.example.org/rock" for "https://radio.example.org:8000/rock?x=1".
 pub fn address_name(url: str) -> str {
-    let rest = if cut(url, "://") is .Some((_, r)) { r.clone() } else { url.clone() }
-    let bare = if cut(rest, "?") is .Some((b, _)) { b.clone() } else { rest }
+    // The name goes to the screen, the history and the log, so "user:password@" can't be in it.
+    let bare = without_login(after_scheme(url)).split("?")[0].split("#")[0].clone()
     let .Some((host, path)) = cut(bare, "/") else { return bare }
     let name = if cut(host, ":") is .Some((h, _)) { h.clone() } else { host }
     if path.is_empty() { name } else { "$name/$path" }
+}
+
+priv fn after_scheme(url: str) -> str { if cut(url, "://") is .Some((_, r)) { r.clone() } else { url.clone() } }
+
+/// The part of an address that says which server it is, without the "https://" in front.
+priv fn server_of(rest: str) -> str { rest.split("/")[0].split("?")[0].split("#")[0].clone() }
+
+/// The server that we would connect to, as Blood reads the address. "" when it can't.
+priv fn real_host(url: str) -> str {
+    let u = http.parse_url(url) catch { http.BadUrl { .. } => return "" }
+    u.host.lower()
+}
+
+/// Whether there is a user name in an address, as in "https://me:secret@example.org/a".
+/// Also when the password has a "/", "?" or "#" in it, which makes the address invalid.
+pub fn has_login(url: str) -> bool {
+    let rest = after_scheme(url)
+    let server = server_of(rest)
+    server.contains("@") || (rest.contains("@") && real_host("http://$server").is_empty())
+}
+
+/// Takes the user name and password off an address without the "https://" in front. What
+/// may be one goes too: with a "/" in the password, "me:12/3@example.org" looks like the
+/// server "me". So a server needs a dot in its name to keep an "@" that comes later.
+pub fn without_login(rest: str) -> str {
+    let out = rest.clone()
+    while out.contains("@") {
+        let server = server_of(out)
+        let host = real_host("http://$server")
+        if host.contains(".") || host.starts_with("[") || host == "localhost" { break }
+        let part = if server.contains("@") { server } else { out.clone() }
+        let pieces = part.split("@")
+        out = out[part.len() - pieces[pieces.len() - 1].len()..].clone()
+    }
+    out
+}
+
+/// Whether an address can only be on the local network, such as "http://192.168.1.5/a"
+/// or "http://nas.local/a". Looks at the text only, because an attacker decides what a
+/// name on the internet leads to. Blood reads it, because the connection goes where Blood
+/// says: "http://example.org#.local/a" is on the internet.
+pub fn is_at_home(url: str) -> bool {
+    let host = real_host(url)
+    if host.is_empty() { return false }
+    if host.starts_with("[") { return host.starts_with("[fd") || host.starts_with("[fe80") }
+    let parts = host.split(".")
+    if parts.len() == 1 || host.ends_with(".local") || host.ends_with(".lan") || host.ends_with(".home.arpa") { return true }
+    let n: Vec<u64> = []
+    for p in parts { if (try std.num.parse_u64(p)).ok() is .Some(x) { n.push(x) } }
+    if parts.len() != 4 || n.len() != 4 { return false }
+    n[0] == 10 || n[0] == 127 || (n[0] == 192 && n[1] == 168) || (n[0] == 172 && n[1] >= 16 && n[1] <= 31)
 }
 
 /// Whether the name holds every word of `search`.
@@ -155,8 +206,8 @@ pub fn stations_of(source: Source, text: str) -> Vec<Station> {
     let out = parse_m3u(text)
     for s in mut out {
         s.source = source.name.clone()
-        // The user chose this source, so it may be on the local network.
-        s.own = source.url != BITDIAL
+        // Only a playlist from the local network may name stations there.
+        s.own = is_at_home(source.url)
     }
     out
 }

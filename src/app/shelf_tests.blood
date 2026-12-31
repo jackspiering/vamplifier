@@ -235,3 +235,15 @@ test "a full history of the longest texts still fits" {
         assert list[LONGEST_HISTORY - 1].station.len() <= vamplifier.radio.LONGEST_TEXT
     }
 }
+
+test "adding a station yourself lets it be on the local network" {
+    provide { std.sys.MemFs } {
+        let s = shelf("/home")
+        let far = vamplifier.radio.Station { name: "One", url: "http://192.168.1.5/one" }
+        assert !s.add_stations([far.clone()])?[0].own
+        assert !s.add_stations([far.clone()])?[0].own
+        far.own = true
+        let list = s.add_stations([far.clone()])?
+        assert list.len() == 1 && list[0].own && s.own_stations()? == list
+    }
+}

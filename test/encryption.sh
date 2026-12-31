@@ -40,7 +40,7 @@ try() {
   pids="$pids $player"
   # An emulated processor needs a while.
   n=0
-  until grep -qE 'encryption|secure connection' "$dir/says" || [ $n -ge 150 ]; do
+  until grep -qE 'encryption|secure connection|certificate' "$dir/says" || [ $n -ge 150 ]; do
     sleep 0.2
     n=$((n + 1))
   done
@@ -51,6 +51,6 @@ try() {
     failed=1
   fi
 }
-try "only P-384" "no secure connection: Error.Cert" -tls1_3 -groups P-384
+try "only P-384" "doesn't trust the station's security certificate" -tls1_3 -groups P-384
 try "only TLS 1.2" "needs a kind of encryption that Vamplifier doesn't support yet" -tls1_2
 exit $failed

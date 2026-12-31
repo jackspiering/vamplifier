@@ -88,6 +88,7 @@ priv fn Unpacker.split(mut u: Unpacker, chunk: [u8], mut out: Vec<Item>) fails {
     }
     u.packets.clear()
     u.ogg.feed(chunk, mut u.packets)
+    if u.ogg.is_hopeless() { fail NotFlac { what: "damaged Ogg pages" } }
     for p in u.packets {
         let d = p.data.view_of()
         if p.first {

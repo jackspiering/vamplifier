@@ -5,6 +5,8 @@ namespace vamplifier.radio
 /// The largest that FLAC has are pictures, of up to 16 MB. More than this is a packet
 /// that never ends.
 priv const LARGEST_PACKET: u64 = 17 * 1024 * 1024
+/// Checksum work on bad pages that is always fine, in bytes.
+priv const MOST_WASTED: u64 = 1024 * 1024
 
 pub struct OggPacket {
     pub data: Vec<u8>
@@ -20,6 +22,8 @@ pub struct OggDemuxer {
     pub pages: u64 = 0
     pub bad_pages: u64 = 0
     pub skipped: u64 = 0
+    priv received: u64 = 0
+    priv wasted: u64 = 0
 }
 
 priv fn ogg_crc_table() -> Vec<u32> {
@@ -52,9 +56,13 @@ priv fn le32(d: [u8], at: u64) -> u32 {
     d[at].to_u32() | (d[at + 1].to_u32() << 8) | (d[at + 2].to_u32() << 16) | (d[at + 3].to_u32() << 24)
 }
 
+/// Whether the stream costs far more work than an honest one with a few damaged pages.
+pub fn OggDemuxer.is_hopeless(d: OggDemuxer) -> bool { d.wasted > d.received * 4 + MOST_WASTED }
+
 /// Adds received bytes and appends every packet that is now complete to `out`.
 pub fn OggDemuxer.feed(mut d: OggDemuxer, chunk: [u8], mut out: Vec<OggPacket>) {
     d.rx.push_bytes(chunk)
+    d.received += chunk.len()
     let at: u64 = 0
     while true {
         let have = d.rx.len()
@@ -77,6 +85,7 @@ pub fn OggDemuxer.feed(mut d: OggDemuxer, chunk: [u8], mut out: Vec<OggPacket>) 
         }
         if !good {
             d.bad_pages += 1
+            d.wasted += size
             d.in_packet = false
             d.partial.clear()
             at += 4

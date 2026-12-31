@@ -16,6 +16,11 @@ test "the log hides passwords and what follows a question mark" {
     assert hide_secrets("can't open https://me:secret@example.org/a?token=1 now") == "can't open https://...@example.org/a?... now"
     assert hide_secrets("https://example.org:8000/a") == "https://example.org:8000/a"
     assert hide_secrets("https://example.org/user@home") == "https://example.org/user@home"
+    assert hide_secrets("https://example.org/a?mail=me@example.net") == "https://example.org/a?..."
+    // As Blood repeats an address that it can't read.
+    for login in ["me:se/cret", "me:se?cret", "me:se#cret", "me:12/3"] {
+        std.test.assert_eq(login, hide_secrets("[bad url: https://$login@example.org/a ]"), "[bad url: https://...@example.org/a ]")
+    }
     assert hide_secrets("nothing here?") == "nothing here?"
 }
 
@@ -63,4 +68,23 @@ test "the system's name" {
     assert read_system("NAME=\"X\"\nPRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\n", false) == "Debian GNU/Linux 13 (trixie)"
     assert read_system("<key>ProductVersion</key>\n\t<string>27.2.1</string>", true) == "macOS 27.2.1"
     assert read_system("", true).is_empty()
+}
+
+test "nobody else can look into the folders" {
+    provide { std.sys.Host } {
+        let root = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/vamplifier-test-${std.sys.Clock.now()}"
+        let l = Log { dir: "$root/log" }
+        // As version 0.17.0 left it.
+        std.sys.Fs.make_dir_all(root)?
+        std.sys.Fs.create_dir_mode(l.dir, 0o755)?
+        let _ = l.write(info("start", "one"))
+        let _ = l.write(info("start", "two"))
+        let shelf = Shelf { settings_dir: "$root/settings", data_dir: "$root/data", cache_dir: "$root/cache" }
+        let saved = try shelf.save_settings(Settings {})
+        let modes: Vec<u16> = []
+        for d in [l.dir.clone(), shelf.settings_dir, shelf.data_dir] { modes.push(std.sys.Fs.stat(d)?.mode & 0o777) }
+        let lines = l.tail(9).len()
+        std.sys.Fs.remove_tree(root)?
+        assert saved.is_ok() && modes == [0o700, 0o700, 0o700] && lines == 2
+    }
 }

@@ -13,13 +13,14 @@ The first check needs the version that you have now.
    ```
 
 2. Choose BitDial, press <kbd>Enter</kbd> to turn it off, and quit with <kbd>q</kbd>.
-3. Get the pre-release with the command on the page of its [release run](https://github.com/jackspiering/vamplifier/actions/workflows/release.yml). It ends up in `/tmp/vamplifier`, and leaves the version that you have alone.
-4. Quit it, and type this, so that `vamp` is the new one in this window:
+3. Get the pre-release with the command on the page of its [release run](https://github.com/jackspiering/vamplifier/actions/workflows/release.yml). It ends up in a temporary folder, and leaves the version that you have alone.
+4. Quit it, and type this in the same window:
 
    ```sh
-   alias vamp=/tmp/vamplifier/vamp
-   vamp version
+   echo "alias vamp=$dir/vamplifier/vamp"
    ```
+
+   It shows a line that starts with `alias`. Type that line too, so that `vamp` is the new one in this window, and keep it for later. `vamp version` shows whether it worked.
 
 The pre-release uses your own favourites and settings. If you go back to 0.13 afterwards, you only see BitDial there. Your playlists are still in `sources.json`, and come back with the next version.
 

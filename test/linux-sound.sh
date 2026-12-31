@@ -35,5 +35,7 @@ sleep 1
 timeout -s INT $((seconds + 3)) "$vamp" play "http://127.0.0.1:$port/" > "$dir/vamp.log" 2>&1 || true
 sleep 1
 echo "== $bits-bit / $rate Hz: $(grep Playing "$dir/vamp.log" || cat "$dir/vamp.log")"
-! grep -E 'Clotting|Flatlined|slow' "$dir/vamp.log" | tail -n +2
 python3 -I "$here/compare.py" "$dir/sent.raw" "$dir/heard.raw" "$rate" "$bits"
+# "Clotting" is normal twice: before the sound begins, and when the station stops.
+hiccups=$(grep -cE 'Clotting|Flatlined|slow' "$dir/vamp.log" || true)
+[ "$hiccups" -le 2 ] || { echo "the sound stopped on the way:"; cat "$dir/vamp.log"; exit 1; }

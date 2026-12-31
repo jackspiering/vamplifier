@@ -5,6 +5,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Time for others to find out when a new version was tampered with.
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]

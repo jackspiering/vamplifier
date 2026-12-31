@@ -183,3 +183,11 @@ test "false frames between real ones don't pile up" {
     }
     std.test.assert_eq("$most bytes wait", most <= u.plain.longest + LARGEST_PILE + chunk.len(), true)
 }
+
+test "pages that aren't pages come to an end" {
+    let u = Unpacker.new()
+    let items: Vec<Item> = []
+    let junk: Vec<u8> = []
+    for _ in 0..5000u32 { junk.push_bytes(b"OggS") }
+    assert (try u.feed(junk, mut items)).is_err()
+}

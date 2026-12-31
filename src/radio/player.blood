@@ -99,6 +99,8 @@ priv const SECOND: u64 = 1_000_000_000
 priv const SPEED_OVER: u64 = 5
 /// Titles to pass on per second.
 priv const MOST_TITLES: u64 = 5
+/// Changes of format to pass on per second.
+priv const MOST_FORMATS: u64 = 5
 
 priv enum End {
     Switch(Station)
@@ -257,6 +259,10 @@ priv struct Deck {
     /// Titles told since `stats_at` moved, and whether `track` still has to be.
     told: u64 = 0
     untold: bool = false
+    link: Option<Link> = .None
+    /// The same for formats.
+    formats: u64 = 0
+    untold_format: bool = false
     /// The last few seconds.
     arrivals: std.VecDeque<Arrival> = std.VecDeque.new<Arrival>()
 }
@@ -272,6 +278,8 @@ priv fn count(mut d: Deck, q: Queue) needs { Listener, std.sys.Clock } {
     d.stats_at = now + SECOND
     d.told = 0
     if d.untold { tell_track(mut d) }
+    d.formats = 0
+    if d.untold_format { tell_format(mut d) }
     let bytes = q.received.load(.Relaxed)
     let sound = q.decoded.load(.Relaxed)
     d.arrivals.push_back(Arrival { at: now, bytes, sound })
@@ -297,6 +305,14 @@ priv fn tell_track(mut d: Deck) needs { Listener } {
     if d.untold { return }
     d.told += 1
     Listener.tell(.Track(d.track.clone()))
+}
+
+/// Passes on the format, with the same kind of limit as `tell_track`.
+priv fn tell_format(mut d: Deck) needs { Listener } {
+    d.untold_format = d.formats >= MOST_FORMATS
+    if d.untold_format { return }
+    d.formats += 1
+    if d.format is .Some(f) { Listener.tell(.Format(f)) }
 }
 
 priv fn Deck.enter(mut d: Deck, move state: State) needs { Listener } {
@@ -343,7 +359,11 @@ priv fn Deck.run(mut d: Deck, mut p: Player, q: Queue, commands: std.sync.Channe
                 d.track = t
                 tell_track(mut d)
             }
-            .Link(l) => Listener.tell(.Link(l)),
+            .Link(l) => {
+                if d.link is .Some(old) && old == l { continue }
+                d.link = .Some(l.clone())
+                Listener.tell(.Link(l))
+            }
             .Format(f) => {
                 if d.format is .Some(old) && old == f { continue }
                 if d.open {
@@ -352,9 +372,10 @@ priv fn Deck.run(mut d: Deck, mut p: Player, q: Queue, commands: std.sync.Channe
                     d.open = false
                 }
                 d.format = .Some(f)
-                Listener.tell(.Format(f))
+                tell_format(mut d)
             }
             .Pcm(pcm) => {
+                let _ = q.blocks.fetch_sub(1, .AcqRel)
                 let .Some(f) = d.format else { continue }
                 let _ = q.waiting.fetch_sub(duration_us(pcm.len(), f), .AcqRel)
                 if d.sound(mut p, f, pcm, q, commands) is .Some(end) { return end }

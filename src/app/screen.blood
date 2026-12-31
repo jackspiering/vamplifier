@@ -245,7 +245,12 @@ priv fn Screen.updated(s: Screen, x: vamplifier.radio.Station) -> vamplifier.rad
 
 /// Puts the stations of the current tab together: your own first, then those of your sources.
 pub fn Screen.stations(s: Screen) -> Vec<vamplifier.radio.Station> {
-    if s.tab is .Favourites { return s.favourites.map { x => s.updated(x) } }
+    if s.tab is .Favourites {
+        let list = s.favourites.map { x => s.updated(x) }
+        // One that came from a playlist may be on the local network once you add it yourself.
+        for x in mut list { if s.own.any({ o => o.own && o.url == x.url }) { x.own = true } }
+        return list
+    }
     let out = s.own.map { x => s.updated(x) }
     vamplifier.radio.add_new(mut out, s.listed)
     out
