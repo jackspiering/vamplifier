@@ -70,7 +70,7 @@ priv fn look_inside(mut stream: http.HttpStream, url: str) -> Vec<Station>
         if head.starts_with("#EXTM3U") || (is_playlist(url) && is_link(head)) {
             let found = parse_m3u(read_text(mut stream, start, LARGEST_PLAYLIST)?)
             if found.is_empty() { fail Failure { why: "there are no stations in the playlist" } }
-            for s in mut found { s.own = true }
+            for s in mut found { s.own = is_at_home(url) }
             return found
         }
         sound.clear()
@@ -103,9 +103,33 @@ pub fn address_host(url: str) -> str { address_name(url).split("/")[0].split(":"
 pub fn address_name(url: str) -> str {
     let rest = if cut(url, "://") is .Some((_, r)) { r.clone() } else { url.clone() }
     let bare = if cut(rest, "?") is .Some((b, _)) { b.clone() } else { rest }
+    // The name goes to the screen, the history and the log, so "user:password@" can't be in it.
+    let server = bare.split("/")[0].clone()
+    let parts = server.split("@")
+    if parts.len() > 1 { bare = bare[server.len() - parts[parts.len() - 1].len()..].clone() }
     let .Some((host, path)) = cut(bare, "/") else { return bare }
     let name = if cut(host, ":") is .Some((h, _)) { h.clone() } else { host }
     if path.is_empty() { name } else { "$name/$path" }
+}
+
+/// Whether there is a user name in an address, as in "https://me:secret@example.org/a".
+pub fn has_login(url: str) -> bool {
+    let rest = if cut(url, "://") is .Some((_, r)) { r.clone() } else { url.clone() }
+    rest.split("/")[0].split("?")[0].contains("@")
+}
+
+/// Whether an address can only be on the local network, such as "http://192.168.1.5/a"
+/// or "http://nas.local/a". Looks at the text only, because an attacker decides what a
+/// name on the internet leads to.
+pub fn is_at_home(url: str) -> bool {
+    let host = address_host(url).lower()
+    if host.starts_with("[") { return host.starts_with("[fd") || host.starts_with("[fe80") }
+    let parts = host.split(".")
+    if parts.len() == 1 || host.ends_with(".local") || host.ends_with(".lan") || host.ends_with(".home.arpa") { return true }
+    let n: Vec<u64> = []
+    for p in parts { if (try std.num.parse_u64(p)).ok() is .Some(x) { n.push(x) } }
+    if parts.len() != 4 || n.len() != 4 { return false }
+    n[0] == 10 || n[0] == 127 || (n[0] == 192 && n[1] == 168) || (n[0] == 172 && n[1] >= 16 && n[1] <= 31)
 }
 
 /// Whether the name holds every word of `search`.
@@ -155,8 +179,8 @@ pub fn stations_of(source: Source, text: str) -> Vec<Station> {
     let out = parse_m3u(text)
     for s in mut out {
         s.source = source.name.clone()
-        // The user chose this source, so it may be on the local network.
-        s.own = source.url != BITDIAL
+        // Only a playlist from the local network may name stations there.
+        s.own = is_at_home(source.url)
     }
     out
 }

@@ -1,5 +1,16 @@
 # What changed
 
+## 0.17.1
+
+This version only fixes problems. A broken or hostile station or playlist could cause most of them, so please update.
+
+- A station can no longer fill the memory of your computer with very short pieces of sound
+- A station can no longer keep your processor busy with damaged data, or push everything else out of the log
+- A user name or password in an address no longer ends up in the log. Vamplifier can't play such an address, and now says so
+- A playlist from the internet can no longer send Vamplifier to a device in your own network. A playlist from a device in your network still can. If yours has a name like one on the internet, such as `music.example.org`, add its stations one by one
+- Other people who use the same computer can no longer read your log, history and stations
+- Clearer messages about security certificates, such as one that isn't valid yet because the clock of your computer is wrong
+
 ## 0.17.0
 
 - Sort the stations: click the title of a column, such as Quality or Country. Another click turns the order around, and a third one brings back the normal order. With the keyboard, press `s` for the next column and `Shift-S` to turn it around

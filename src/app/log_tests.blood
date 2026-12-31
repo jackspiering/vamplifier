@@ -64,3 +64,22 @@ test "the system's name" {
     assert read_system("<key>ProductVersion</key>\n\t<string>27.2.1</string>", true) == "macOS 27.2.1"
     assert read_system("", true).is_empty()
 }
+
+test "nobody else can look into the folders" {
+    provide { std.sys.Host } {
+        let root = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/vamplifier-test-${std.sys.Clock.now()}"
+        let l = Log { dir: "$root/log" }
+        // As version 0.17.0 left it.
+        std.sys.Fs.make_dir_all(root)?
+        std.sys.Fs.create_dir_mode(l.dir, 0o755)?
+        let _ = l.write(info("start", "one"))
+        let _ = l.write(info("start", "two"))
+        let shelf = Shelf { settings_dir: "$root/settings", data_dir: "$root/data", cache_dir: "$root/cache" }
+        let saved = try shelf.save_settings(Settings {})
+        let modes: Vec<u16> = []
+        for d in [l.dir.clone(), shelf.settings_dir, shelf.data_dir] { modes.push(std.sys.Fs.stat(d)?.mode & 0o777) }
+        let lines = l.tail(9).len()
+        std.sys.Fs.remove_tree(root)?
+        assert saved.is_ok() && modes == [0o700, 0o700, 0o700] && lines == 2
+    }
+}

@@ -77,13 +77,15 @@ jobs:
           On a Mac:
 
           \`\`\`sh
-          curl -fL https://github.com/$GH_REPO/releases/download/v$VERSION/vamplifier-macos-arm64.tar.gz | tar -xz -C /tmp && /tmp/vamplifier/vamp
+          dir=\$(mktemp -d)
+          curl -fL https://github.com/$GH_REPO/releases/download/v$VERSION/vamplifier-macos-arm64.tar.gz | tar -xz -C "\$dir" && "\$dir/vamplifier/vamp"
           \`\`\`
 
           On Linux:
 
           \`\`\`sh
-          curl -fL https://github.com/$GH_REPO/releases/download/v$VERSION/vamplifier-linux-\$(uname -m).tar.gz | tar -xz -C /tmp && /tmp/vamplifier/vamp
+          dir=\$(mktemp -d)
+          curl -fL https://github.com/$GH_REPO/releases/download/v$VERSION/vamplifier-linux-\$(uname -m).tar.gz | tar -xz -C "\$dir" && "\$dir/vamplifier/vamp"
           \`\`\`
 
           Then press **Review deployments** on this page. **Approve** makes it the latest version, and gives it to Homebrew. **Reject** leaves it as a pre-release that nobody gets by themselves.

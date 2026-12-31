@@ -173,3 +173,26 @@ test "a line with very many genres is read quickly" {
     let got = parse_m3u("#EXTINF:-1 genre=\"${std.text.from_utf8_lossy(many)}\",One\nhttp://a.example/\n")
     assert got[0].genre.starts_with("0, 1, 2") && got[0].genre.len() <= 2 * LONGEST_TEXT
 }
+
+test "the name of an address never has a password in it" {
+    assert address_name("https://me:secret@example.org") == "example.org"
+    assert address_name("https://me:secret@example.org/a") == "example.org/a"
+    assert address_name("https://token@example.org:8000/a?x=1") == "example.org/a"
+    assert address_name("https://example.org/user@home") == "example.org/user@home"
+    assert address_host("https://token@example.org/a") == "example.org"
+}
+
+test "only a playlist at home may name stations at home" {
+    let list = "#EXTINF:-1,One\nhttp://192.168.1.1/one\n"
+    assert !stations_of(Source { name: "Far", url: "https://example.org/a.m3u" }, list)[0].own
+    assert stations_of(Source { name: "Near", url: "http://nas.local/a.m3u" }, list)[0].own
+    for yes in ["http://10.0.0.2/a", "http://nas/a", "http://172.16.0.1/a", "http://[fd00::1]/a"] { std.test.assert_eq(yes, is_at_home(yes), true) }
+    for no in ["https://example.org/a", "http://10.example.org/a", "http://172.32.0.1/a", "http://10.0.0.2@example.org/a", "http://[2001:db8::1]/a"] {
+        std.test.assert_eq(no, is_at_home(no), false)
+    }
+}
+
+test "a user name in an address" {
+    for yes in ["https://me:secret@example.org/a", "http://token@example.org", "https://me@example.org?x=1"] { std.test.assert_eq(yes, has_login(yes), true) }
+    for no in ["https://example.org/user@home", "https://example.org?mail=me@example.org", "http://[fd00::1]/a"] { std.test.assert_eq(no, has_login(no), false) }
+}

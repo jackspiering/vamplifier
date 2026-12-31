@@ -625,3 +625,74 @@ test "a server on the internet can't send us into the local network" {
         ] { std.test.assert_eq("$from to $to, $own", sent_on(from, to, own)?, want.clone()) }
     }
 }
+
+test "sound in crumbs comes to an end" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let f = flac.Format { sample_rate: 48000, channels: 1, bits_per_sample: 16 }
+        let (head, data) = frames(f, [0u8, 0])?
+        let first = bytes("\x7fFLAC\x01\x00\x00\x01")
+        first.push_bytes(flac_head(head))
+        let stream = page(2, 7, 0, first)
+        let crumb = page(0, 7, 1, data[0])
+        for _ in 0..FULL_BLOCKS + 1 { stream.push_bytes(crumb) }
+        let o = session([[ok_head(""), .Send(stream), .Wait(5000)]], Tape {}, [], "failed")?
+        assert o.has("failed: the station sends its sound in crumbs")
+    }
+}
+
+test "a flood of formats is thinned out, and the last one stays" {
+    provide { std.sys.Clock.Test } {
+        let diary = std.sync.Mutex.new<Vec<str>>([])
+        flood_formats(diary)
+        let seen = std.sync.Mutex.into_inner(move diary).filter { x => x.starts_with("format") }
+        assert seen.len() == MOST_FORMATS + 1 && seen[MOST_FORMATS] == "format 16/44100"
+    }
+}
+
+priv fn flood_formats(diary: std.sync.Mutex<Vec<str>>) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+    let q = Queue.new()
+    provide { Listener.Diary(diary) } {
+        let d = Deck { started: std.sys.Clock.now(), stats_at: std.sys.Clock.now() + SECOND }
+        for i in 0..100u32 {
+            d.format = .Some(if i % 2 == 0 { HIRES } else { CD })
+            tell_format(mut d)
+            count(mut d, q)
+        }
+        for _ in 0..3u32 {
+            std.sys.Clock.Test.advance(std.time.seconds(1))
+            count(mut d, q)
+        }
+    }
+    std.sync.Channel.release(q.pieces)
+}
+
+test "a sample rate that no equipment plays is refused" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let f = flac.Format { sample_rate: 1_048_575, channels: 2, bits_per_sample: 16 }
+        let o = session([[ok_head(""), .Send(song(f, Vec.filled(40_000, 0u8), 7, "A", "B")?)]], Tape {}, [], "failed")?
+        assert o.has("failed: this station sends sound at 1048575 Hz")
+        assert o.tape.starts.is_empty()
+    }
+}
+
+priv fn certificate(kind: http.TlsErrorKind, detail: str) -> str {
+    explain(http.ClientError.Request { method: .Get, url: "https://example.org", kind: .Tls { kind, detail: detail.clone() } }).why
+}
+
+test "what is wrong with a certificate, in plain words" {
+    assert certificate(.Expired, "Error.Cert { fault: CertError.Expired, depth: 0 }") == "the station's security certificate has expired"
+    assert certificate(.Expired, "Error.Cert { fault: CertError.NotYetValid, depth: 0 }").contains("isn't valid yet")
+    assert certificate(.HostnameMismatch, "x").contains("belongs to another address")
+    assert certificate(.UnknownCa, "x").contains("doesn't trust")
+    assert certificate(.Protocol, "Error.Protocol") == "no secure connection: Error.Protocol"
+}
+
+test "an address with a user name says what is wrong" {
+    let refused = "Vamplifier can't use addresses with a user name or password in them"
+    provide { std.sys.Host, http.DnsLookup, tls.Unaudited, http.tls.Live } {
+        match try open_station(Station { name: "", url: "http://me:secret@127.0.0.1:9/a", own: true }) {
+            .Ok(s) => http.HttpStream.close(move s),
+            .Err(f) => assert f.why == refused && f.lasting,
+        }
+    }
+}

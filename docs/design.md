@@ -90,6 +90,7 @@ It adds no features, and comes out as soon as the checks on real devices pass. I
 
 - Stations that didn't play when you tried them stay in the list and say why when selected, until you quit. Vamplifier doesn't ask stations anything beforehand. Until 0.13 it did so once a week, to see their genre and whether they need encryption that Blood lacks.
 - Plain HTTP stations are allowed.
+- Stations may be on the local network if you add them yourself, or if their playlist is there too. A playlist from the internet can't name any, because its author isn't you.
 - Genres and countries come from the playlist only, and not from the stations. When no station has one, the column isn't there. [Below](#genre-and-country-in-a-playlist) is how a playlist says them.
 - Some stations leave out the artist, mostly when the title already has a dash in it, such as "Heart - 2023 Remaster". Vamplifier shows what they send. Looking the artist up elsewhere would tell others what you listen to.
 - On macOS, an output that doesn't support the station's rate goes to the closest one that costs the least, such as 96 kHz for 192 kHz. On Linux, PipeWire decides.
@@ -97,7 +98,7 @@ It adds no features, and comes out as soon as the checks on real devices pass. I
 - If a source can't be reached, use its last downloaded playlist.
 - If the chosen output isn't there, play on the system's output.
 - On start, the last station is selected but doesn't start playing.
-- Favourites, history and settings stay on the computer, in the standard folders for each system. History keeps the last 1,000 tracks.
+- Favourites, history and settings stay on the computer, in the standard folders for each system. Other people who use the computer can't open those folders. History keeps the last 1,000 tracks.
 - The playlists you add have a file of their own, and every change starts from what is in it at that moment. Two Vamplifiers that are open then don't undo each other's changes, and later that goes for the desktop app too. Until 0.13 they were among the settings, which the player overwrites when it quits. They move before that happens for the first time.
 
 ### Genre and country in a playlist

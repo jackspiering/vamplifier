@@ -155,6 +155,10 @@ pub fn Shelf.own_stations(s: Shelf) -> Vec<vamplifier.radio.Station> needs { std
 pub fn Shelf.add_stations(s: Shelf, more: Vec<vamplifier.radio.Station>) -> Vec<vamplifier.radio.Station> needs { std.sys.Fs } fails { ShelfError } {
     let list = s.own_stations()?
     vamplifier.radio.add_new(mut list, more)
+    // One that came along with a playlist may be on the local network once you add it yourself.
+    let trusted = std.BTreeSet.new<str>()
+    for x in more { if x.own { let _ = trusted.insert(x.url.clone()) } }
+    for x in mut list { if trusted.contains(x.url) { x.own = true } }
     write(s.data_dir, "stations.json", list)?
     list
 }
@@ -257,11 +261,33 @@ priv fn write<T: std.Json>(dir: str, name: str, value: T) needs { std.sys.Fs } f
     put(dir, name, bytes)?
 }
 
+/// Only the owner of a folder like this can open it.
+priv const ONLY_OWNER: u32 = 0o700
+
+/// Makes a folder that other people on this computer can't look into. An address can have
+/// a key in it, and nobody else needs to know what you listen to.
+pub fn private_folder(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    // Until version 0.17.0 everyone could look. Some disks can't change that, and saving
+    // matters more.
+    let _ = try keep_others_out(dir)
+}
+
+priv fn keep_others_out(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let st = std.sys.Fs.stat(dir)?
+    // A link is the user's own work, and leads to a folder with other things in it.
+    if !(st.kind is .Dir) || st.mode & 0o077 == 0 { return }
+    let folder = std.sys.Fs.open(dir, .Read)?
+    let r = try std.sys.set_file_mode(folder, ONLY_OWNER)
+    let _ = try std.sys.Fs.close(move folder)
+    if r is .Err(e) { fail e.clone() }
+}
+
 priv fn put(dir: str, name: str, bytes: [u8]) needs { std.sys.Fs } fails { ShelfError } {
     // Follow a link to where the file really is, instead of replacing the link.
     let real = (try std.sys.Fs.resolve("$dir/$name")).ok() ?? "$dir/$name"
     try {
-        std.sys.Fs.make_dir_all(dir)?
+        private_folder(dir)?
         std.sys.Fs.write_atomic(real, bytes)?
     } catch {
         _ => fail ShelfError { why: "can't save $dir/$name" },

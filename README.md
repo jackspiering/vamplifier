@@ -127,43 +127,65 @@ You can also trust the whole tap with `brew trust jackspiering/tap`. That includ
 
 ### Without Homebrew
 
-Download it with one command, and open it from the folder `vamplifier` that this makes.
+Download it, check it, and open it from the folder `vamplifier` that this makes.
 
 <details>
 <summary><b>Show the steps</b></summary>
 
 <br>
 
-1. Download it, in the folder where you want to keep it.
+1. Download it and the list of checksums, in the folder where you want to keep it.
 
    On macOS:
 
    ```sh
-   curl -fL https://github.com/jackspiering/vamplifier/releases/latest/download/vamplifier-macos-arm64.tar.gz | tar -xz
+   file=vamplifier-macos-arm64.tar.gz
    ```
 
    On Linux:
 
    ```sh
-   curl -fL https://github.com/jackspiering/vamplifier/releases/latest/download/vamplifier-linux-$(uname -m).tar.gz | tar -xz
+   file=vamplifier-linux-$(uname -m).tar.gz
    ```
 
-2. Open the player:
+   On both:
 
    ```sh
+   curl -fLO "https://github.com/jackspiering/vamplifier/releases/latest/download/$file"
+   curl -fLO https://github.com/jackspiering/vamplifier/releases/latest/download/SHA256SUMS
+   ```
+
+2. Check the download. It should say `OK`. If it doesn't, stop and delete the file.
+
+   On macOS:
+
+   ```sh
+   grep "$file" SHA256SUMS | shasum -a 256 -c -
+   ```
+
+   On Linux:
+
+   ```sh
+   grep "$file" SHA256SUMS | sha256sum -c -
+   ```
+
+3. Unpack it and open the player:
+
+   ```sh
+   tar -xzf "$file"
    ./vamplifier/vamp
    ```
 
-3. To open it with just `vamp` from any folder, make a link to it. Run this in the same folder as step 1. The link stops working when you move the `vamplifier` folder.
+4. To open it with just `vamp` from any folder, make a link to it. Run this in the same folder as step 1. The link stops working when you move the `vamplifier` folder.
 
    ```sh
    sudo mkdir -p /usr/local/bin
    sudo ln -sf "$PWD/vamplifier/vamp" /usr/local/bin/vamp
    ```
 
-To update, run the download again in the same place. To remove it, delete the folder and the link.
+To update, do steps 1 to 3 again in the same place. To remove it, delete the folder and the link.
 
-On macOS, use the command and not your browser. Vamplifier isn't signed by Apple, so macOS refuses to open it when it comes from a browser.
+On macOS, use these commands and not your browser. Vamplifier isn't signed by Apple, so macOS refuses to open it when it comes from a browser.
 
 </details>
 
@@ -321,8 +343,10 @@ PipeWire only switches while no other program plays sound, and your sound card m
 
 Nothing leaves your computer except these requests:
 
-- to BitDial, and to the playlists you add
+- to BitDial, and to the playlists you add, each time you open the player and with `vamp list` and `vamp play`
 - to the stations you play
+
+As with every website, these servers see your IP address. Some stations use plain `http`. Others on your network, and your provider, can then see which station you play and change what it sends. The nerd stats show whether a connection is encrypted.
 
 Vamplifier keeps its files here:
 
@@ -338,20 +362,22 @@ Vamplifier keeps its files here:
 > [!WARNING]
 > For `https` addresses, Vamplifier uses Amazon's encryption library, AWS-LC, through a package of Blood. Blood's makers call that package [unaudited](https://github.com/anomalyco/blood/releases/tag/v0.0.28), and say not to use it in production.
 
-So don't count on it to hide what you listen to, and don't add addresses with a password that matters to you. Vamplifier itself never asks for one.
+So don't count on it to hide what you listen to, and don't add addresses with a key or password that matters to you. Vamplifier stores them as you typed them. It can't use addresses with a user name in them, such as `https://me:password@example.org`, and never asks for a password itself.
 
 AWS-LC is temporary. Some stations need a kind of encryption that Blood's own library can't offer yet. As soon as it can, Vamplifier goes back to that.
 
-If you find a security problem, please [report it privately](https://github.com/jackspiering/vamplifier/security/advisories/new).
+If you find a security problem, please [report it privately](https://github.com/jackspiering/vamplifier/security/advisories/new). Only the latest version gets fixes.
 
 ## When something goes wrong
 
 - **Homebrew refuses to load the formula:** [trust the tap](#trust-the-tap).
-- **macOS refuses to open Vamplifier:** you downloaded it with a browser. Delete it, and [use the command](#without-homebrew) instead.
+- **macOS refuses to open Vamplifier:** you downloaded it with a browser. Delete it, and [use the commands](#without-homebrew) instead.
 - **The sound is resampled on Linux:** [allow more sample rates](#allow-more-sample-rates-on-linux).
 - **A station won't play:** select it to see why, above the keys.
 
 For anything else, look in the log. Vamplifier writes problems with stations, sound outputs and files to `vamplifier.log`, in [this folder](#your-data). It has at most 2 MB of them, and no track titles. In the player, <kbd>g</kbd> shows the end of it, and <kbd>c</kbd> copies that. Then [open an issue](https://github.com/jackspiering/vamplifier/issues/new/choose) and paste the last part.
+
+Issues are public, so read that part first. It names the stations you played, your sound outputs, and the servers of your own streams and playlists.
 
 ## What's next
 
@@ -364,16 +390,27 @@ Do you like it? A star helps others to find it. And if you miss something, [tell
 
 ## Build it yourself
 
-Install [Blood](https://github.com/anomalyco/blood) 0.0.28, then run this in a copy of this repository:
+You need `git` and `curl`. On Linux you also need Clang 16 or newer, with `lld`. On Debian 13 and Ubuntu 24.04, this installs all of them:
 
 ```sh
+sudo apt install git curl clang lld
+```
+
+Then run this. The third line downloads the right version of [Blood](https://github.com/anomalyco/blood) to `~/.blood`, and checks it:
+
+```sh
+git clone https://github.com/jackspiering/vamplifier.git
+cd vamplifier
+PATH="$(release/install-blood.sh):$PATH"
 blood pkg fetch
 blood test
 blood build vamplifier.main --release -o vamplifier
 ln -s vamplifier vamp
 ```
 
-On Linux, `test/linux-sound.sh ./vamp 96000 24 10` checks that every sample survives the trip through PipeWire. It needs PipeWire and WirePlumber, but leaves your own sound alone.
+On Linux, `test/linux-sound.sh ./vamp 96000 24 10` checks that every sample survives the trip through PipeWire. It needs `pipewire`, `wireplumber`, `pipewire-pulse`, `pulseaudio-utils` and `python3`, but leaves your own sound alone.
+
+Pull requests are welcome. For anything larger than a small fix, please [open an issue](https://github.com/jackspiering/vamplifier/issues/new/choose) first.
 
 The logos and icons are in [`assets/`](assets/), and the [logo guide](docs/logos.md) says which one goes where. On Linux, `docs/images/screenshots.sh ./vamp` makes the pictures on this page again.
 
