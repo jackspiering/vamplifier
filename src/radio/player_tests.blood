@@ -635,9 +635,43 @@ test "sound in crumbs comes to an end" {
         let stream = page(2, 7, 0, first)
         let crumb = page(0, 7, 1, data[0])
         for _ in 0..FULL_BLOCKS + 1 { stream.push_bytes(crumb) }
-        let o = session([[ok_head(""), .Send(stream), .Wait(5000)]], Tape {}, [], "failed")?
-        assert o.has("failed: the station sends its sound in crumbs")
+        std.test.assert_eq("blocks and end", download([[ok_head(""), .Send(stream), .Wait(5000)]])?, (FULL_BLOCKS, "refused: the station sends its sound in crumbs"))
     }
+}
+
+/// Downloads without a player, which would take seconds to play this many blocks. Returns
+/// how many arrived, and how it ended.
+priv fn download(scripts: Vec<Vec<Step>>) -> (u64, str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 4 })?
+    defer std.sys.Net.close_quiet(move listener)
+    let station = Station { name: "Test", url: "http://127.0.0.1:${std.sys.Net.local_port(listener)?}/", own: true }
+    let q = Queue.new()
+    let blocks: u64 = 0
+    let end = "nothing came"
+    scope {
+        let server = fork { broadcast(listener, scripts) }
+        let feeder = fork { provide { http.DnsLookup, tls.Unaudited, http.tls.Live, Handshake.Unheard } { feed(station, q) } }
+        while try_wait(q, 30_000) is .Some(x) {
+            match move x {
+                .Pcm(_) => blocks += 1,
+                .Down(f) => {
+                    end = "down: ${f.why}"
+                    break
+                }
+                .Refused(f) => {
+                    end = "refused: ${f.why}"
+                    break
+                }
+                _ => {}
+            }
+        }
+        std.sync.Channel.close(q.pieces)
+        std.tasks.Task.cancel(move feeder)
+        std.tasks.Task.cancel(move server)
+    }
+    std.sync.Channel.release(q.pieces)
+    (blocks, end)
 }
 
 test "a flood of formats is thinned out, and the last one stays" {
