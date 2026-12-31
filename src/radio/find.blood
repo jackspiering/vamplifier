@@ -111,12 +111,20 @@ pub fn address_name(url: str) -> str {
 /// Whether the name holds every word of `search`.
 pub fn Station.matches(s: Station, search: str) -> bool { holds(s.name, search) }
 
-/// Like `matches`, but the words may also be about the genre, the quality or the
-/// source: "paradise 44.1", "jazz 192khz", "bitdial 24-bit".
-pub fn Station.found_by(s: Station, search: str) -> bool {
+/// Whether everything in the search is true for this station.
+pub fn Station.found_by(s: Station, search: Search) -> bool {
     let quality = ""
-    if s.quality is .Some(q) { quality = "${q.label()} ${q.bits}bit ${khz(q.rate).replace(" ", "")}" }
-    holds("${s.name} ${s.source} $quality ${s.genre}", search)
+    if s.quality is .Some(q) { quality = "${q.label()} ${q.bits}bit ${khz(q.rate).replace(" ", "")}".lower() }
+    // Most searches have no letter in front, and look at all of it.
+    let all = if search.terms.any({ t => t.field is .Any }) { fold("${s.name} ${s.source} $quality ${s.genre}") } else { "" }
+    search.terms.all { t => match t.field {
+        .Any => all.contains(t.word) || t.countries.contains(s.country),
+        .Name => fold(s.name).contains(t.word),
+        .Genre => fold(s.genre).contains(t.word),
+        .Quality => quality.contains(t.word),
+        .Country => t.countries.contains(s.country),
+        .Source => fold(s.source_name()).contains(t.word),
+    } }
 }
 
 // ---- Playlists as sources ----

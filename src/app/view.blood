@@ -52,6 +52,8 @@ pub fn draw(mut s: Screen, mut v: tui.View<Msg>, now: u64) {
     let nerd_width = std.num.clamp(inner.to_u64() * 11 / 25, 48, 66).to_u16()
     let nerdy = s.shows_nerd()
     let list_width = if nerdy && beside { inner - nerd_width - GUTTER.to_u16() } else { inner }
+    let columns = divide_list(s, list_width.to_u64())
+    if s.tab is .Stations || s.tab is .Favourites { s.titles = columns.shown() }
     s.nerd_from = if !nerdy { 65535 } else if beside { list_width + 1 } else { 0 }
     s.mouse.width = width
     s.mouse.height = height
@@ -73,7 +75,7 @@ pub fn draw(mut s: Screen, mut v: tui.View<Msg>, now: u64) {
                     } else if s.tab is .About {
                         about(s, c, mut v, list_width.to_u64(), rows, now)
                     } else {
-                        v.col(tui.Box { width: .Fill, height: .Fixed(list_rows.to_u16()), clip: true }) { mut v => list(s, c, mut v, list_width.to_u64(), titled) }
+                        v.col(tui.Box { width: .Fill, height: .Fixed(list_rows.to_u16()), clip: true }) { mut v => list(s, c, mut v, list_width.to_u64(), titled, columns) }
                         live_log(s, c, mut v, list_width.to_u64(), log_rows)
                     }
                 }
@@ -174,10 +176,24 @@ priv fn header(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u16) {
     let looking = s.mode is .Search
     let text = if looking { "/${s.search}_" } else if !s.search.is_empty() && !(s.tab is .Settings || s.tab is .About) { "/${s.search}  (Esc shows all)" } else { "" }
     let only = only_text(s)
+    let hint = if looking { letters_text(s) } else { "" }
+    if text.str_width() + hint.len() + only.len() + 4 > width.to_u64() { hint = "" }
     v.row(tui.Box { width: .Fill, height: .Fixed(1), gap: 2 }) { mut v =>
         line(c, mut v, text, tui.TextOptions { bold: looking })
+        if !hint.is_empty() { cell(c, mut v, hint, hint.len().to_u16(), soft(c)) }
         if !only.is_empty() { cell(c, mut v, only, only.len().to_u16(), soft(c)) }
     }
+}
+
+/// The letters that keep a word of the search in one column.
+priv fn letters_text(s: Screen) -> str {
+    if s.tab is .History { return "s: station" }
+    let parts: Vec<str> = []
+    if s.has_countries() { parts.push("c: country") }
+    if s.has_genres() { parts.push("g: genre") }
+    parts.push("q: quality")
+    parts.push("s: station")
+    std.text.join(parts, "  ")
 }
 
 /// What the filters leave over, such as "only 24-bit, NL", or "" without any.
@@ -244,6 +260,53 @@ priv fn divide(width: u64, widest: u64, mixed: bool, genres: bool, countries: bo
 /// Room for the mark before a name.
 priv const MARK: u16 = 1
 
+priv fn divide_list(s: Screen, width: u64) -> Columns {
+    let widest: u64 = 7
+    for x in s.current { widest = std.num.max(widest, x.name.str_width()) }
+    divide(width, widest, s.is_mixed(), s.has_genres(), s.has_countries())
+}
+
+/// The columns that have room, from left to right.
+priv fn Columns.shown(w: Columns) -> Vec<Column> {
+    let out: Vec<Column> = []
+    for x in [Column.Station, .Quality, .Country, .Genre, .Source] { if w.width_of(x) > 0 { out.push(x) } }
+    out
+}
+
+priv fn Columns.width_of(w: Columns, x: Column) -> u16 {
+    match x {
+        .Station => w.name,
+        .Quality => w.quality,
+        .Country => w.country,
+        .Genre => w.genre,
+        .Source => w.source,
+    }
+}
+
+/// The titles above the stations, which sort them. The sorted one has an arrow, for
+/// which there may only be room in the gap behind it.
+priv fn titles(s: Screen, c: Ink, mut v: tui.View<Msg>, w: Columns) {
+    let list = w.shown()
+    v.row(tui.Box { width: .Fill, height: .Fixed(1) }) { mut v =>
+        cell(c, mut v, "", MARK + GAP.to_u16())
+        for i in 0..list.len() {
+            let x = list[i]
+            let width = w.width_of(x) + (if i + 1 < list.len() { GAP.to_u16() } else { 0 })
+            let name = x.title()
+            let arrow = ""
+            if s.sorting is .Some(o) && o.by == x { arrow = if o.down { "\u{2193}" } else { "\u{2191}" } }
+            if !arrow.is_empty() && name.len() >= width.to_u64() { name = name[..width.to_u64() - 1].clone() }
+            v.box_keyed(x.title(), tui.Box { width: .Fixed(width), height: .Fixed(1) }) { mut v =>
+                v.row(tui.Box { height: .Fixed(1) }) { mut v =>
+                    v.text(name, painted(c, tui.TextOptions { underline: true, foreground: if arrow.is_empty() { c.soft } else { c.text } }))
+                    if !arrow.is_empty() { v.text(arrow, painted(c, tui.TextOptions { foreground: c.blood })) }
+                }
+            }
+            v.on_click(.Sort(x))
+        }
+    }
+}
+
 /// Why a station can't play, for where there is little room.
 pub fn short_reason(why: str) -> str {
     if why == vamplifier.radio.LOCKED { return "Encryption not supported yet" }
@@ -252,33 +315,23 @@ pub fn short_reason(why: str) -> str {
     if rest.is_empty() { "" } else { "${rest[..1].upper()}${rest[1..]}" }
 }
 
-priv fn list(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, titled: bool) {
+priv fn list(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, titled: bool, w: Columns) {
     if s.shown.is_empty() {
         line(c, mut v, empty_text(s), soft(c))
         return
     }
     let past = s.tab is .History
-    let widest: u64 = 7
-    for x in s.current { widest = std.num.max(widest, x.name.str_width()) }
-    let w = divide(width, widest, s.is_mixed(), s.current.any({ x => !x.genre.is_empty() }), s.has_countries())
     // In the history: when, what and where.
     let where = (width / 4).to_u16()
-    if titled {
+    if titled && past {
         v.row(tui.Box { width: .Fill, height: .Fixed(1), gap: GAP.to_u8() }) { mut v =>
             let title = tui.TextOptions { foreground: c.soft, underline: true }
-            if past {
-                cell(c, mut v, "Date/Time", 12, title)
-                line(c, mut v, "Track", title)
-                cell(c, mut v, "Station", where, title)
-            } else {
-                cell(c, mut v, "", MARK)
-                cell(c, mut v, "Station", w.name, title)
-                cell(c, mut v, "Quality", w.quality, title)
-                if w.country > 0 { cell(c, mut v, "Country", w.country, title) }
-                if w.genre > 0 { cell(c, mut v, "Genre", w.genre, title) }
-                if w.source > 0 { cell(c, mut v, "Source", w.source, title) }
-            }
+            cell(c, mut v, "Date/Time", 12, title)
+            line(c, mut v, "Track", title)
+            cell(c, mut v, "Station", where, title)
         }
+    } else if titled {
+        titles(s, c, mut v, w)
     }
     let (first, end) = s.cursor.visible_bounds(s.shown.len(), s.rows)
     for i in first..end {
@@ -305,7 +358,7 @@ priv fn list(s: Screen, c: Ink, mut v: tui.View<Msg>, width: u64, titled: bool) 
                     cell(c, mut v, if x.quality is .Some(q) { q.label() } else { "-" }, w.quality, faint)
                     if w.country > 0 { cell(c, mut v, x.country, w.country, faint) }
                     if w.genre > 0 { cell(c, mut v, x.genre, w.genre, faint) }
-                    if w.source > 0 { cell(c, mut v, if x.source.is_empty() { "Yours" } else { x.source.clone() }, w.source, faint) }
+                    if w.source > 0 { cell(c, mut v, x.source_name(), w.source, faint) }
                 }
             }
             v.on_click(.Row(i))
@@ -598,7 +651,7 @@ priv fn keys(s: Screen, width: u16) -> str {
             ["? help", "Enter play", "Space pause", "d clear", "+/- volume", "/ search", "q quit", "Esc stations", "n nerd stats", "g live log", "t sleep timer", "f favourite"]
         } else {
             // Those at the end go first when there is no room.
-            ["? help", "Enter play", "Space pause", "+/- volume", "/ search", "q quit", "f favourite", "n nerd stats", "g live log", "t sleep timer", "h quality filter", if s.has_countries() || !s.country.is_empty() { "w country" } else { "" }, "o output", "r refresh", if s.settings.light { "l dark" } else { "l light" }]
+            ["? help", "Enter play", "Space pause", "+/- volume", "/ search", "q quit", "f favourite", "n nerd stats", "g live log", "t sleep timer", "h quality filter", "s sort", if s.has_countries() || !s.country.is_empty() { "w country" } else { "" }, "o output", "r refresh", if s.settings.light { "l dark" } else { "l light" }]
         },
     }
     let out = ""
@@ -625,17 +678,17 @@ priv const KEYS: [str; 21] = [
     "f         add to your favourites, or remove",
     "Tab       next tab. 1 to 5 pick one.",
     "Esc       back to the stations",
-    "/         search by name, genre, quality or source",
+    "/         search everything, or one column: c:nl g:jazz q:24 s:paradise",
+    "s         sort by the next column, or click a title. Shift-S reverses it.",
     "h         show only 24-bit, only above 48 kHz, or all",
     "w         show only the stations from one country, or all",
     "r         refresh the list of stations",
     "o         choose the sound output",
     "n         nerd stats: numbers and graphs",
-    "l         light or dark colours",
     "t         sleep timer: 15, 30, 60 minutes, off",
     "a         add a stream or playlist, or in Settings a source",
     "d         remove your own station, a source in Settings, or the history",
-    "b         sound wave on or off",
+    "b and l   sound wave on or off, and light or dark colours",
     "g         live log below the stations: what goes wrong, as it happens",
     "c         copy About, the log and the nerd stats, if they are open",
     "Drag      select text with the mouse. Let go to copy it.",

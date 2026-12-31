@@ -62,6 +62,24 @@ priv const COUNTRIES: [(str, str); 249] = [
     ("ZW", "Zimbabwe"),
 ]
 
+/// The codes of the countries that a word of a search is about, in small letters and
+/// without accents. Two letters are a code, so "us" doesn't find Russia or Austria.
+/// Otherwise it is the start of a word in the name.
+pub fn countries_like(word: str) -> Vec<str> {
+    // What people say, instead of "GB" and "US".
+    if word == "uk" { return ["GB"] }
+    if word == "usa" { return ["US"] }
+    if word.is_empty() { return [] }
+    if word.len() == 2 { return [word.upper()] }
+    let out: Vec<str> = []
+    for i in 0..COUNTRIES.len() {
+        let (code, name) = COUNTRIES[i]
+        let words = " ${fold(name).replace("-", " ").replace("(", " ")}"
+        if words.contains(" $word") || word.len() == 1 && code.lower().starts_with(word) { out.push(code.clone()) }
+    }
+    out
+}
+
 /// Such as "NL" for "Netherlands", or "" when it isn't a country.
 pub fn country_code(name: str) -> str {
     for i in 0..COUNTRIES.len() { if COUNTRIES[i].1 == name { return COUNTRIES[i].0.clone() } }

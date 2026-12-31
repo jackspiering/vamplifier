@@ -1,0 +1,88 @@
+/// Sorting the list of stations by one of its columns.
+namespace vamplifier.app
+
+/// The columns of the list, by their titles.
+@derive(Copy, Eq, Show)
+pub enum Column { Station, Quality, Country, Genre, Source }
+
+pub fn Column.title(c: Column) -> str {
+    match c {
+        .Station => "Station",
+        .Quality => "Quality",
+        .Country => "Country",
+        .Genre => "Genre",
+        .Source => "Source",
+    }
+}
+
+/// `down` is from Z to A, or from the highest quality to the lowest.
+@derive(Copy, Eq, Show)
+pub struct Sorting { pub by: Column, pub down: bool = false }
+
+/// What a station is sorted by. A quality goes by its numbers, because as text
+/// "192 kHz" comes before "44.1 kHz".
+priv struct Place { at: u64, known: bool, number: u64, text: str, name: str }
+
+priv fn Sorting.place(o: Sorting, x: vamplifier.radio.Station, at: u64) -> Place {
+    let name = vamplifier.radio.fold(x.name)
+    if o.by is .Quality {
+        let .Some(q) = x.quality else { return Place { at, known: false, number: 0, text: "", name } }
+        return Place { at, known: true, number: q.bits.to_u64() * 1_000_000 + q.rate.to_u64(), text: "", name }
+    }
+    let text = match o.by {
+        .Country => x.country.clone(),
+        .Genre => vamplifier.radio.fold(x.genre),
+        .Source => vamplifier.radio.fold(x.source_name()),
+        .Station | .Quality => name.clone(),
+    }
+    Place { at, known: !text.is_empty(), number: 0, text, name }
+}
+
+/// Puts places in `list` in order. What is unknown comes last, whichever way it goes,
+/// and what is the same goes by name.
+pub fn Sorting.apply(o: Sorting, list: Vec<vamplifier.radio.Station>, mut shown: Vec<u64>) {
+    let places: Vec<Place> = []
+    for at in shown { places.push(o.place(list[at], at)) }
+    places.sort_by { a, b =>
+        if a.known != b.known { return if a.known { .Less } else { .Greater } }
+        if a.number != b.number { return if o.down { std.Ord.cmp(b.number, a.number) } else { std.Ord.cmp(a.number, b.number) } }
+        if a.text != b.text { return if o.down { std.Ord.cmp(b.text, a.text) } else { std.Ord.cmp(a.text, b.text) } }
+        if a.name != b.name { return std.Ord.cmp(a.name, b.name) }
+        std.Ord.cmp(a.at, b.at)
+    }
+    shown.clear()
+    for p in places { shown.push(p.at) }
+}
+
+/// Sorts by a column, then the other way around, and then not at all, which brings
+/// back the order of the playlists with your own stations first.
+pub fn Screen.sort_by(mut s: Screen, column: Column) {
+    let was = s.sorting
+    s.set_sorting(if was is .Some(o) && o.by == column {
+        if o.down { .None } else { .Some(Sorting { by: column, down: true }) }
+    } else {
+        .Some(Sorting { by: column })
+    })
+}
+
+/// Sorts by the next column that you can see, and after the last one not at all.
+pub fn Screen.sort_next(mut s: Screen) {
+    let next: u64 = 0
+    if s.sorting is .Some(o) { for i in 0..s.titles.len() { if s.titles[i] == o.by { next = i + 1 } } }
+    s.set_sorting(if next < s.titles.len() { .Some(Sorting { by: s.titles[next] }) } else { .None })
+}
+
+pub fn Screen.sort_back(mut s: Screen) {
+    if s.sorting is .Some(o) {
+        s.set_sorting(.Some(Sorting { by: o.by, down: !o.down }))
+    } else {
+        s.tell("The list isn't sorted. Press s, or click the title of a column.")
+    }
+}
+
+/// Goes to the top, because that is what you sort for.
+priv fn Screen.set_sorting(mut s: Screen, sorting: Option<Sorting>) {
+    s.sorting = sorting
+    s.cursor = tui.kit.TableState {}
+    s.refresh("")
+}

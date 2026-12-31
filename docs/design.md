@@ -31,7 +31,7 @@ It adds no features, and comes out as soon as the checks on real devices pass. I
 
 ### Included
 
-- Browse BitDial's stations, search by name, genre, quality or source, and filter by quality and by country
+- Browse BitDial's stations, search by name, genre, country, quality or source, or in one of these, sort by each column, and filter by quality and by country
 - Several M3U playlists as sources, each of which can be turned off
 - Add your own FLAC M3U or stream address. Anything that isn't FLAC gets a friendly refusal.
 - Choose the sound output
@@ -62,6 +62,8 @@ It adds no features, and comes out as soon as the checks on real devices pass. I
 - The bar has three rows of three blocks. On the left are the station with its genre, and the track. A long track goes on in the third row, if possible after the artist. The button is in the middle. On the right is a small table: volume, quality and output. The bar never changes height, so the list doesn't jump.
 - The line above the keys is for messages, which go away after 3 to 8 seconds. Without a message it has what you should know: the sleep timer, why the selected station can't play, and why the sound is resampled.
 - The list has a title above each column. A mark before the name says what plays, what is a favourite and what can't play. The reason only shows for the selected station.
+- A click on a title sorts by that column, a second one turns it around, and a third one brings back the order of the playlists, with your own stations first. The list then starts at the top, because that is what you sort for. What is unknown comes last both ways. Vamplifier doesn't remember the order after you quit, just like the filters.
+- A search looks at every column. `c:`, `g:`, `q:` and `s:` in front of a word keep it in one. Two letters are the code of a country, and more are the start of a word in its name, so `c:us` doesn't find Russia. `s:` is the station's name, because people look for that more often than for a source, which is `source:`.
 - Tabs for stations, favourites, history, settings and about, with the number of their key in front. Escape goes back to the stations. The nerd stats take the right side, or the list's place on a narrow terminal. They hide while you type a search, because the key that closes them is a letter then.
 - <kbd>q</kbd> asks whether you are sure, and a second <kbd>q</kbd> quits. Ctrl-C quits at once.
 - A country is its two-letter code. Some terminals show flags as two letters anyway, or give them the wrong width.

@@ -65,7 +65,7 @@ Most internet radio sucks the life out of your music: it throws part of the soun
   </tr>
   <tr>
     <td valign="top"><b>No account, no tracking</b><br>It doesn't even leave a reflection. Here is <a href="#your-data">everything that goes over the network</a>.</td>
-    <td valign="top"><b>Everything at hand</b><br>Favourites, search, a history of tracks and a sleep timer, with the keyboard or the mouse. Dark and light, with a wave that follows the music.</td>
+    <td valign="top"><b>Everything at hand</b><br>Favourites, search, sorting, a history of tracks and a sleep timer, with the keyboard or the mouse. Dark and light, with a wave that follows the music.</td>
   </tr>
 </table>
 
@@ -201,7 +201,8 @@ Type `vamp` to open the player, choose a station with the arrow keys and press <
 | <kbd>Enter</kbd>, or a click | Play a station |
 | <kbd>Space</kbd>, or a click on the button | Pause, and play again. In Settings, <kbd>Space</kbd> changes an option. |
 | <kbd>+</kbd> <kbd>-</kbd> | Volume |
-| <kbd>/</kbd> | Search by name, genre, quality or source |
+| <kbd>/</kbd> | [Search](#search-and-sort) by name, genre, country, quality or source |
+| <kbd>s</kbd>, or a click on the title of a column | [Sort](#search-and-sort) |
 | <kbd>f</kbd> | Add a station to your favourites, or remove it |
 | <kbd>n</kbd> | Nerd stats |
 | <kbd>?</kbd> | All keys |
@@ -233,6 +234,24 @@ Type `vamp` to open the player, choose a station with the arrow keys and press <
 The genre and the country, such as `NL`, come from the playlist. Without them, there is no column for it.
 
 A red `x` marks a station that didn't play when you tried it. Select it to see why, above the keys. Some servers ask for a kind of encryption that Vamplifier doesn't support yet. That waits for Blood.
+
+### Search and sort
+
+Press <kbd>/</kbd> and type. Without anything in front, a word can be in any column. With a letter and a colon, it has to be in that one:
+
+| Type | To find |
+|---|---|
+| `jazz` | Everything with jazz in the name or the genre |
+| `russia` or `ru` | Stations from Russia, and those with this in their name or genre |
+| `c:ru` or `c:russia` | Only stations from Russia |
+| `g:rock` | Only the genre |
+| `q:24` or `q:96khz` | Only the quality |
+| `s:paradise` | Only the name of the station |
+| `c:ru q:24 sector` | All of these together |
+
+`country:`, `genre:`, `quality:` and `station:` work too, and `source:` looks at the playlist that a station comes from. Capitals and accents make no difference. The history only knows `s:`.
+
+Click the title of a column to sort by it. Another click turns the order around, and a third one brings back the order of the playlists. With the keyboard, <kbd>s</kbd> goes to the next column and <kbd>Shift</kbd>-<kbd>S</kbd> turns it around. Stations without a country, genre or quality come last.
 
 ### Nerd stats
 
@@ -267,7 +286,8 @@ You can also use Vamplifier without opening the player:
 ```sh
 vamp list                        # list all stations
 vamp list paradise               # only those with this word in their name
-vamp list 24-bit 192             # or in their genre, quality or source
+vamp list 24-bit 192             # or in their genre, country, quality or source
+vamp list c:nl g:pop             # only Dutch stations with pop
 vamp play "sector 90s"           # play one station until you press Ctrl-C
 vamp play "naim jazz" --volume 60 --sleep 30
 vamp add https://example.org/my-stream.flac
