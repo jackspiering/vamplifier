@@ -124,6 +124,9 @@ pub struct Screen {
     pub levels_at: u64 = 0
     /// Whether there is room for the wave. The drawing sets it.
     pub has_wave: bool = true
+    /// Whether the terminal's window has the focus. Not every terminal tells, so it has
+    /// until one says otherwise.
+    pub focused: bool = true
     /// The time of the latest event, on the scale of `Clock.now`.
     pub clock: u64 = 0
     /// Frames drawn for something that moves: since the last count, and in the
@@ -484,8 +487,16 @@ pub fn Screen.log(mut s: Screen, line: str) {
 
 /// Whether something on the screen moves now, so it needs new frames.
 pub fn Screen.moves(s: Screen) -> bool {
-    s.egg.is_some() || s.awake is .Some(at) && frame_since(at, s.clock) < AWAKE || s.state is .Playing && s.settings.animate && s.has_wave
+    s.egg.is_some() || s.awake is .Some(at) && frame_since(at, s.clock) < AWAKE || s.state is .Playing && s.shows_wave()
 }
+
+/// Whether the wave is on and there is room for it.
+pub fn Screen.shows_wave(s: Screen) -> bool { s.settings.animate && s.has_wave }
+
+/// How often to draw while something moves: as often as the user likes, but less when
+/// another window has the focus. That saves about half of the work, and in the corner
+/// of your eye the wave still moves.
+pub fn Screen.frames_per_second(s: Screen) -> u64 { if s.focused { s.settings.frame_rate } else { 30 } }
 
 pub fn Screen.clear_levels(mut s: Screen) {
     s.loudest = 0
@@ -507,8 +518,13 @@ priv fn hit(ev: terminal.Event, code: u32) -> bool {
 
 priv fn ctrl(ev: terminal.Event, code: u32) -> bool { tui.matches_chord(tui.chord(code, terminal.MOD_CTRL), ev) }
 
-/// Handles a key, a paste or the mouse wheel. `rx` holds what was pasted.
+/// Handles a key, a paste, the mouse wheel or another window that gets the focus. `rx`
+/// holds what was pasted.
 pub fn Screen.key(mut s: Screen, ev: terminal.Event, rx: [u8]) -> Vec<Act> {
+    if ev is .Focus { gained } {
+        s.focused = gained
+        return []
+    }
     if ctrl(ev, 'c') { return [.Quit] }
     if ev is .Mouse { kind, button, col, row, .. } {
         let by: i64 = if kind == terminal.MOUSE_SCROLL_UP { -3 } else if kind == terminal.MOUSE_SCROLL_DOWN { 3 } else { 0 }

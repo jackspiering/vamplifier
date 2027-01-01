@@ -134,8 +134,13 @@ priv fn send(c: Client, channel: u32, body: [u8]) needs { std.sys.Net } fails { 
     head.push_u32_be(0)
     head.push_u32_be(0)
     head.push_u32_be(0)
-    std.sys.Net.send(c.fd, head) catch { e => fail Error { why: "$e" } }
-    std.sys.Net.send(c.fd, body) catch { e => fail Error { why: "$e" } }
+    // Together, so the server wakes up once for each packet.
+    let sent = std.sys.Net.send_vectored2(c.fd, head, body) catch { e => fail Error { why: "$e" } }
+    if sent < head.len() {
+        std.sys.Net.send(c.fd, head.view_of()[sent..]) catch { e => fail Error { why: "$e" } }
+        sent = head.len()
+    }
+    std.sys.Net.send(c.fd, body[sent - head.len()..]) catch { e => fail Error { why: "$e" } }
 }
 
 priv fn receive(mut c: Client) -> Packet needs { std.sys.Net, std.sys.Poll } fails { Error } {

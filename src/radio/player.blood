@@ -12,6 +12,9 @@ pub enum Command {
     Output(str)
     /// Report which outputs there are.
     Outputs
+    /// Whether to measure the sound for a wave. Starts off, so nobody pays for one
+    /// that isn't there.
+    Levels(bool)
     Quit
 }
 
@@ -117,6 +120,8 @@ priv struct Player {
     sleep_at: Option<u64> = .None
     /// The user chose another output, so the speaker has to start again.
     moved: bool = false
+    /// Somebody shows the levels.
+    watched: bool = false
     meter: Meter
     wide: Vec<u8> = []
 }
@@ -187,6 +192,10 @@ priv fn Player.obey(mut p: Player, move c: Command) -> Option<End> needs { Speak
         }
         .Outputs => {
             Listener.tell(.Outputs(Speaker.outputs()))
+            .None
+        }
+        .Levels(on) => {
+            p.watched = on
             .None
         }
     }
@@ -441,8 +450,13 @@ priv fn Deck.sound(mut d: Deck, mut p: Player, f: flac.Format, pcm: [u8], q: Que
             }
         }
         let to = std.num.min(at + slice, p.wide.len())
-        d.levels.push_back(p.meter.read(p.wide.view_of()[at..to], f.channels, f.sample_rate))
-        if d.levels.len() > AHEAD && d.levels.pop_front() is .Some(l) { Listener.tell(.Levels(l)) }
+        if p.watched {
+            d.levels.push_back(p.meter.read(p.wide.view_of()[at..to], f.channels, f.sample_rate))
+            if d.levels.len() > AHEAD && d.levels.pop_front() is .Some(l) { Listener.tell(.Levels(l)) }
+        } else if !d.levels.is_empty() {
+            // These would be old by the time somebody looks again.
+            d.levels.clear()
+        }
         let gain = target(p)
         scale(mut p.wide.slice_mut(at, to), f.channels, p.gain, gain)
         p.gain = gain

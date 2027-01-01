@@ -36,24 +36,50 @@ priv fn heights(levels: [f64; 32], count: u64) -> Vec<u64> {
     out
 }
 
+/// Collects text until its colours change. Every span costs time in every frame, so
+/// a row of bars should be a few long ones.
+priv struct Strip {
+    text: std.bytes.Bytes = std.bytes.Bytes.new()
+    style: tui.Style = tui.Style {}
+}
+
+priv fn Strip.add(mut x: Strip, mut v: tui.View<Msg>, text: str, style: tui.Style) {
+    // A space only shows its background, so it can go along with its neighbour.
+    let same = x.style == style || text == " " && x.style.background == style.background
+    if !same {
+        x.end(mut v)
+        x.style = style
+    }
+    x.text.push_str(text)
+}
+
+/// Draws what is left.
+priv fn Strip.end(mut x: Strip, mut v: tui.View<Msg>) {
+    if x.text.is_empty() { return }
+    v.span(std.text.from_utf8_lossy(x.text), x.style)
+    x.text.clear()
+}
+
 /// A row of bars: how much of each cell is full, in eighths, or else its peak.
 priv fn bars(c: Ink, mut v: tui.View<Msg>, cells: Vec<u64>, caps: Vec<str>, colour: ui.tokens.PackedColor, hangs: bool) {
     let bar = tui.Style { foreground: colour, background: c.paper }
     v.rich(tui.TextOptions { width: .Fill, foreground: colour, background: c.paper }) { mut v =>
+        let strip = Strip { style: bar }
         for i in 0..cells.len() {
             let n = cells[i]
             if !caps[i].is_empty() {
-                v.span(caps[i], tui.Style { foreground: c.accent, background: c.paper })
+                strip.add(mut v, caps[i], tui.Style { foreground: c.accent, background: c.paper })
             } else if hangs && n > 0 && n < 8 {
                 // Eighths fill a cell from below, so for a bar that hangs, this paints
                 // what is under it.
-                v.span(STEPS[8 - n], tui.Style { foreground: c.paper, background: colour })
+                strip.add(mut v, STEPS[8 - n], tui.Style { foreground: c.paper, background: colour })
             } else {
-                v.span(STEPS[n], bar)
+                strip.add(mut v, STEPS[n], bar)
             }
             // Not after the last one, or a line would be too long at odd widths.
-            if i + 1 < cells.len() { v.span(" ", bar) }
+            if i + 1 < cells.len() { strip.add(mut v, " ", bar) }
         }
+        strip.end(mut v)
     }
 }
 

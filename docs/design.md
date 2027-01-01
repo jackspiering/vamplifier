@@ -71,7 +71,7 @@ It adds no features, and comes out as soon as the checks on real devices pass. I
 - The live log takes the lower half of the list's place, so you can choose a station and see what happens.
 - The mouse selects text inside one panel, because a terminal's own selection goes straight through all of them. What you copy is what you saw when you started, even when the numbers change meanwhile. A click counts when the button goes up, so that you can drag over a station too.
 - Copying uses the system's own tool. Over SSH, or without one, it asks the terminal, but not every terminal wants to.
-- 120 frames per second while something moves, and one per second when nothing does. The wave gets new levels 20 times per second and glides between them. On the Linux test machine, that took about 5% of one core with the stats open.
+- 120 frames per second while something moves, or 60 or 30 for who prefers that. It's always 30 when another window has the focus, which is most of the time for a radio, and one per second when nothing moves. A program can't ask a terminal how fast the screen is, but most terminals tell when they lose the focus. The wave gets new levels 20 times per second and glides between them. The player measures the sound only while the wave shows. On the Linux test machine, that took about 5% of one core with the stats open.
 - The volume in drops of blood
 - Plain labels, with the blood theme in status messages, empty screens and errors:
 

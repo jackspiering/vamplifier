@@ -23,11 +23,16 @@ pub struct Settings {
     pub log: bool = false
     /// Whether to show the frames per second.
     pub fps: bool = false
+    /// How many frames to draw per second, one of `FRAME_RATES`.
+    pub frame_rate: u64 = 120
     /// The output to play on. Empty follows the system's own choice.
     pub output: str = ""
     /// What that output is called, for when it isn't there.
     pub output_name: str = ""
 }
+
+/// The frames per second to choose from.
+pub const FRAME_RATES: [u64; 3] = [120, 60, 30]
 
 /// Until version 0.13, the sources were among the settings.
 @derive(std.Json)
@@ -71,6 +76,9 @@ pub fn Shelf.settings(s: Shelf) -> Settings needs { std.sys.Fs } fails { ShelfEr
     let got = read<Settings>("${s.settings_dir}/settings.json")?
     let out = got ?? Settings {}
     out.volume = std.num.min(out.volume, 100)
+    // Someone may have changed the file, and zero frames would be a problem.
+    let rate = out.frame_rate
+    if !FRAME_RATES.any({ x => x == rate }) { out.frame_rate = FRAME_RATES[0] }
     out
 }
 

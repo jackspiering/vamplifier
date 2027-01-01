@@ -1,5 +1,11 @@
 # What changed
 
+## 0.18.0
+
+- Choose how many frames per second the sound wave gets: 120, 60 or 30, in Settings. It stays at 120 unless you change it
+- While you use another window, the wave gets 30. Vamplifier then needs about half as much of your processor. Inside tmux, that only works with `set -g focus-events on`
+- With the wave off, and with `vamp play`, Vamplifier needs about a third less of your processor
+
 ## 0.17.1
 
 This version only fixes problems. A broken or hostile station or playlist could cause most of them, so please update.

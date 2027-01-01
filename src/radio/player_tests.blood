@@ -195,7 +195,7 @@ priv layer Listener.Diary(diary: std.sync.Mutex<Vec<str>>): Listener {
             .Format(f) => "format ${f.bits_per_sample}/${f.sample_rate}",
             .Output(on) => "output ${on.name}",
             .Track(t) => "track ${t.label()}",
-            .Levels(_) => return,
+            .Levels(_) => "levels",
             .TooSlow => "too slow",
             .Sleep(_) => "sleep",
             .Outputs(list) => "outputs ${std.text.join(list.map { o => o.id.clone() }, " ")}",
@@ -461,6 +461,22 @@ test "choosing another output moves the sound there, and nothing gets lost" {
         assert o.tape.stops > 0
         assert !o.has("reviving") && !o.has("failed")
         assert o.tape.pcm.view_of().eq(wide(a, 16))
+    }
+}
+
+test "the levels come only while somebody asks for them" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let song = song(CD, music(CD, 4000, 1), 7, "A", "B")?
+        let script: Vec<Step> = [ok_head(""), .Send(song), .Wait(5000)]
+        let off = session([script.clone()], Tape { speed: 8 }, [Cue { when: "playing", act: .Volume(100) }], "buffering")?
+        assert !off.has("levels")
+        let on = session([script], Tape { speed: 4 }, [
+            Cue { when: "playing", act: .Levels(true) },
+            Cue { when: "levels", act: .Levels(false) },
+        ], "buffering")?
+        // All of it would be 75. A few more come before the player hears that it can stop.
+        let count = on.diary.filter { d => d == "levels" }.len()
+        assert count > 0 && count < 40
     }
 }
 

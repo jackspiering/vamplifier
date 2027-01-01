@@ -252,6 +252,57 @@ test "the wave: a peak floats above it and comes down slowly" {
     assert look(mut s, 100, 24).contains("────────")
 }
 
+test "the wave shows when it is on and there is room" {
+    let s = fresh()
+    playing(mut s)
+    let _ = look(mut s, 100, 24)
+    assert s.shows_wave() && s.moves()
+    let _ = look(mut s, 100, 15)
+    assert !s.shows_wave() && !s.moves()
+    let _ = look(mut s, 100, 24)
+    let _ = press(mut s, 'b')
+    assert !s.shows_wave() && !s.moves()
+    let _ = press(mut s, 'b')
+    let _ = look(mut s, 100, 24)
+    assert s.shows_wave() && s.moves()
+    // The wave stays when the sound stops, but as a flat line.
+    let _ = hear(mut s, .State(.Idle))
+    assert s.shows_wave() && !s.moves()
+}
+
+test "fewer frames while another window has the focus" {
+    let s = fresh()
+    playing(mut s)
+    let _ = press(mut s, '?')
+    s.notice = "Hello"
+    assert s.frames_per_second() == 120
+    let app = tui.TestApp.new<Msg>(100, 24)
+    assert touch(mut s, mut app, "\x1b[O").is_empty() && s.frames_per_second() == 30
+    // It isn't a key, so it closes nothing.
+    assert s.mode is .Help && s.notice == "Hello" && s.moves()
+    assert touch(mut s, mut app, "\x1b[I").is_empty() && s.frames_per_second() == 120
+    assert s.mode is .Help && s.notice == "Hello"
+}
+
+test "choosing the frames per second" {
+    let s = fresh()
+    let _ = press(mut s, '4')
+    assert look(mut s, 100, 60).contains("(o) 120, the smoothest")
+    for (i, rate) in [(1u64, 60u64), (2, 30), (0, 120)] {
+        for n in 0..s.options().len() { if s.options()[n] == .Rate(i) { s.cursor.select(n, s.shown.len(), s.rows) } }
+        assert press(mut s, terminal.KEY_ENTER) == [.SaveSettings] && s.frames_per_second() == rate
+        let text = look(mut s, 100, 60)
+        std.test.assert_eq("$rate", text.contains("(o) $rate"), true)
+        for other in FRAME_RATES { assert other == rate || text.contains("( ) $other") }
+        // The same one again changes nothing.
+        assert press(mut s, ' ').is_empty()
+        let _ = s.key(terminal.Event.Focus { gained: false }, "")
+        assert s.frames_per_second() == 30
+        let _ = s.key(terminal.Event.Focus { gained: true }, "")
+        assert s.frames_per_second() == rate
+    }
+}
+
 test "soft music fills the wave too, but silence doesn't" {
     let s = fresh()
     playing(mut s)
@@ -732,8 +783,8 @@ test "space changes an option in the settings, and the music goes on" {
 test "the settings scroll on a low terminal" {
     let s = fresh()
     let _ = press(mut s, '4')
-    for _ in 0..10u32 { let _ = press(mut s, terminal.KEY_DOWN) }
-    assert look(mut s, 100, 14).contains("Frames per second, at the bottom right")
+    for _ in 0..20u32 { let _ = press(mut s, terminal.KEY_DOWN) }
+    assert look(mut s, 100, 14).contains(") 30, the least work for your computer")
 }
 
 test "one click plays, and another one doesn't interrupt" {

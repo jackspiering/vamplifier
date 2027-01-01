@@ -14,6 +14,8 @@ pub enum Setting {
     Nerd
     Log
     Fps
+    /// A place in `FRAME_RATES`.
+    Rate(u64)
 }
 
 pub fn Screen.options(s: Screen) -> Vec<Setting> {
@@ -26,6 +28,7 @@ pub fn Screen.options(s: Screen) -> Vec<Setting> {
     out.push(.Nerd)
     out.push(.Log)
     out.push(.Fps)
+    for i in 0..FRAME_RATES.len() { out.push(.Rate(i)) }
     out
 }
 
@@ -122,6 +125,11 @@ pub fn Screen.change_option(mut s: Screen) -> Vec<Act> {
         }
         .Fps => {
             s.settings.fps = !s.settings.fps
+            [.SaveSettings]
+        }
+        .Rate(i) => {
+            if s.settings.frame_rate == FRAME_RATES[i] { return [] }
+            s.settings.frame_rate = FRAME_RATES[i]
             [.SaveSettings]
         }
     }

@@ -257,6 +257,8 @@ The genre and the country, such as `NL`, come from the playlist. Without them, t
 
 A red `x` marks a station that didn't play when you tried it. Select it to see why, above the keys. Some servers ask for a kind of encryption that Vamplifier doesn't support yet. That waits for Blood.
 
+The wave moves at 120 frames per second, and at 30 while you use another window. In Settings you can choose 60 or 30, which is less work for your computer. Inside tmux, Vamplifier only knows that you use another window with `set -g focus-events on` in `~/.tmux.conf`.
+
 ### Search and sort
 
 Press <kbd>/</kbd> and type. Without anything in front, a word can be in any column. With a letter and a colon, it has to be in that one:

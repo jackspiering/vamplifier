@@ -45,6 +45,15 @@ test "nothing gets lost, wherever the network cuts the stream" {
     }
 }
 
+test "the checksum of a page is the one that Ogg describes" {
+    // From another program, at sizes around a multiple of eight.
+    for (size, want) in [(27u64, 0x9c73a8c5u32), (100, 0x51e287e5), (101, 0x1ba06373)] {
+        let page: Vec<u8> = []
+        for i in 0..size { page.push(((i * 7 + 3) & 255).to_u8()) }
+        assert page_crc(ogg_crc_table(), page) == want
+    }
+}
+
 /// A page that holds only a part of a packet. `first` is how the packet starts.
 priv fn part(first: bool, fill: u8, last: bool) -> Vec<u8> {
     let out = bytes("OggS")

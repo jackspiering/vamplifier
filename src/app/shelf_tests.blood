@@ -96,6 +96,18 @@ test "a setting from a later version, or a missing one, is no problem" {
     }
 }
 
+test "only a number of frames that Vamplifier knows" {
+    provide { std.sys.MemFs } {
+        let s = shelf("/home")
+        s.save_settings(Settings { frame_rate: 60 })?
+        assert s.settings()?.frame_rate == 60
+        for odd in [0u64, 1, 1000] {
+            s.save_settings(Settings { frame_rate: odd, volume: 35 })?
+            assert s.settings()? == Settings { volume: 35 }
+        }
+    }
+}
+
 test "a settings file of an older version keeps working" {
     provide { std.sys.MemFs } {
         let s = shelf("/home")

@@ -414,11 +414,15 @@ priv fn option_title(list: Vec<Setting>, i: u64) -> str {
         .Source(0) => "Sources: where stations come from",
         .Output(0) => "Sound output",
         .Wave => "Options",
+        .Rate(0) => "Frames per second, and 30 when you use another window",
         _ => "",
     }
 }
 
 priv fn tick_box(on: bool, text: str) -> str { "  [${if on { "x" } else { " " }}] $text" }
+
+/// One of several, of which only one can be on.
+priv fn pick_one(on: bool, text: str) -> str { "  (${if on { "o" } else { " " }}) $text" }
 
 priv fn option_text(s: Screen, choices: Vec<vamplifier.radio.Output>, o: Setting) -> str {
     match o {
@@ -430,12 +434,13 @@ priv fn option_text(s: Screen, choices: Vec<vamplifier.radio.Output>, o: Setting
             tick_box(source.on, "${source.name}  ($known${source.url})")
         }
         .NewSource => "      Add a source (an M3U playlist)...",
-        .Output(i) => "  (${if choices[i].id == s.settings.output { "o" } else { " " }}) ${vamplifier.radio.clean(choices[i].name)}",
+        .Output(i) => pick_one(choices[i].id == s.settings.output, vamplifier.radio.clean(choices[i].name)),
         .Wave => tick_box(s.settings.animate, "Sound wave"),
         .Light => tick_box(s.settings.light, "Light colours"),
         .Nerd => tick_box(s.settings.nerd, "Nerd stats"),
         .Log => tick_box(s.settings.log, "Live log below the stations"),
-        .Fps => tick_box(s.settings.fps, "Frames per second, at the bottom right"),
+        .Fps => tick_box(s.settings.fps, "Show the frames per second, at the bottom right"),
+        .Rate(i) => pick_one(s.settings.frame_rate == FRAME_RATES[i], "${FRAME_RATES[i]}${if i == 0 { ", the smoothest" } else if i + 1 == FRAME_RATES.len() { ", the least work for your computer" } else { "" }}"),
     }
 }
 

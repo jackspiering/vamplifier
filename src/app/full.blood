@@ -15,12 +15,14 @@ pub struct Errands {
     pub beats: std.sync.Channel<bool>
     /// Whether something still moves.
     pub lively: std.sync.Atomic<bool>
+    /// How many beats per second, while something moves.
+    pub rate: std.sync.Atomic<u64>
     /// Set when the user leaves.
     pub over: std.sync.Atomic<bool>
 }
 
 pub fn Errands.new() -> Errands {
-    Errands { jobs: std.sync.Channel.new(0), beats: std.sync.Channel.new(0), lively: std.sync.Atomic.new(false), over: std.sync.Atomic.new(false) }
+    Errands { jobs: std.sync.Channel.new(0), beats: std.sync.Channel.new(0), lively: std.sync.Atomic.new(false), rate: std.sync.Atomic.new(1), over: std.sync.Atomic.new(false) }
 }
 
 /// Lets the tasks end.
@@ -59,9 +61,6 @@ pub fn run_errands(e: Errands, desk: Desk)
     }
 }
 
-/// How often the screen is drawn while something moves.
-pub const FRAMES_PER_SECOND: u64 = 120
-
 /// Asks for a frame at a steady pace while something moves. Runs in a task.
 pub fn run_beats(e: Errands, desk: Desk) needs { std.sys.Clock, std.tasks.Tasks, terminal.TermWakeSys } {
     loop {
@@ -69,7 +68,7 @@ pub fn run_beats(e: Errands, desk: Desk) needs { std.sys.Clock, std.tasks.Tasks,
         let next = std.sys.Clock.now()
         while e.lively.load(.Acquire) {
             if e.over.load(.Acquire) { return }
-            next += 1_000_000_000 / FRAMES_PER_SECOND
+            next += 1_000_000_000 / e.rate.load(.Acquire)
             let now = std.sys.Clock.now()
             // Frames that came too late are gone. Catching up would only stutter.
             if next <= now { next = now } else if (try std.tasks.sleep(std.time.nanos(next - now))) is .Err(_) { return }
@@ -79,8 +78,11 @@ pub fn run_beats(e: Errands, desk: Desk) needs { std.sys.Clock, std.tasks.Tasks,
     }
 }
 
-/// Starts or stops the beat, after anything that may change what moves.
+/// Starts or stops the beat, and sets its speed. Runs after every frame, because
+/// anything that changes what moves draws one, and drawing finds out whether there is
+/// room for the wave.
 priv fn pace(s: Screen, e: Errands) {
+    e.rate.store(s.frames_per_second(), .Release)
     let now = s.moves()
     if now == e.lively.load(.Acquire) { return }
     e.lively.store(now, .Release)
@@ -204,6 +206,8 @@ pub fn show_screen(desk: Desk, watcher: std.sys.SignalWatcher, wake: terminal.Wa
     let first = state.fetch_all()
     let _ = perform(mut state, shelf, log, desk, errands, first)
     let machine = Machine {}
+    // Whether the player measures the sound for the wave.
+    let watched = false
     // Every tick draws, which keeps the sleep timer right and notices signals.
     let config = tui.RunConfig { title: "Vamplifier", tick_ms: 1000 }
     let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
@@ -221,6 +225,11 @@ pub fn show_screen(desk: Desk, watcher: std.sys.SignalWatcher, wake: terminal.Wa
                 s.frames = 0
             }
             draw(mut s, mut v, now)
+            pace(s, errands)
+            if s.shows_wave() != watched {
+                watched = !watched
+                desk.order(.Levels(watched))
+            }
         } },
         { mut s, move m => {
             s.clock = std.sys.Clock.now()
@@ -234,7 +243,6 @@ pub fn show_screen(desk: Desk, watcher: std.sys.SignalWatcher, wake: terminal.Wa
             if entry_about(s, m) is .Some(e) { s.log(log.write(e)) }
             let acts = s.hear(m, unix_now())
             if perform(mut s, shelf, log, desk, errands, acts) { return tui.Action.Quit }
-            pace(s, errands)
             // The next beat shows these.
             if is_levels && s.moves() { tui.Action.None } else { tui.Action.Redraw }
         } },
@@ -242,7 +250,6 @@ pub fn show_screen(desk: Desk, watcher: std.sys.SignalWatcher, wake: terminal.Wa
             s.clock = std.sys.Clock.now()
             let acts = s.key(ev, rx)
             if perform(mut s, shelf, log, desk, errands, acts) { return tui.Action.Quit }
-            pace(s, errands)
             tui.Action.Redraw
         } },
     )
