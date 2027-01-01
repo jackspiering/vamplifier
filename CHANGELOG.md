@@ -4,6 +4,8 @@
 
 This version moves to a newer Blood.
 
+- For `https` addresses, Vamplifier uses Blood's own encryption again, and no longer Amazon's AWS-LC. The stations that need P-384 still play, because Blood can do that now. Blood's own encryption is unaudited too
+- The download is smaller, because AWS-LC is no longer in it
 - Stations and playlists that only have an IPv6 address work now, if your network has IPv6
 - Built with Blood 0.0.30
 

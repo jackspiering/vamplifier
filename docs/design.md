@@ -167,26 +167,16 @@ Checked on 29 December 2026, with Blood 0.0.26:
 
 - **Licence:** MIT.
 - **Platforms:** macOS 15 or newer on Apple Silicon, and Linux with glibc 2.34 or newer on x86-64 and ARM. Nothing else. Blood by default makes Linux programs for recent processors and glibc 2.36, so `release/build.sh` turns that off. A Raspberry Pi 4 and an old laptop then work too.
-- **Encryption:** Amazon's AWS-LC, through Blood's package `tls.awslc`. That is [temporary](#encryption). The package is unaudited, and the README and every release say so.
+- **Encryption:** [Blood's own TLS](#encryption), which is early pre-alpha and unaudited. The README and every release say so.
 - **Blood version:** pinned, and updated only on purpose.
-- **When Blood can't do something:** report it to the Blood project and wait. The exceptions are the sound output, the [encryption](#encryption) for now, and later the media keys.
+- **When Blood can't do something:** report it to the Blood project and wait. The exceptions are the sound output, and later the media keys.
 
 ### Encryption
 
-**AWS-LC is a temporary solution, to make more stations work.** As soon as Blood can do this by itself, Vamplifier goes back to Blood's own TLS, in the first version after that.
-
-- **Why:** some stations only accept P-384 for their key exchange. Blood's own TLS, `tls.Unaudited`, only offers X25519 and P-256. `tls.awslc` offers all three.
-- **What it costs:** C code in a program that has none otherwise, a download that is larger, and one more licence. It also doesn't renew the keys of a very long connection by itself.
-- **What Blood still lacks:** in 0.0.28 its own TLS knows P-384 already, but `tls.Tls.open_client` has no way to ask for it. [#245](https://github.com/anomalyco/blood/issues/245) is about that.
-- **What stays impossible:** servers without TLS 1.3, see [#177](https://github.com/anomalyco/blood/issues/177). `tls.awslc` doesn't do those either.
-
-Every day, the Daily workflow builds Vamplifier with the newest Blood's own TLS and tries a server that only takes P-384. It opens an issue as soon as that works. Blood leaves P-384 out on purpose unless a program asks for it, so the workflow also opens one when Blood seems to allow asking, or when it can't try that version. To go back:
-
-1. Provide `tls.Unaudited`, or what Blood has by then, instead of `tls.awslc.Sys` and `tls.awslc.Live` in `src/main.blood`.
-2. Build it, and run `test/encryption.sh` on it. If that passes, Blood can do it.
-3. Remove `tls.awslc` from `package.blood`, `release/licences/aws-lc` and its line in `release/build.sh`.
-4. Remove `.github/workflows/daily.yml` and `test/own-encryption.sh`.
-5. Change the warnings in the README and in `release/notes.sh`, and this section.
+- **Some stations only accept P-384** for their key exchange. Blood's own TLS, `tls.Unaudited`, can do that, but leaves it out unless a program asks for it. The layer `EveryKey` in `src/radio/handshake.blood` asks for everything that Blood knows: X25519, P-256 and P-384.
+- **Every build has to prove it:** `test/encryption.sh` tries a server that takes nothing else.
+- **Versions 0.16.0 to 0.17.1 used Amazon's AWS-LC** instead, through Blood's package `tls.awslc`. Until 0.0.29, Blood had no way to ask for P-384. AWS-LC meant C code in a program that has none otherwise, a larger download and one more licence.
+- **What stays impossible:** servers without TLS 1.3, see [#177](https://github.com/anomalyco/blood/issues/177).
 
 ## Releases
 

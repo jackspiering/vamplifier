@@ -360,11 +360,9 @@ Vamplifier keeps its files here:
 ## Security
 
 > [!WARNING]
-> For `https` addresses, Vamplifier uses Amazon's encryption library, AWS-LC, through a package of Blood. Blood's makers call that package [unaudited](https://github.com/anomalyco/blood/releases/tag/v0.0.30), and say not to use it in production.
+> For `https` addresses, Vamplifier uses Blood's own encryption. Its makers call it [early pre-alpha and unaudited](https://github.com/anomalyco/blood/blob/v0.0.30/pkg/http/tls/README.md), and say not to use it in production.
 
 So don't count on it to hide what you listen to, and don't add addresses with a key or password that matters to you. Vamplifier stores them as you typed them. It can't use addresses with a user name in them, such as `https://me:password@example.org`, and never asks for a password itself.
-
-AWS-LC is temporary. Some stations need a kind of encryption that Blood's own library can't offer yet. As soon as it can, Vamplifier goes back to that.
 
 If you find a security problem, please [report it privately](https://github.com/jackspiering/vamplifier/security/advisories/new). Only the latest version gets fixes.
 

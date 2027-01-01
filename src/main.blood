@@ -49,9 +49,7 @@ priv fn front(session: vamplifier.app.Session, watcher: std.sys.SignalWatcher, d
 }
 
 pub fn main() -> u8 {
-    // `tls.awslc` is temporary: it goes back to `tls.Unaudited`, or whatever Blood has by
-    // then, as soon as Blood's own TLS can offer P-384. See "Encryption" in docs/design.md.
-    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.PoolTasks, http.DnsLookup, tls.awslc.Sys, tls.awslc.Live, http.tls.Live, vamplifier.app.Usage } {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.PoolTasks, http.DnsLookup, tls.Unaudited, vamplifier.radio.EveryKey, http.tls.Live, vamplifier.app.Usage } {
         let order = vamplifier.app.read_order(std.os.args()) catch { vamplifier.app.BadOrder { why } => {
             std.sys.Stdio.eprintln("vamp: $why. Try \"vamp help\".")
             return 2
