@@ -114,11 +114,15 @@ jobs:
           tar -xzf vamplifier-linux-*.tar.gz
       - name: Compare what goes in with what comes out
         run: |
-          t() { test/linux-sound.sh vamplifier/vamp "$1" "$2" 10 || failed=1; echo; }
+          # All four at the same time. Each has a PipeWire of its own.
+          t() { test/linux-sound.sh vamplifier/vamp "$1" "$2" 10 > "$1.log" 2>&1 & pids="$pids $!"; }
           t 44100 16
           t 48000 24
           t 96000 24
           t 192000 24
+          # Without its number, `wait` says that all is well.
+          for pid in $pids; do wait "$pid" || failed=1; done
+          cat 44100.log 48000.log 96000.log 192000.log
           exit "${failed-0}"
       - name: Agree on an encryption
         run: test/encryption.sh vamplifier/vamp
