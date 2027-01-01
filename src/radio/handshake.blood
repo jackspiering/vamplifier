@@ -32,6 +32,15 @@ pub layer std.sys.Net.Overhear(ear: std.sync.Mutex<Ear>): std.sys.Net needs { st
     ..
 }
 
+/// Offers every kind of key that Blood knows. Blood leaves P-384 out unless a program asks
+/// for it, and some stations take nothing else.
+pub layer EveryKey: tls.Tls needs { tls.Tls } {
+    fn open_client(name: tls.ServerName, roots: std.sync.Shared<tls.TrustStore>, alpn: [str], sig_schemes: [tls.SigScheme], _groups: [tls.Group], seed: [u8; 32], now: std.time.Timestamp) -> tls.Conn fails { tls.Error } {
+        tls.Tls.open_client(name, roots, alpn, sig_schemes, tls.GROUPS, seed, now)?
+    }
+    ..
+}
+
 priv fn u16_at(b: [u8], at: u64) -> u64 { b[at].to_u64() * 256 + b[at + 1].to_u64() }
 
 /// Reads the server's choice from a TLS 1.3 "server hello", if that's what this is.

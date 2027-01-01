@@ -22,7 +22,17 @@ trap 'exit 1' INT TERM
 export HOME="$dir" XDG_CONFIG_HOME="$dir" XDG_STATE_HOME="$dir" XDG_DATA_HOME="$dir" XDG_CACHE_HOME="$dir"
 
 openssl version
-openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=127.0.0.1 -keyout "$dir/key" -out "$dir/cert" 2> /dev/null
+# By default, this makes a certificate that signs others. Those aren't for servers.
+cat > "$dir/conf" <<'CONF'
+[req]
+distinguished_name = name
+x509_extensions = server
+[name]
+[server]
+basicConstraints = critical, CA:FALSE
+subjectAltName = IP:127.0.0.1
+CONF
+openssl req -x509 -config "$dir/conf" -newkey rsa:2048 -nodes -days 2 -subj /CN=127.0.0.1 -keyout "$dir/key" -out "$dir/cert" 2> /dev/null
 
 # try NAME WANT SERVER_OPTION...
 failed=0

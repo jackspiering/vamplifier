@@ -16,5 +16,5 @@ brew install jackspiering/tap/vamplifier
 If you have it already, use \`brew upgrade vamplifier\`. The [README](https://github.com/jackspiering/vamplifier#install) also explains how to install it without Homebrew.
 
 > [!WARNING]
-> For \`https\` addresses, Vamplifier uses Amazon's AWS-LC through a package of Blood that is unaudited. See [Security](https://github.com/jackspiering/vamplifier#security).
+> For \`https\` addresses, Vamplifier uses Blood's own encryption, which is early pre-alpha and unaudited. See [Security](https://github.com/jackspiering/vamplifier#security).
 EOT
