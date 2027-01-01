@@ -53,8 +53,9 @@ jobs:
           # that is `main`. The button has nothing to compare with.
           BEFORE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
 
-  linux:
-    name: Build (${{ matrix.name }})
+  # Next to the build and not before it, so that the jobs that need the build start sooner.
+  linux-tests:
+    name: Test (${{ matrix.name }})
     needs: changes
     if: needs.changes.outputs.build == 'yes'
     strategy:
@@ -78,8 +79,29 @@ jobs:
           blood check
           blood lint
           blood test
+
+  linux:
+    name: Build (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.build == 'yes'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux x86-64, os: ubuntu-24.04 }
+          - { name: Linux ARM, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Blood
+        run: release/install-blood.sh >> "$GITHUB_PATH"
       - name: Build
-        run: release/build.sh "$COMMIT" out
+        run: |
+          blood pkg fetch
+          release/build.sh "$COMMIT" out
         env:
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -259,7 +281,7 @@ jobs:
   all:
     name: All checks
     if: always()
-    needs: [changes, linux, sound, old-linux, homebrew, scripts]
+    needs: [changes, linux-tests, linux, sound, old-linux, homebrew, scripts]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
