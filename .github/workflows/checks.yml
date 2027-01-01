@@ -1,6 +1,9 @@
 # Builds and tests Vamplifier on every system, and tries the downloads. For every
 # pull request, and before every release. Only "All checks" is required to merge.
 #
+# A pull request doesn't wait for the Mac, because GitHub often has none free. It is
+# still tested there, and a release can't do without.
+#
 # A change to only the pictures or the text skips the builds. GitHub's own filter for
 # files can't do that: "All checks" would never report, and nobody could merge.
 name: Checks
@@ -170,8 +173,8 @@ jobs:
           test/brew.sh "$(release/version.sh)" "file://$PWD/downloads" downloads/SHA256SUMS
 
   # One job for everything, because Macs are scarce: waiting for one can take longer
-  # than the work. This is the oldest macOS we support. The release is also tried on
-  # the newest.
+  # than the work. That is also why a pull request can be merged before this is done.
+  # This is the oldest macOS we support. The release is also tried on the newest.
   mac:
     name: macOS
     needs: changes
@@ -247,10 +250,33 @@ jobs:
           persist-credentials: false
       - run: shellcheck --version && shellcheck -x -S warning release/*.sh test/*.sh
 
+  # What a pull request waits for: everything but the Mac. Every other job has to be in
+  # this list, or nothing waits for it.
   all:
     name: All checks
     if: always()
-    needs: [changes, linux, sound, old-linux, homebrew, mac, scripts]
+    needs: [changes, linux, sound, old-linux, homebrew, scripts]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "Build: $BUILD. Results: $RESULTS"
+          if [ "$BUILD" != no ]; then
+            echo "This doesn't include macOS, which has a line of its own. A release waits for that too." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$BUILD" = no ]; then fine='success|skipped'; else fine=success; fi
+          ! grep -qvE "^(($fine) )+$" <<< "$RESULTS "
+        env:
+          BUILD: ${{ needs.changes.outputs.build }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+
+  # What a release waits for. A job of its own, because "All checks" can't wait for the
+  # Mac only sometimes. Without it, a Mac that GitHub cancelled or skipped might not
+  # count as a failure.
+  all-and-mac:
+    name: All checks and macOS
+    if: always() && github.event_name != 'pull_request'
+    needs: [changes, all, mac]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
