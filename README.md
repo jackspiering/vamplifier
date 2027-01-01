@@ -388,7 +388,7 @@ Do you like it? A star helps others to find it. And if you miss something, [tell
 
 ## Build it yourself
 
-You need `git` and `curl`. On Linux you also need Clang 16 or newer, with `lld`. On Debian 13 and Ubuntu 24.04, this installs all of them:
+You need `git` and `curl`. On a Mac you also need Apple Clang 17 or newer, which comes with Xcode 16.3. On Linux you also need Clang with `lld`: version 16 or newer on x86-64, and 18 or newer on ARM. On Debian 13 and Ubuntu 24.04, this installs all of them:
 
 ```sh
 sudo apt install git curl clang lld
