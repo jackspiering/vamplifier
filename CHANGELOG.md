@@ -1,5 +1,12 @@
 # What changed
 
+## 0.17.2
+
+This version moves to a newer Blood.
+
+- Stations and playlists that only have an IPv6 address work now, if your network has IPv6
+- Built with Blood 0.0.30
+
 ## 0.17.1
 
 This version only fixes problems. A broken or hostile station or playlist could cause most of them, so please update.

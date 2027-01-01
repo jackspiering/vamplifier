@@ -567,9 +567,15 @@ test "a sample rate that no music has is refused" {
     }
 }
 
-/// A public address for one name, and for the others their own.
+/// A public address for two names, and for the others their own.
 priv layer Signpost: http.HostLookup {
-    fn resolve(host: str) -> Vec<str> fails { http.FetchError } { [if host == "public.example" { "93.184.215.14" } else { host.clone() }] }
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        [match host {
+            "public.example" => "93.184.215.14",
+            "public6.example" => "2606:2800:21f:cb07:6820:80da:af6b:8b2c",
+            _ => host.replace("[", "").replace("]", ""),
+        }]
+    }
 }
 
 /// Leads every connection to this computer.
@@ -618,10 +624,17 @@ test "a server on the internet can't send us into the local network" {
             ("public.example", "192.168.1.1", true, no.clone()),
             ("public.example", "192.168.1.1", false, no.clone()),
             ("192.168.1.1", "192.168.1.2", false, no.clone()),
+            ("public6.example", "192.168.1.1", true, no.clone()),
+            ("public.example", "[::1]", true, no.clone()),
+            ("public.example", "[fd00::1]", true, no.clone()),
+            ("public.example", "[fe80::1]", true, no.clone()),
+            ("public.example", "[::ffff:192.168.1.1]", true, no.clone()),
             // Your own stations may be there, and may move around there.
             ("192.168.1.1", "192.168.1.2", true, "open"),
             ("192.168.1.1", "public.example", true, "open"),
+            ("192.168.1.1", "[fd00::1]", true, "open"),
             ("public.example", "public.example", false, "open"),
+            ("public.example", "public6.example", false, "open"),
         ] { std.test.assert_eq("$from to $to, $own", sent_on(from, to, own)?, want.clone()) }
     }
 }
