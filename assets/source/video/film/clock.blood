@@ -1,0 +1,37 @@
+/// When everything happens, in seconds. 120 beats per minute, so a beat is half a second
+/// and a bar is two. The picture and the soundtrack both read these.
+namespace bloodshot.vamplifier
+
+priv const END: f64 = 36.0
+
+/// The radio loses its blood.
+priv const DRAIN: f64 = 1.75
+/// The six bars of the Fang V, a pair at a time: outside, middle, fangs.
+priv const BITE: [f64; 3] = [4.0, 4.5, 5.0]
+/// The whole logo.
+priv const NAME: f64 = 6.0
+priv const PROMPT: f64 = 8.0
+priv const TYPED: [f64; 4] = [8.25, 8.375, 8.5, 8.6875]
+priv const OPENED: f64 = 9.0
+/// Enter, on a station.
+priv const ENTER: f64 = 11.0
+/// The music starts. Then the whole player, and then only the quality.
+priv const DROP: f64 = 12.0
+priv const WHOLE: f64 = 13.0
+priv const QUALITY: f64 = 14.5
+priv const FLAC: f64 = 16.0
+priv const STATIONS: f64 = 18.0
+priv const RATES: f64 = 20.0
+priv const PRIVACY: [f64; 3] = [24.0, 25.0, 26.0]
+priv const BLOOD: f64 = 28.0
+priv const LOGO: f64 = 30.0
+priv const LAST: f64 = 34.0
+
+/// How many rows the cursor goes down in the player, and when it takes each one: like a
+/// key that you hold, a first step, a short wait, and then the rest.
+priv const STEPS: u64 = 14
+priv fn step_at(i: u64) -> f64 {
+    if i == 0 { 9.5 } else { 9.75 + (i - 1).to_f64() * 0.078125 }
+}
+
+priv fn ns(s: f64) -> u64 { bloodshot.sec(s) }

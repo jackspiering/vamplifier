@@ -1,0 +1,380 @@
+/// The scenes, in the order of the film. The stage is 960 by 540 points.
+namespace bloodshot.vamplifier
+
+/// The words, shaped once.
+priv struct Words {
+    priv most: bloodshot.DisplayLine
+    priv sucks: bloodshot.DisplayLine
+    priv music: bloodshot.DisplayLine
+    priv hifi: bloodshot.DisplayLine
+    priv drinks: bloodshot.DisplayLine
+    priv flac: bloodshot.DisplayLine
+    priv hundred: bloodshot.DisplayLine
+    priv lossless: bloodshot.DisplayLine
+    priv upto: bloodshot.DisplayLine
+    priv rates: Vec<bloodshot.DisplayLine>
+    priv notone: bloodshot.DisplayLine
+    priv privacy: Vec<bloodshot.DisplayLine>
+    priv never: bloodshot.DisplayLine
+    priv written: bloodshot.DisplayLine
+    priv blood: bloodshot.DisplayLine
+    priv language: bloodshot.DisplayLine
+    priv tagline: bloodshot.DisplayLine
+}
+
+pub struct Film {
+    priv zoom: bloodshot.Prop
+    priv logo: Logo
+    priv levels: Levels
+    priv browsing: Screen
+    priv starting: Screen
+    priv playing: Screen
+    priv names: Vec<str>
+    priv bits: Vec<str>
+    priv words: Words
+    priv sent_w: f32
+    priv brew_w: f32
+    priv url_w: f32
+}
+
+priv fn middle(l: bloodshot.DisplayLine, y: f32, ink: ui.Color) -> Spot { Spot { x: 480.0 - l.width_pt * 0.5, y, ink } }
+
+/// Small words that fade in while they come up a little.
+priv fn caption(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, key: str, text: str, spec: bloodshot.TextSpec, t: f32, at: f64) {
+    let u = land(t, at, 0.4)
+    if u <= 0.02 { return }
+    let ink = ui.Color { a: ui.clamp01(u * 1.2), ..spec.ink }
+    bloodshot.draw_text(mut v, mut st, key, text, bloodshot.TextSpec { y: spec.y + 10.0 * (1.0 - u), ink, ..spec })
+}
+
+// ── 0 to 4: most radio ────────────────────────────────────────────────────────
+
+/// Something that looks like music.
+priv fn busy(i: u64, t: f32) -> f32 {
+    let x = i.to_f32()
+    let beat = 1.0 - bloodshot.ease_at(bloodshot.Ease.snap(), std.f32.fract(t * 2.0)) * 0.20
+    let a = std.f32.sin(x * 0.71 + t * 4.3) * 0.5 + 0.5
+    let b = std.f32.sin(x * 1.93 - t * 2.9) * 0.5 + 0.5
+    let c = std.f32.sin(x * 0.23 + 0.6) * 0.5 + 0.5
+    (0.16 + 0.34 * a + 0.24 * b + 0.26 * c) * beat
+}
+
+priv fn scene_radio(f: Film, t: f32, mut st: bloodshot.Stage) {
+    let w = f.words
+    let grey = rgb(0x54494c)
+    rise(mut st, w.most, Spot { x: 72.0, y: 128.0, ink: rgb(BONE) }, t, 0.0)
+    let big = Spot { x: 72.0, y: 244.0, ink: rgb(RED) }
+    if t < DRAIN.to_f32() {
+        rise(mut st, w.sucks, big, t, 0.45)
+    } else {
+        let high = big.y - w.sucks.face.size_pt * 0.80
+        let level = mix(high, big.y + w.sucks.face.size_pt * 0.06, glide(t, DRAIN, 1.6))
+        draw_words(mut st, w.sucks, Spot { ink: grey, cut: .Some(above(level)), ..big })
+        draw_words(mut st, w.sucks, Spot { cut: .Some(below(level)), ..big })
+    }
+    rise(mut st, w.music, Spot { x: 72.0, y: 312.0, ink: rgb(BONE) }, t, 0.95)
+
+    let n: u64 = 48
+    let pitch: f32 = 816.0 / n.to_f32()
+    for i in 0..n {
+        let empties = DRAIN + 1.35 * i.to_f64() / n.to_f64()
+        let h = 124.0 * busy(i, std.num.min(t, empties.to_f32())) * land(t, 0.1 + 0.008 * i.to_f64(), 0.5)
+        let x = 72.0 + pitch * i.to_f32()
+        box(mut st, x, 486.0 - h, pitch * 0.56, h, rgb(0x2e2328), 1.0)
+        let left = h * (1.0 - glide(t, empties, 0.45))
+        box(mut st, x, 486.0 - left, pitch * 0.56, left, rgb(RED), 1.0)
+    }
+    // The last drop.
+    let fall = t - 3.30
+    if fall > 0.0 {
+        let grow = ui.clamp01(fall / 0.14)
+        let down = std.num.max(fall - 0.10, 0.0)
+        drop(mut st, 846.0, 246.0 + 1500.0 * down * down, 7.5 * grow, 23.0 * grow, rgb(RED), 1.0)
+    }
+}
+
+// ── 4 to 8: the logo ──────────────────────────────────────────────────────────
+
+priv const BIG_MARK: f32 = 0.307
+
+priv fn letters(mut st: bloodshot.Stage, l: Logo, at: Spot) {
+    for p in l.letters { draw_piece(mut st, p, at) }
+}
+
+priv fn scene_bite(f: Film, t: f32, mut st: bloodshot.Stage) {
+    if t >= NAME.to_f32() {
+        let s = 600.0 / LOGO_WIDE * (1.0 + 0.06 * (1.0 - land(t, NAME, 0.45)))
+        let at = Spot { x: 480.0 - LOGO_WIDE * 0.5 * s, y: 234.0 - MARK_Y * s, s, ink: rgb(RED) }
+        for p in f.logo.bars { draw_piece(mut st, p, at) }
+        let wipe = glide(t, NAME, 0.6)
+        letters(mut st, f.logo, Spot { cut: .Some(left_of(at.x + s * mix(1120.0, LOGO_WIDE + 10.0, wipe))), ..at })
+        rise(mut st, f.words.hifi, middle(f.words.hifi, 346.0, rgb(BONE)), t, NAME + 0.4)
+        return
+    }
+    let hit: f32 = 0.0
+    for b in BITE { if t >= b.to_f32() { hit = 1.0 - land(t, b, 0.40) } }
+    let s = BIG_MARK * (1.0 + 0.055 * hit)
+    let at = Spot { x: 480.0 - MARK_X * s, y: 266.0 - MARK_Y * s, s, ink: rgb(RED) }
+    for i in 0..f.logo.bars.len() {
+        let p = f.logo.bars[i]
+        let bite = land(t, BITE[i % 3], 0.34)
+        if bite <= 0.001 { continue }
+        if bite >= 0.9995 {
+            draw_piece(mut st, p, at)
+        } else {
+            draw_piece(mut st, p, Spot { cut: .Some(above(at.y + s * mix(p.top, p.bottom, bite))), ..at })
+        }
+    }
+}
+
+// ── 8 to 16: the player ───────────────────────────────────────────────────────
+
+/// How the player is in the picture, from a moment on: where the camera looks, how much it
+/// enlarges, and how much closer it comes during the shot.
+@derive(Copy)
+priv struct Shot { priv at: f64, priv x: f32, priv y: f32, priv zoom: f32, priv more: f32, priv long: f32 }
+
+priv const SHOTS: [Shot; 5] = [
+    Shot { at: PROMPT, x: 186.0, y: 74.0, zoom: 4.5, more: 0.055, long: 1.0 }
+    Shot { at: OPENED, x: 480.0, y: 270.0, zoom: 1.0, more: 0.055, long: 2.0 }
+    Shot { at: ENTER, x: 296.0, y: 402.0, zoom: 2.3, more: 0.09, long: 2.0 }
+    Shot { at: WHOLE, x: 480.0, y: 270.0, zoom: 1.0, more: 0.045, long: 1.5 }
+    Shot { at: QUALITY, x: 697.0, y: 404.0, zoom: 2.35, more: 0.055, long: 1.5 }
+]
+
+/// `t` is the time of the frame: a terminal has no motion blur.
+priv fn scene_player(f: Film, now: f32, t: f32, mut st: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let shot = SHOTS[0]
+    for other in SHOTS { if t >= other.at.to_f32() { shot = other } }
+    // The camera itself stands still, because it draws small letters anew for every size, and
+    // then they shake. So the finished picture comes closer.
+    let s = 1.0 + shot.more * part(now, shot.at, shot.long)
+    st.layer_begin(v, bloodshot.gpu.LayerTransform { sx: s, sy: s, anchor_x: shot.x, anchor_y: shot.y })
+    st.bleed_begin(v)
+    terminal(mut v, mut st)
+    if t < OPENED.to_f32() {
+        write(mut v, mut st, "sign", "$", cell_x(1), 0, rgb(SOFT))
+        let n: u64 = 0
+        for at in TYPED { if t >= at.to_f32() { n += 1 } }
+        if n > 0 { write(mut v, mut st, "typed", ["v", "va", "vam", "vamp"][n - 1], cell_x(3), 0, rgb(BONE)) }
+        box(mut st, cell_x(3 + n), cell_y(0) + 1.5, CELL_W, CELL_H - 3.0, rgb(RED), 1.0)
+    } else {
+        let cursor = LIST_TOP
+        for i in 0..STEPS { if t >= step_at(i).to_f32() { cursor += 1 } }
+        let page = if t < ENTER.to_f32() { f.browsing } else if t < DROP.to_f32() { f.starting } else { f.playing }
+        screen(mut v, mut st, page, cursor, LIST_END - 1)
+        player_wave(mut st, f.levels, t, land(t, DROP, 0.15))
+    }
+    st.bleed_end(v)
+    st.layer_end(v)
+}
+
+// ── 16 to 18: only FLAC ───────────────────────────────────────────────────────
+
+priv fn scene_flac(f: Film, t: f32, mut st: bloodshot.Stage) {
+    let w = f.words
+    rise(mut st, w.drinks, middle(w.drinks, 124.0, rgb(BONE)), t, 15.95)
+    let at = middle(w.flac, 406.0, rgb(0x3a1822))
+    let high = at.y - w.flac.cap_pt - 8.0
+    let since = std.num.max(t - 16.25, 0.0)
+    let level = mix(at.y + 8.0, high, glide(t, 16.25, 1.0))
+    let tilt = 0.11 * std.f32.sin(since * 10.5) * std.f32.exp(-1.5 * since)
+    draw_words(mut st, w.flac, at)
+    draw_words(mut st, w.flac, Spot { ink: rgb(RED), cut: .Some(Cut { nx: tilt, ny: -1.0, d: tilt * 480.0 - level }), ..at })
+    // There is more where that came from.
+    let up = glide(t, 17.25, 0.72)
+    if up <= 0.0 { return }
+    let n: u64 = 48
+    let step: f32 = 960.0 / n.to_f32()
+    for i in 0..n {
+        let x0 = step * i.to_f32()
+        let y0 = mix(575.0, -40.0, up) + 15.0 * std.f32.sin(x0 * 0.0125 + t * 9.0) + 7.0 * std.f32.sin(x0 * 0.031 - t * 13.0)
+        let x1 = x0 + step
+        let y1 = mix(575.0, -40.0, up) + 15.0 * std.f32.sin(x1 * 0.0125 + t * 9.0) + 7.0 * std.f32.sin(x1 * 0.031 - t * 13.0)
+        if y0 > 541.0 && y1 > 541.0 { continue }
+        paint(mut st, Tri { ax: x0, ay: y0, bx: x1, by: y1, cx: x1, cy: 620.0, flags: BC | CA }, rgb(RED), 1.0)
+        paint(mut st, Tri { ax: x0, ay: y0, bx: x1, by: 620.0, cx: x0, cy: 620.0, flags: AB | BC | CA }, rgb(RED), 1.0)
+    }
+}
+
+// ── 18 to 20: the stations ────────────────────────────────────────────────────
+
+priv fn scene_stations(f: Film, t: f32, mut st: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let w = f.words
+    draw_words(mut st, w.hundred, Spot { x: 64.0, y: 312.0, ink: rgb(BONE) })
+    rise(mut st, w.lossless, Spot { x: 68.0, y: 372.0, ink: rgb(BONE) }, t, 18.1)
+    // They stay where they appear. A list that races by flickers, and not everybody can stand that.
+    let pitch: f32 = 27.0
+    st.bleed_begin(v)
+    for i in 0..f.names.len() {
+        let row = i / 2
+        let u = land(t, 18.05 + 0.045 * row.to_f64() + 0.06 * (i % 2).to_f64(), 0.35)
+        if u <= 0.02 { continue }
+        let y = -8.0 + row.to_f32() * pitch + 7.0 * (1.0 - u) - 5.0 * part(t, STATIONS, 2.0)
+        let ink = ui.Color { a: ui.clamp01(u * 1.2), ..rgb(BONE) }
+        bloodshot.draw_text(mut v, mut st, "n${i}", f.names[i], bloodshot.TextSpec { x: 556.0 + 200.0 * (i % 2).to_f32(), y, size_pt: 16.0, face: RUBIK, ink })
+    }
+    st.bleed_end(v)
+}
+
+// ── 20 to 22: the resolution ──────────────────────────────────────────────────
+
+priv fn scene_rates(f: Film, t: f32, mut st: bloodshot.Stage) {
+    let w = f.words
+    let which: u64 = if t < 20.5 { 0 } else if t < 21.0 { 1 } else { 2 }
+    draw_words(mut st, w.upto, Spot { x: 72.0, y: 110.0, ink: rgb(SOFT_ON_BONE) })
+    draw_words(mut st, w.rates[which], Spot { x: 72.0, y: 200.0, ink: rgb(NIGHT) })
+    let n: u64 = [44u64, 96, 192][which]
+    let since = t - 20.0
+    let punch = 1.0 + 0.10 * (1.0 - land(t, 20.0 + 0.5 * which.to_f64(), 0.35))
+    for i in 0..n {
+        let u = (i.to_f32() + 0.5) / n.to_f32()
+        let a = std.f32.sin(u * 15.0 + since * 2.2) * 0.60 + std.f32.sin(u * 39.0 - since * 3.1) * 0.26 + std.f32.sin(u * 74.0 + since * 4.0) * 0.14
+        let y = 376.0 - 104.0 * punch * a * std.f32.sin(u * std.f32.PI)
+        let x = 72.0 + 816.0 * u
+        let wide = std.num.min(816.0 / n.to_f32() * 0.42, 3.0)
+        let r = std.num.min(816.0 / n.to_f32() * 0.72, 7.0) * 0.5
+        box(mut st, x - wide * 0.5, std.num.min(y, 376.0), wide, (y - 376.0).abs(), rgb(RED), 0.55)
+        box(mut st, x - r, y - r, 2.0 * r, 2.0 * r, rgb(RED), 1.0)
+    }
+}
+
+// ── 22 to 24: not one bit ─────────────────────────────────────────────────────
+
+priv fn scene_bits(f: Film, t: f32, mut st: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let w = f.words
+    rise(mut st, w.notone, Spot { x: 72.0, y: 142.0, ink: rgb(BONE) }, t, 21.95)
+    let label = bloodshot.TextSpec { y: 196.0, size_pt: 19.0, face: RUBIK, ink: rgb(SOFT) }
+    let right: f32 = 888.0 - f.sent_w
+    caption(mut v, mut st, "from", "What the station sends", bloodshot.TextSpec { x: 72.0, ..label }, t, 22.15)
+    caption(mut v, mut st, "to", "What your system gets", bloodshot.TextSpec { x: right, ..label }, t, 22.45)
+    caption(mut v, mut st, "volume", "at 100% volume", bloodshot.TextSpec { x: 72.0, y: 462.0, ..label }, t, 23.0)
+    for i in 0..f.bits.len() {
+        let here = bloodshot.TextSpec { x: 72.0, y: 236.0 + 40.0 * i.to_f32(), size_pt: 30.0, face: MONO, ink: rgb(BONE) }
+        let start = 22.15 + 0.07 * i.to_f64()
+        if t < start.to_f32() { continue }
+        bloodshot.draw_text(mut v, mut st, "s${i}", f.bits[i], here)
+        let go = start + 0.22
+        let u = land(t, go, 0.6)
+        if u > 0.02 {
+            bloodshot.draw_text(mut v, mut st, "g${i}", f.bits[i], bloodshot.TextSpec { x: right - 150.0 * (1.0 - u), ink: ui.Color { a: ui.clamp01(u * 1.1), ..here.ink }, ..here })
+        }
+    }
+    let same = land(t, 23.25, 0.35)
+    if same > 0.001 {
+        box(mut st, 480.0 - 24.0 * same, 312.0, 48.0 * same, 10.0, rgb(RED), 1.0)
+        box(mut st, 480.0 - 24.0 * same, 334.0, 48.0 * same, 10.0, rgb(RED), 1.0)
+    }
+}
+
+// ── 24 to 28: no reflection ───────────────────────────────────────────────────
+
+priv fn scene_privacy(f: Film, t: f32, mut st: bloodshot.Stage) {
+    let which: u64 = if t < 25.0 { 0 } else if t < 26.0 { 1 } else { 2 }
+    let l = f.words.privacy[which]
+    let start = PRIVACY[which] - 0.06
+    let ground: f32 = 334.0
+    let shade = rgb(0x5b3480)
+    box(mut st, 0.0, ground, 960.0, 230.0, shade, 1.0)
+    // Room for the tail of a g.
+    let at = middle(l, ground - 25.0, rgb(BONE))
+    let size = l.face.size_pt
+    for i in 0..l.len() {
+        if l.layout.clusters[i].space { continue }
+        let u = land(t, start + 0.010 * i.to_f64(), 0.42)
+        if u <= 0.001 { continue }
+        let down = size * (1.0 - u)
+        draw_letter(mut st, l, i, Spot { y: at.y + down, cut: .Some(above(ground)), ..at })
+        if which < 2 {
+            draw_letter(mut st, l, i, Spot { y: ground + 21.0 - down * 0.85, sy: -0.85, alpha: 0.50, cut: .Some(below(ground)), ..at })
+        }
+    }
+    if which < 2 {
+        let clear = ui.Color { a: 0.0, ..shade }
+        fade_box(mut st, 0.0, ground, 960.0, size * 0.92, clear, shade, 1.0)
+    }
+    rise(mut st, f.words.never, middle(f.words.never, 430.0, rgb(BONE)), t, 26.75)
+}
+
+// ── 28 to 30: Blood ───────────────────────────────────────────────────────────
+
+/// Half the width of a drip at `u` of its length: wide where it leaves the letter, thin in the
+/// middle and round at the end.
+priv fn drip_half(u: f32, long: f32, r: f32) -> f32 {
+    let down = u * long
+    let top = 1.25 * r * std.f32.exp(-down / (0.9 * r))
+    let low = long - down
+    let bulb = std.f32.exp(-low * low / (r * r * 9.0))
+    let body = 0.72 * r + top + 0.46 * r * bulb
+    // The last piece is a half circle.
+    let round = 1.18 * r
+    if low >= round { body } else { body * std.f32.sqrt(std.num.max(1.0 - (1.0 - low / round) * (1.0 - low / round), 0.0)) }
+}
+
+priv fn drip(mut st: bloodshot.Stage, x: f32, y: f32, r: f32, long: f32, ink: ui.Color) {
+    let n: u64 = 44
+    for i in 0..n {
+        // More steps near the end, which is round.
+        let a = i.to_f32() / n.to_f32()
+        let b = (i + 1).to_f32() / n.to_f32()
+        let ua = 1.0 - (1.0 - a) * (1.0 - a)
+        let ub = 1.0 - (1.0 - b) * (1.0 - b)
+        let wa = drip_half(ua, long, r)
+        let wb = drip_half(ub, long, r)
+        let ya = y + ua * long
+        let yb = y + ub * long
+        // Only the sides are an edge: the rest is inside the drip.
+        paint(mut st, Tri { ax: x - wa, ay: ya, bx: x + wa, by: ya, cx: x + wb, cy: yb, flags: AB | CA }, ink, 1.0)
+        paint(mut st, Tri { ax: x - wa, ay: ya, bx: x + wb, by: yb, cx: x - wb, cy: yb, flags: AB | BC }, ink, 1.0)
+    }
+}
+
+priv fn scene_blood(f: Film, t: f32, mut st: bloodshot.Stage) {
+    let w = f.words
+    rise(mut st, w.written, middle(w.written, 104.0, rgb(NIGHT)), t, 27.95)
+    let at = middle(w.blood, 346.0, rgb(RED))
+    let since = std.num.max(t - 28.12, 0.0)
+    // Which letter, where in its width, how thick and how far.
+    let drips: [(u64, f32, f32, f32); 7] = [(0, -0.24, 7.5, 64.0), (0, 0.12, 5.0, 28.0), (1, 0.0, 8.5, 88.0), (2, 0.02, 7.0, 46.0), (3, -0.06, 8.0, 72.0), (4, -0.10, 5.5, 34.0), (4, 0.26, 7.5, 58.0)]
+    for (letter, side, r, far) in drips {
+        let x = at.x + w.blood.cluster_mid_x(letter) + side * w.blood.layout.clusters[letter].advance * w.blood.up
+        let long = 14.0 + far * (1.0 - std.f32.exp(-since * (1.1 + r * 0.06)))
+        drip(mut st, x, at.y - 8.0, r, long, rgb(RED))
+    }
+    draw_words(mut st, w.blood, at)
+    rise(mut st, w.language, middle(w.language, 490.0, rgb(NIGHT)), t, 28.55)
+}
+
+// ── 30 to 36: where to get it ─────────────────────────────────────────────────
+
+priv fn scene_logo(f: Film, t: f32, mut st: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let s = 640.0 / LOGO_WIDE * (1.0 + 0.05 * (1.0 - land(t, LOGO, 0.5)))
+    let at = Spot { x: 480.0 - LOGO_WIDE * 0.5 * s, y: 136.0 - MARK_Y * s, s, ink: rgb(RED) }
+    for p in f.logo.bars { draw_piece(mut st, p, at) }
+    letters(mut st, f.logo, at)
+
+    let l = f.words.tagline
+    let line = middle(l, 258.0, rgb(BONE))
+    for i in 0..l.len() {
+        if l.layout.clusters[i].space { continue }
+        let u = land(t, 30.45 + 0.014 * i.to_f64(), 0.45)
+        if u <= 0.001 { continue }
+        // "bite" is red, as it always is.
+        let ink = if i >= 14 && i < 18 { rgb(RED) } else { rgb(BONE) }
+        let y = line.y + 44.0 * (1.0 - u)
+        draw_letter(mut st, l, i, Spot { y, ink, cut: if u >= 0.9995 { .None } else { .Some(above(line.y + 11.0)) }, ..line })
+    }
+
+    let u = land(t, 31.45, 0.4)
+    if u > 0.02 {
+        let wide = f.brew_w + 48.0
+        let plate = ui.Color { a: u, ..rgb(0x2a1a22) }
+        let _ = bloodshot.draw_panel(mut v, "plate", ui.Rect.new(480.0 - wide * 0.5, 300.0 + 10.0 * (1.0 - u), wide, 44.0), bloodshot.PanelSpec { radius: 9.0, fill: plate })
+        caption(mut v, mut st, "brew", BREW, bloodshot.TextSpec { x: 480.0 - f.brew_w * 0.5, y: 310.0, size_pt: 19.0, face: MONO, ink: rgb(BONE) }, t, 31.45)
+    }
+    caption(mut v, mut st, "url", URL, bloodshot.TextSpec { x: 480.0 - f.url_w * 0.5, y: 359.0, size_pt: 16.0, face: MONO, ink: rgb(SOFT) }, t, 31.95)
+    wave(mut st, f.levels, t, WaveSpec { x: 0.0, y: 484.0, w: 960.0, up: 74.0, down: 42.0, count: 81, fill: 0.5, flat: 1.5 })
+}
+
+priv const BREW: str = "brew install jackspiering/tap/vamplifier"
+priv const URL: str = "github.com/jackspiering/vamplifier"

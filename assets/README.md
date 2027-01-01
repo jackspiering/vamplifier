@@ -124,10 +124,26 @@ The script uses resvg for SVG rendering and FontTools for text outlines. It asse
 |---|---|---|
 | [README.md](README.md) | Markdown | Usage and file inventory |
 | [contact-sheet.png](contact-sheet.png) | 2400 × 4523 px | Paired light and dark previews |
-| [source/build.py](source/build.py) | 24,632 bytes | Build, verification and ZIP creation |
+| [source/build.py](source/build.py) | 25,660 bytes | Build, verification and ZIP creation |
 | [source/Rubik-Bold.ttf](source/Rubik-Bold.ttf) | 140,396 bytes | Openly licensed font |
 | [source/OFL.txt](source/OFL.txt) | 4,110 bytes | Font copyright and licence |
 | [source/masters/mark.svg](source/masters/mark.svg) | 460 bytes | Approved mark master |
 | [source/masters/mark-small.svg](source/masters/mark-small.svg) | 337 bytes | Approved mark-small master |
 | [source/masters/wordmark.svg](source/masters/wordmark.svg) | 3,028 bytes | Approved wordmark master |
 | [source/masters/lockup-horizontal.svg](source/masters/lockup-horizontal.svg) | 3,508 bytes | Approved lockup-horizontal master |
+| [video/vamplifier.mp4](video/vamplifier.mp4) | 12,399,915 bytes | Film of 36 seconds, 1920 × 1080 at 60 frames a second |
+| [video/soundtrack.flac](video/soundtrack.flac) | 3,909,918 bytes | Its soundtrack |
+| [video/poster.png](video/poster.png) | 304,167 bytes | A picture of its last scene |
+| [source/video/README.md](source/video/README.md) | 1,396 bytes | How the film is made |
+| [source/video/render.sh](source/video/render.sh) | 2,569 bytes | Renders the film |
+| [source/video/Dockerfile](source/video/Dockerfile) | 757 bytes | What that needs |
+| [source/video/film/main.blood](source/video/film/main.blood) | 8,949 bytes | Camera, cuts and start of the film |
+| [source/video/film/scenes.blood](source/video/film/scenes.blood) | 19,161 bytes | Scenes of the film |
+| [source/video/film/player.blood](source/video/film/player.blood) | 7,629 bytes | The player in the film |
+| [source/video/film/ink.blood](source/video/film/ink.blood) | 16,033 bytes | Shapes, letters and the wave |
+| [source/video/film/score.blood](source/video/film/score.blood) | 8,466 bytes | The soundtrack as code |
+| [source/video/film/clock.blood](source/video/film/clock.blood) | 1,333 bytes | When everything happens |
+| [source/video/player/browsing.ansi](source/video/player/browsing.ansi) | 4,728 bytes | Recording of the player, in the list |
+| [source/video/player/starting.ansi](source/video/player/starting.ansi) | 4,749 bytes | Recording of the player, connecting |
+| [source/video/player/playing.ansi](source/video/player/playing.ansi) | 7,191 bytes | Recording of the player, with music |
+| [source/video/player/stations.txt](source/video/player/stations.txt) | 9,708 bytes | Names of the stations |

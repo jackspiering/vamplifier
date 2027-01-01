@@ -1,0 +1,170 @@
+/// The soundtrack: a thin little radio tune that dies, a bite, a heartbeat, and then a
+/// harpsichord in D minor over drums, as a vampire would have it.
+namespace bloodshot.vamplifier
+
+/// Dm, B flat, G minor and A: the lowest note, and the four notes of the arpeggio.
+priv const ROOTS: [f32; 4] = [38.0, 34.0, 31.0, 33.0]
+priv const CHORDS: [[f32; 4]; 4] = [
+    [62.0, 65.0, 69.0, 74.0],
+    [62.0, 65.0, 70.0, 74.0],
+    [62.0, 67.0, 70.0, 74.0],
+    [61.0, 64.0, 69.0, 73.0],
+]
+/// Which note of the chord each sixteenth plays. 4 is the second one, an octave up.
+priv const ARP: [u64; 16] = [0, 1, 2, 3, 2, 1, 4, 3, 0, 2, 1, 3, 2, 4, 3, 1]
+
+priv fn radio_tune(mut sc: audio.Score) {
+    // A cheerful tune with most of its sound thrown away.
+    let tune: [(f64, f32); 6] = [(0.25, 77.0), (0.5, 81.0), (0.75, 77.0), (1.0, 79.0), (1.25, 76.0), (1.5, 72.0)]
+    for (at, midi) in tune {
+        sc.chip_note(audio.ChipSpec { at_ns: ns(at), dur_ns: ns(0.19), midi, vel: 0.42, duty: .Duty25, room: 0.05 })
+        sc.chip_note(audio.ChipSpec { at_ns: ns(at), dur_ns: ns(0.19), midi: midi - 24.0, vel: 0.40, wave: .Triangle, room: 0.0 })
+    }
+    // The last note runs empty.
+    sc.chip_note(audio.ChipSpec {
+        at_ns: ns(DRAIN), dur_ns: ns(1.7), midi: 74.0, vel: 0.44, duty: .Duty25, decay_ms: 1900.0, sustain: 0.0
+        glide_st: -34.0, glide_ms: 1650.0, release_ms: 60.0, room: 0.10
+    })
+}
+
+priv fn heartbeat(mut sc: audio.Score, at: f64, vel: f32) {
+    let kit = audio.Rack.braun_kit().tight(0.55).punch(0.35).bright(0.10)
+    sc.drum_hit(audio.DrumSpec { rack: kit, at_ns: ns(at), role: .Kick, vel, pitch_st: -5.0 })
+    sc.drum_hit(audio.DrumSpec { rack: kit, at_ns: ns(at + 0.22), role: .Kick, vel: vel * 0.68, pitch_st: -7.0 })
+}
+
+priv fn harpsichord_bar(mut sc: audio.Score, at: f64, chord: u64, vel: f32, up: f32) {
+    let notes = CHORDS[chord]
+    for i in 0..16 {
+        let k = ARP[i]
+        let midi = if k == 4 { notes[1] + 12.0 } else { notes[k] }
+        let accent: f32 = if i % 4 == 0 { 1.0 } else if i % 2 == 0 { 0.80 } else { 0.66 }
+        let pan: f32 = if i % 2 == 0 { -0.24 } else { 0.24 }
+        let note = audio.PluckSpec.harpsichord(ns(at + i.to_f64() * 0.125), midi + up, vel * accent)
+        sc.string_pluck(audio.PluckSpec { pan, ..note })
+    }
+}
+
+priv fn bass_bar(mut sc: audio.Score, at: f64, root: f32) {
+    let rack = audio.Rack.warm_analog_sub()
+    // Off the beat, so the kick has the beat to itself.
+    for i in 0..4 {
+        let beat = at + i.to_f64() * 0.5
+        sc.bass_note_ns(rack, ns(beat + 0.25), ns(0.21), root, 0.78, 0.0)
+        if i == 3 { sc.bass_note_ns(rack, ns(beat + 0.375), ns(0.10), root + 12.0, 0.52, 0.0) }
+    }
+}
+
+priv fn choir(mut sc: audio.Score, at: f64, long: f64, chord: u64, vel: f32) {
+    let notes = CHORDS[chord]
+    for i in 0..3 {
+        sc.vocal_note(audio.VocalSpec {
+            at_ns: ns(at), dur_ns: ns(long), midi: notes[i] - (if i == 0 { 12.0 } else { 0.0 }), vel
+            pan: -0.5 + 0.5 * i.to_f32(), vowel: .O, vowel_end: .A, attack_ms: 180.0, release_ms: 420.0, room: 0.7
+        })
+    }
+}
+
+priv fn soundtrack() -> audio.Buffer {
+    let sc = audio.Score.new(audio.Groove.straight(120.0), audio.Key.harmonic_minor(2u8), ns(END))
+    sc.master_target(-15.0, -1.5)
+    sc.sidechain_pump_db(-4.0)
+    sc.space(2.6, 18.0, 0.55, 1.1)
+    let kit = audio.Rack.braun_kit()
+    let foley = audio.Rack.hardware_foley()
+
+    radio_tune(mut sc)
+    sc.swell(audio.SwellCue { end_ns: ns(BITE[0]), len_ns: ns(0.45), midi: 50.0, gain_db: -9.0, breath: 0.7 })
+
+    // The bite: every pair of bars lands a little heavier.
+    for i in 0..3 {
+        let at = ns(BITE[i])
+        sc.modal_hit(audio.ModalSpec { at_ns: at, midi: 62.0 + 3.0 * i.to_f32(), vel: 0.50 + 0.10 * i.to_f32(), material: .Metal, bright: 0.7, room: 0.5 })
+        sc.boom(audio.BoomSpec { at_ns: at, midi: 38.0 - 3.5 * i.to_f32(), vel: 0.62 + 0.18 * i.to_f32(), decay_ms: 380.0 + 360.0 * i.to_f32() })
+    }
+    sc.braam(audio.BraamSpec { at_ns: ns(BITE[2]), dur_ns: ns(2.95), midi: 38.0, vel: 0.50, swell_ms: 160.0, grit: 0.45, dissonant_st: 0.0 })
+    choir(mut sc, BITE[2], 2.4, 0, 0.40)
+    sc.cue_ns(foley, .FoleySwoosh, ns(5.8), -9.0, 0.0, 0.0)
+
+    // The player. Only a heart beats, until it finds a vein.
+    for i in 0..4 { heartbeat(mut sc, 8.0 + i.to_f64(), 0.86 + 0.04 * i.to_f32()) }
+    for at in TYPED { sc.cue_ns(foley, .FoleyTick, ns(at), -7.0, 0.0, -0.10) }
+    sc.cue_ns(foley, .FoleyThock, ns(OPENED), -5.0, 0.0, 0.05)
+    for i in 0..STEPS { sc.cue_ns(foley, .FoleyTick, ns(step_at(i)), -14.0, 4.0, 0.12) }
+    sc.cue_ns(foley, .FoleyThock, ns(ENTER), -3.0, -2.0, 0.05)
+    heartbeat(mut sc, 11.5, 0.9)
+    sc.riser_ns(audio.Rack.tension_riser(), ns(ENTER), ns(DROP), -13.0)
+    sc.swell(audio.SwellCue { end_ns: ns(DROP), len_ns: ns(0.48), midi: 50.0, gain_db: -8.0 })
+
+    // The music, while it plays and while it tells what it is.
+    sc.boom(audio.BoomSpec { at_ns: ns(DROP), midi: 26.0, vel: 0.85, decay_ms: 900.0 })
+    sc.drums(kit, .Kick, 7u32, 12u32, "x...x...x...x...", "9...8...9...8...")
+    sc.drums(kit, .Clap, 7u32, 12u32, "....x.......x...", "....7.......7...")
+    sc.drums(kit, .ClosedHat, 7u32, 12u32, "x.x.x.x.x.x.x.xx", "4.6.4.6.4.6.4.63")
+    sc.drums(kit, .OpenHat, 9u32, 12u32, "..x...x...x...x.", "..4...4...4...4.")
+    for bar in 0..6 {
+        let at = DROP + 2.0 * bar.to_f64()
+        harpsichord_bar(mut sc, at, bar % 4, 0.74, 0.0)
+        bass_bar(mut sc, at, ROOTS[bar % 4])
+        if bar >= 2 { choir(mut sc, at, 1.9, bar % 4, 0.30) }
+    }
+    // The liquid comes up.
+    sc.riser_ns(audio.Rack.tension_riser(), ns(FLAC + 0.9), ns(STATIONS), -15.0)
+    // Three sample rates, each with its own note.
+    for i in 0..3 {
+        sc.modal_hit(audio.ModalSpec { at_ns: ns(RATES + 0.5 * i.to_f64()), midi: 74.0 + [0.0f32, 3.0, 7.0][i], vel: 0.46, material: .Glass, room: 0.5 })
+    }
+
+    // No account, no tracking: it gets quiet.
+    for i in 0..3 {
+        let at = PRIVACY[i]
+        sc.boom(audio.BoomSpec { at_ns: ns(at), midi: 31.0, vel: 0.50, decay_ms: 600.0, punch: 0.5 })
+        sc.glass_chord_ns(audio.Rack.glass_fm_pluck(), ns(at), audio.Chord.from_intervals(62u8, 3, 7, 12, 4u8), 0.40, 2.0, 2.4, 6.0, 40.0)
+    }
+    choir(mut sc, PRIVACY[0], 3.7, 0, 0.34)
+    heartbeat(mut sc, 27.0, 0.7)
+    sc.swell(audio.SwellCue { end_ns: ns(BLOOD), len_ns: ns(0.48), midi: 50.0, gain_db: -7.0 })
+
+    sc.boom(audio.BoomSpec { at_ns: ns(BLOOD), midi: 26.0, vel: 1.0, decay_ms: 1300.0 })
+    sc.braam(audio.BraamSpec { at_ns: ns(BLOOD), dur_ns: ns(2.0), midi: 38.0, vel: 0.60, swell_ms: 120.0, grit: 0.55 })
+    choir(mut sc, BLOOD, 1.8, 3, 0.44)
+    harpsichord_bar(mut sc, BLOOD, 3, 0.60, 0.0)
+    sc.riser_ns(audio.Rack.tension_riser(), ns(29.0), ns(LOGO), -14.0)
+
+    // The logo: everything together, and one last chord.
+    sc.boom(audio.BoomSpec { at_ns: ns(LOGO), midi: 26.0, vel: 0.85, decay_ms: 900.0 })
+    sc.drums(kit, .Kick, 16u32, 17u32, "x...x...x...x...", "9...8...9...8...")
+    sc.drums(kit, .Clap, 16u32, 17u32, "....x.......x...", "....7.......7...")
+    sc.drums(kit, .ClosedHat, 16u32, 17u32, "x.x.x.x.x.x.x.xx", "4.6.4.6.4.6.4.63")
+    for bar in 0..2 {
+        let at = LOGO + 2.0 * bar.to_f64()
+        let chord: u64 = if bar == 0 { 0 } else { 3 }
+        harpsichord_bar(mut sc, at, chord, 0.76, 0.0)
+        bass_bar(mut sc, at, ROOTS[chord])
+        choir(mut sc, at, 1.95, chord, 0.36)
+    }
+    sc.boom(audio.BoomSpec { at_ns: ns(LAST), midi: 26.0, vel: 0.95, decay_ms: 1500.0 })
+    choir(mut sc, LAST, 1.2, 0, 0.42)
+    for i in 0..4 {
+        let note = audio.PluckSpec.harpsichord(ns(LAST + 0.03 * i.to_f64()), CHORDS[0][i], 0.85)
+        sc.string_pluck(audio.PluckSpec { damping: 0.05, pan: -0.3 + 0.2 * i.to_f32(), ..note })
+    }
+    sc.tail_fade(ns(35.0))
+    let out = sc.bounce(audio.KitBank.empty())
+    for i in 0..out.samples.len() {
+        out.samples[i] = out.samples[i] * std.f32.pow(10.0, fader(((i / 2).to_f64() / 48000.0).to_f32()) / 20.0)
+    }
+    move out
+}
+
+/// The hand on the volume, in decibels: down after the bite, and up for the quiet player.
+priv const FADER: [(f32, f32); 5] = [(5.3, 0.0), (7.9, -8.0), (8.2, 3.0), (11.3, 3.0), (11.95, 0.0)]
+priv fn fader(t: f32) -> f32 {
+    if t <= FADER[0].0 { return 0.0 }
+    for i in 1..5 {
+        let (a, from) = FADER[i - 1]
+        let (b, to) = FADER[i]
+        if t < b { return mix(from, to, (t - a) / (b - a)) }
+    }
+    0.0
+}

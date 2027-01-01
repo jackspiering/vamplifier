@@ -1,0 +1,200 @@
+/// A film of 36 seconds about Vamplifier, a hi-fi internet radio for the terminal.
+///
+/// `vamplifier --score` writes the soundtrack. Everything else reads it: the film plays it,
+/// and the waves in the picture follow it.
+namespace bloodshot.vamplifier
+
+/// Everything the film reads, next to this file. See render.sh.
+priv const HERE: str = "src/examples/studies/vamplifier"
+priv const SOUND: str = "target/vamplifier.wav"
+
+/// Which colour fills the frame behind a scene.
+priv fn field(t: f32) -> u32 {
+    if t < 8.0 { NIGHT } else if t < 16.0 { RED } else if t < 18.0 { NIGHT } else if t < 20.0 { RED }
+    else if t < 22.0 { BONE } else if t < 24.0 { NIGHT } else if t < 28.0 { PURPLE } else if t < 30.0 { BONE } else { NIGHT }
+}
+
+impl bloodshot.Painter for Film {
+    fn draw(f: Film, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let t = bloodshot.secs(sample.t_ns)
+        let root = v.style(ui.Style { bg: .Some(rgb(field(t))) })
+        v.stack("root", ui.Box { style: root, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            if t < 4.0 { scene_radio(f, t, mut stage) }
+            else if t < 8.0 { scene_bite(f, t, mut stage) }
+            else if t < 16.0 { scene_player(f, t, ((sample.t_ns * 60 + 500_000_000) / 1_000_000_000).to_f32() / 60.0 + 0.0005, mut stage, mut v) }
+            else if t < 18.0 { scene_flac(f, t, mut stage) }
+            else if t < 20.0 { scene_stations(f, t, mut stage, mut v) }
+            else if t < 22.0 { scene_rates(f, t, mut stage) }
+            else if t < 24.0 { scene_bits(f, t, mut stage, mut v) }
+            else if t < 28.0 { scene_privacy(f, t, mut stage) }
+            else if t < 30.0 { scene_blood(f, t, mut stage) }
+            else { scene_logo(f, t, mut stage, mut v) }
+            smooth(mut stage, sample.t_ns, f.zoom.at(stage, sample))
+        }
+    }
+}
+
+/// Words as wide as this, whatever size that takes.
+priv fn wide(text: str, pt: f32) -> bloodshot.DisplayLine needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let once = words(text, 100.0)?
+    words(text, 100.0 * pt / once.width_pt)?
+}
+
+priv fn all_words() -> Words needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let rates: Vec<bloodshot.DisplayLine> = []
+    let size = wide("24-bit / 44.1 kHz", 816.0)?.face.size_pt
+    for text in ["24-bit / 44.1 kHz", "24-bit / 96 kHz", "24-bit / 192 kHz"] { rates.push(words(text, size)?) }
+    let privacy: Vec<bloodshot.DisplayLine> = []
+    for text in ["No account.", "No tracking.", "No reflection."] { privacy.push(words(text, 112.0)?) }
+    Words {
+        most: words("Most internet radio", 52.0)?
+        sucks: wide("sucks the life", 816.0)?
+        music: words("out of your music.", 52.0)?
+        hifi: words("Hi-fi internet radio for your terminal.", 29.0)?
+        drinks: words("It only drinks", 54.0)?
+        flac: wide("FLAC", 780.0)?
+        hundred: wide("100+", 430.0)?
+        lossless: wide("lossless stations", 422.0)?
+        upto: words("Up to", 40.0)?
+        rates: move rates
+        notone: wide("Not one bit changed.", 816.0)?
+        privacy: move privacy
+        never: words("Vampires never have one.", 34.0)?
+        written: words("Written in", 50.0)?
+        blood: wide("Blood", 720.0)?
+        language: words("a new programming language", 32.0)?
+        tagline: words("Maximize your biterate.", 42.0)?
+    }
+}
+
+/// The names of the stations, as `vamp list` gives them: the first 41 cells of a row.
+priv fn station_names(path: str) -> Vec<str> needs { std.sys.Fs } fails { bloodshot.Error } {
+    let text = bloodshot.read_text_file(path)?
+    let names: Vec<str> = []
+    for line in text.split("\n") {
+        let name = ""
+        let n: u64 = 0
+        for c in line.chars() {
+            if n < 41 { name = "${name}${std.text.from_scalar(c)}" }
+            n += 1
+        }
+        let clean = name.trim()
+        // Short enough for its column.
+        if clean.len > 4 && clean.len <= 18 { names.push(clean.clone()) }
+    }
+    // As many as fit, from the whole alphabet.
+    let some: Vec<str> = []
+    for i in 0..42 { some.push(names[i * names.len() / 42].clone()) }
+    move some
+}
+
+/// Five samples of the soundtrack, as bits.
+priv fn sample_bits(buf: audio.Buffer) -> Vec<str> {
+    let rows: Vec<str> = []
+    let from: u64 = 13 * 48000
+    for i in 0..5 {
+        let x = buf.samples[2 * (from + i * 7)]
+        let n = (ui.clamp01(x * 0.5 + 0.5) * 65535.0).to_u32()
+        let row = ""
+        for b in 0..16 {
+            if b == 8 { row = "${row} " }
+            row = "${row}${if (n >> (15 - b).to_u32()) & 1u32 == 1u32 { "1" } else { "0" }}"
+        }
+        rows.push(row)
+    }
+    move rows
+}
+
+priv struct Move { priv at: f64, priv x: f32, priv y: f32, priv zoom: f32, priv long: f64 }
+
+/// Where the camera goes. No time is a cut.
+priv fn camera(mut seq: bloodshot.Seq) -> (bloodshot.CameraRig, bloodshot.Prop) {
+    let x = seq.prop("cam.x", 480.0)
+    let y = seq.prop("cam.y", 270.0)
+    let zoom = seq.prop("cam.zoom", 1.0)
+    let still = seq.prop("cam.vignette", 0.0)
+    let shake = seq.prop("cam.shake", 0.0)
+    let moves: [Move; 6] = [
+        Move { at: 6.4, x: 480.0, y: 270.0, zoom: 1.035, long: 1.6 }
+        Move { at: FLAC, x: 480.0, y: 270.0, zoom: 1.0, long: 0.0 }
+        Move { at: 26.2, x: 480.0, y: 270.0, zoom: 1.03, long: 1.8 }
+        Move { at: BLOOD, x: 480.0, y: 270.0, zoom: 1.0, long: 0.0 }
+        Move { at: BLOOD, x: 480.0, y: 274.0, zoom: 1.035, long: 2.0 }
+        Move { at: LOGO, x: 480.0, y: 270.0, zoom: 1.0, long: 0.0 }
+    ]
+    for s in SHOTS {
+        x.set_at(mut seq, ns(s.at), s.x)
+        y.set_at(mut seq, ns(s.at), s.y)
+        zoom.set_at(mut seq, ns(s.at), s.zoom)
+    }
+    for m in moves {
+        let at = ns(m.at)
+        if m.long == 0.0 {
+            x.set_at(mut seq, at, m.x)
+            y.set_at(mut seq, at, m.y)
+            zoom.set_at(mut seq, at, m.zoom)
+            continue
+        }
+        let span = bloodshot.EaseSpan { at_ns: at, duration_ns: ns(m.long), ease: bloodshot.Ease.Linear }
+        x.ease_at(mut seq, m.x, span)
+        y.ease_at(mut seq, m.y, span)
+        zoom.ease_at(mut seq, m.zoom, span)
+    }
+    (bloodshot.CameraRig { x: x.id, y: y.id, zoom: zoom.id, vignette: still.id, shake_trauma: shake.id, vw_pt: 960.0, vh_pt: 540.0 }, zoom)
+}
+
+priv fn build_scene() -> bloodshot.Scene<Film> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    let rubik = "${HERE}/Rubik-Bold.ttf"
+    let mono = "assets/fonts/ibm-plex-mono-400.ttf"
+    if !bloodshot.register_font_file(rubik, RUBIK) || !bloodshot.register_font_file(mono, MONO) {
+        fail bloodshot.err(bloodshot.ErrorKind.Host, "the fonts are not there")
+    }
+    let sound = bloodshot.read_wav(SOUND)?
+    let seq = bloodshot.Seq.new()
+    let (cam, zoom) = camera(mut seq)
+    let cuts: Vec<u64> = []
+    for at in [4.0f64, 6.0, 8.0, 9.0, 11.0, 12.0, 13.0, 14.5, 16.0, 18.0, 20.0, 20.5, 21.0, 22.0, 24.0, 25.0, 26.0, 28.0, 30.0] { cuts.push(ns(at)) }
+    bloodshot.Scene<Film> {
+        title: "Vamplifier", duration_ns: ns(END), tl: seq.compile_timeline()?
+        // 16 is the most there is: see `smooth`.
+        spec: bloodshot.CanvasSpec { shutter_samples: bloodshot.SubSamples(16u8), ..bloodshot.CanvasSpec.hd1080p60() }
+        rig: Film {
+            zoom
+            logo: read_logo("${HERE}/lockup-horizontal.svg")?
+            levels: listen(sound)
+            browsing: read_screen("${HERE}/browsing.ansi")?
+            starting: read_screen("${HERE}/starting.ansi")?
+            playing: read_screen("${HERE}/playing.ansi")?
+            names: station_names("${HERE}/stations.txt")?
+            bits: sample_bits(sound)
+            words: all_words()?
+            sent_w: bloodshot.exact_advance("00000000 00000000", 30.0, MONO)
+            brew_w: bloodshot.exact_advance(BREW, 19.0, MONO)
+            url_w: bloodshot.exact_advance(URL, 16.0, MONO)
+        }
+        camera: .Some(cam), audio: [bloodshot.AudioClip.single(SOUND)], auto_glide: true
+        fonts: [bloodshot.FontSpec { slot: RUBIK, spec: rubik, weight: 3u8 }, bloodshot.FontSpec { slot: MONO, spec: mono }]
+        cuts: move cuts
+    }
+}
+
+priv fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    try {
+        for a in args {
+            if a == "--score" { bloodshot.write_wav_i16(SOUND, soundtrack())?; return 0u8 }
+        }
+        let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+        params.apply_cli_overrides()?
+        let .Some(opts) = params.finish()? else { return 0u8 }
+        bloodshot.run_scene_cli(build_scene()?, opts)
+    } catch {
+        e => { std.sys.Stdio.eprintln("Vamplifier: ${e.detail}"); 1u8 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } { run(std.os.args()) }
+}

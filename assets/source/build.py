@@ -468,7 +468,20 @@ def extras():
     return {'README.md':'Usage and file inventory','contact-sheet.png':'Paired light and dark previews',
             'source/build.py':'Build, verification and ZIP creation',
             'source/Rubik-Bold.ttf':'Openly licensed font','source/OFL.txt':'Font copyright and licence',
-            **{f'source/masters/{k}.svg':'Approved '+k+' master' for k in MASTERS}}
+            **{f'source/masters/{k}.svg':'Approved '+k+' master' for k in MASTERS},
+            'video/vamplifier.mp4':'Film of 36 seconds, 1920 × 1080 at 60 frames a second',
+            'video/soundtrack.flac':'Its soundtrack','video/poster.png':'A picture of its last scene',
+            'source/video/README.md':'How the film is made','source/video/render.sh':'Renders the film',
+            'source/video/Dockerfile':'What that needs',
+            **{f'source/video/film/{k}.blood':v for k,v in {
+                'main':'Camera, cuts and start of the film','scenes':'Scenes of the film',
+                'player':'The player in the film','ink':'Shapes, letters and the wave',
+                'score':'The soundtrack as code','clock':'When everything happens'}.items()},
+            **{f'source/video/player/{k}':v for k,v in {
+                'browsing.ansi':'Recording of the player, in the list',
+                'starting.ansi':'Recording of the player, connecting',
+                'playing.ansi':'Recording of the player, with music',
+                'stations.txt':'Names of the stations'}.items()}}
 
 def verify_support():
     md=(ROOT/'README.md').read_text(encoding='utf-8')
