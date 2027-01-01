@@ -130,7 +130,7 @@ The same stations and the same sound, in a window, for macOS and Linux at the sa
 ### Program
 
 - **A program of its own,** next to `vamp` in this repository. A window needs graphics libraries, and `vamp` has to stay small and keep working on an old laptop, on a Raspberry Pi and over SSH.
-- **A version number of its own,** which starts at 0.1. One number starts a release now, so the release workflow has to learn about the second one.
+- **A version number of its own,** which starts at 0.1. One number starts a release now, so the release workflow [has to learn about the second one](#from-code-to-homebrew).
 - **Shared with `vamp`:** the playback core, the sound outputs, and the files with favourites, history, your own stations and playlists. The code for those files is now in `src/app/`, together with the terminal's screen, and has to move out of there first.
 - **Not shared:** the settings. Each has its own volume, look and output.
 - **Both can be open,** and then both can play, just like two terminals.
@@ -153,6 +153,56 @@ It starts with an experiment, as the sound did: a window that lists the stations
 - **Everyone can try the 0.x versions.** The README and the app say that they are early.
 - **On macOS, only with Homebrew.** macOS refuses to open an app from a browser unless Apple has checked it, and that takes a paid membership of the [Apple Developer Program](https://developer.apple.com/developer-id/). We don't do that. It has to be a formula, like `vamp`, because Homebrew's casks for apps get the same refusal. A formula can't put an app in Applications, so Homebrew shows one line to paste that does.
 - **On Linux,** also as a download, like `vamp`.
+
+### From code to Homebrew
+
+Agreed on 1 January 2027. The desktop app joins what is there: the same repository, the same checks, the same release workflow and the same tap. In a repository of its own, it would need a copy of the playback core. What is dashed here is new:
+
+```mermaid
+flowchart TB
+    subgraph repo["Repository"]
+        core["Shared core"]
+        vamp["vamp"]
+        app["Desktop app"]
+        core --> vamp
+        core --> app
+    end
+    subgraph checks["Checks"]
+        vampchecks["Jobs for vamp"]
+        appchecks["Jobs for the desktop app"]
+    end
+    subgraph release["Releases"]
+        vamprelease["v1.0.0<br>GitHub's latest"]
+        apprelease["desktop-v0.1.0<br>never the latest"]
+    end
+    subgraph tap["Homebrew tap"]
+        vampformula["vamplifier"]
+        appformula["vamplifier-desktop"]
+    end
+    vamp --> vampchecks --> vamprelease --> vampformula
+    app --> appchecks --> apprelease --> appformula
+    classDef new stroke-dasharray: 5 4
+    class app,appchecks,apprelease,appformula new
+```
+
+- **Repository:** a Blood workspace with three packages: the shared core, `vamp` and the desktop app. Only the desktop app depends on `ui`.
+- **Checks:** the desktop app's jobs go in `checks.yml`, under "All checks". Only that one is required to merge, so jobs in another workflow couldn't stop a bad merge. A change to the core tests both programs.
+- **Releases:** the desktop app has its own changelog, pre-release and approval. Its tags look like `desktop-v0.1.0`.
+- **Homebrew:** a second formula in the tap, written with the same key.
+
+The release scripts expect one program. Before the first desktop release:
+
+- **It must never become GitHub's "latest".** The README's commands and the Release and Weekly workflows download `vamp` from there.
+- **`state.sh` and `promote.sh` have to compare versions of the same program only.** Now they would refuse `desktop-v0.1.0`, as older than `v0.17.1`.
+- **`publish.sh` has to know which files belong to which program.** It takes every `vamplifier-*.tar.gz`, and expects three.
+- **`version.sh`, `notes.sh` and `formula.sh` have to know which program they are for.**
+
+### Steps
+
+1. **Version 1.0 of the terminal player.** What is missing is under [Still to prove](#still-to-prove).
+2. **The experiment** with [one window](#program), before anything else changes. If `ui` isn't good enough, the next steps wait for Blood.
+3. **Splitting off the core,** with `vamp` working as before. The version of Blood then moves to `workspace.blood`, and the scripts and workflows that read it from `package.blood` have to follow.
+4. **Version 0.1 of the desktop app,** with its checks, its releases and its formula.
 
 ### What we know about `ui`
 
