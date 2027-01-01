@@ -360,11 +360,9 @@ Vamplifier keeps its files here:
 ## Security
 
 > [!WARNING]
-> For `https` addresses, Vamplifier uses Amazon's encryption library, AWS-LC, through a package of Blood. Blood's makers call that package [unaudited](https://github.com/anomalyco/blood/releases/tag/v0.0.28), and say not to use it in production.
+> For `https` addresses, Vamplifier uses Blood's own encryption. Its makers call it [early pre-alpha and unaudited](https://github.com/anomalyco/blood/blob/v0.0.30/pkg/http/tls/README.md), and say not to use it in production.
 
 So don't count on it to hide what you listen to, and don't add addresses with a key or password that matters to you. Vamplifier stores them as you typed them. It can't use addresses with a user name in them, such as `https://me:password@example.org`, and never asks for a password itself.
-
-AWS-LC is temporary. Some stations need a kind of encryption that Blood's own library can't offer yet. As soon as it can, Vamplifier goes back to that.
 
 If you find a security problem, please [report it privately](https://github.com/jackspiering/vamplifier/security/advisories/new). Only the latest version gets fixes.
 
@@ -390,7 +388,7 @@ Do you like it? A star helps others to find it. And if you miss something, [tell
 
 ## Build it yourself
 
-You need `git` and `curl`. On Linux you also need Clang 16 or newer, with `lld`. On Debian 13 and Ubuntu 24.04, this installs all of them:
+You need `git` and `curl`. On a Mac you also need Apple Clang 17 or newer, which comes with Xcode 16.3. On Linux you also need Clang with `lld`: version 16 or newer on x86-64, and 18 or newer on ARM. On Debian 13 and Ubuntu 24.04, this installs all of them:
 
 ```sh
 sudo apt install git curl clang lld
