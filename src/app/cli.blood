@@ -204,8 +204,10 @@ priv fn choose(shelf: Shelf, words: str) -> Option<vamplifier.radio.Station>
     .None
 }
 
-/// The stations that match, or only the one with exactly this name.
+/// The stations that match, or only the one with exactly this name. Without a word to look
+/// for, that is none: a script may give an empty one, and `vamp remove` can't be undone.
 pub fn pick(list: Vec<vamplifier.radio.Station>, words: str) -> Vec<vamplifier.radio.Station> {
+    if vamplifier.radio.fold(words).trim().is_empty() { return [] }
     let exact = list.filter { s => s.name.lower() == words.lower() }
     if exact.len() == 1 { return exact }
     list.filter { s => s.matches(words) }

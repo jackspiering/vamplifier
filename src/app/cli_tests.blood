@@ -36,6 +36,8 @@ test "picking a station by name" {
     assert pick(list, "radio x") == [radio("Radio X")]
     assert pick(list, "classic radio") == [radio("Radio X Classic")]
     assert pick(list, "garlic").is_empty()
+    // `vamp remove ""` removed your only station.
+    for nothing in ["", " ", "\t", "\u{301}"] { std.test.assert_eq(nothing, pick([radio("Crypt FM")], nothing).len(), 0) }
 }
 
 test "the list lines up, also with accents" {

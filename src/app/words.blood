@@ -1,7 +1,7 @@
 /// The texts that both the commands and the screen show.
 namespace vamplifier.app
 
-pub const VERSION: str = "0.17.2"
+pub const VERSION: str = "1.0.0"
 
 pub fn status_text(s: vamplifier.radio.State) -> str {
     match s {

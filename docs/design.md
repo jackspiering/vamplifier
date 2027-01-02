@@ -27,7 +27,7 @@ It adds no features, and comes out as soon as the checks on real devices pass. I
 - **It has no known fault** that stops the music, changes the sound or loses what you saved.
 - **Commands, their options and their exit codes** keep working until 2.0. What they print is for people, and may change. So may the keys and the look of the player.
 - **Your settings, favourites, history, stations and playlists** can be read by every later version.
-- **It doesn't wait for Blood.** Stations that need encryption that Vamplifier lacks still get a red `x` when you try them, and the warning about its encryption stays until Blood takes back its own.
+- **It doesn't wait for Blood.** Stations that need encryption that Vamplifier lacks still get a red `x` when you try them, and the warning about its encryption stays until Blood takes back its own. After 1.0, Vamplifier [moves along with Blood](#project).
 
 ### Included
 
@@ -219,6 +219,7 @@ Checked on 29 December 2026, with Blood 0.0.26:
 - **Platforms:** macOS 15 or newer on Apple Silicon, and Linux with glibc 2.34 or newer on x86-64 and ARM. Nothing else. Blood by default makes Linux programs for recent processors and glibc 2.36, so `release/build.sh` turns that off. A Raspberry Pi 4 and an old laptop then work too.
 - **Encryption:** [Blood's own TLS](#encryption), which is early pre-alpha and unaudited. The README and every release say so.
 - **Blood version:** pinned, and updated only on purpose.
+- **Blood's own 1.0:** as Blood releases its way there, Vamplifier moves along with it, one tested update at a time. What [Vamplifier's 1.0](#what-10-means) promises stays true meanwhile. When Blood changes something, Vamplifier adapts, and not its users.
 - **When Blood can't do something:** report it to the Blood project and wait. The exceptions are the sound output, and later the media keys.
 
 ### Encryption

@@ -67,7 +67,7 @@ priv fn look_inside(mut stream: http.HttpStream, url: str) -> Vec<Station>
         seen += chunk.len()
         if start.len() < 16 { start.push_bytes(chunk) }
         let head = std.text.from_utf8_lossy(start)
-        if head.starts_with("#EXTM3U") || (is_playlist(url) && is_link(head)) {
+        if begins_playlist(head, url) {
             let found = parse_m3u(read_text(mut stream, start, LARGEST_PLAYLIST)?)
             if found.is_empty() { fail Failure { why: "there are no stations in the playlist" } }
             for s in mut found { s.own = is_at_home(url) }
@@ -90,6 +90,13 @@ priv fn look_inside(mut stream: http.HttpStream, url: str) -> Vec<Station>
     fail Failure { why: "there is no FLAC at that address" }
 }
 
+/// Whether what an address sends is a playlist, going by its first bytes. Many playlists
+/// have no "#EXTM3U" on top, and then the address has to say that it is one.
+pub fn begins_playlist(head: str, url: str) -> bool {
+    let text = without_mark(head).trim()
+    text.starts_with("#EXTM3U") || (is_playlist(url) && (text.starts_with("#") || is_link(text)))
+}
+
 /// Whether an address looks like a playlist's.
 pub fn is_playlist(url: str) -> bool {
     let low = url.lower()
@@ -97,14 +104,20 @@ pub fn is_playlist(url: str) -> bool {
 }
 
 /// "radio.example.org" for "https://radio.example.org:8000/rock".
-pub fn address_host(url: str) -> str { address_name(url).split("/")[0].split(":")[0].clone() }
+pub fn address_host(url: str) -> str { without_port(address_name(url).split("/")[0]) }
+
+/// An IPv6 address has colons of its own, between brackets.
+priv fn without_port(host: str) -> str {
+    if host.starts_with("[") && cut(host, "]") is .Some((inside, _)) { return "$inside]" }
+    host.split(":")[0].clone()
+}
 
 /// "radio.example.org/rock" for "https://radio.example.org:8000/rock?x=1".
 pub fn address_name(url: str) -> str {
     // The name goes to the screen, the history and the log, so "user:password@" can't be in it.
     let bare = without_login(after_scheme(url)).split("?")[0].split("#")[0].clone()
     let .Some((host, path)) = cut(bare, "/") else { return bare }
-    let name = if cut(host, ":") is .Some((h, _)) { h.clone() } else { host }
+    let name = without_port(host)
     if path.is_empty() { name } else { "$name/$path" }
 }
 

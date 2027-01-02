@@ -1,5 +1,23 @@
 # What changed
 
+## 1.0.0
+
+Vamplifier does what it was meant to do. This version adds nothing new, but you can count on what is there: commands, their options and their exit codes keep working until 2.0, and every later version can read your settings, favourites, history, stations and playlists.
+
+A last search for bugs found these, and they are fixed:
+
+- When the sound of your system starts again, such as after an update, Vamplifier no longer gives up after two seconds. An output that worked gets 15 seconds to come back
+- When a station drops the connection and then refuses you for a moment, Vamplifier keeps trying. It used to stop for good
+- On a Mac, an output that refuses a new sample rate, or needs more than two seconds for it, plays now. macOS then resamples the sound, and Vamplifier says so
+- More playlists work from an address: those that begin with an empty line, a comment or the invisible mark that Windows adds
+- `vamp remove ""` no longer removes your station if you have only one of your own
+- A second damaged file no longer replaces the first one that Vamplifier kept for you
+- Stations with an IPv6 address have their whole address as a name, and not only the start of it
+
+Blood, the language that Vamplifier is written in, has no 1.0 yet. As it releases its way there, Vamplifier moves along with it.
+
+- Built with Blood 0.0.30
+
 ## 0.17.2
 
 This version moves to a newer Blood.
