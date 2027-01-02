@@ -379,7 +379,9 @@ Issues are public, so read that part first. It names the stations you played, yo
 
 ## What's next
 
-1. Version 1.0 of the terminal player and its commands, on macOS and Linux
+Version 1.0 is the terminal player and its commands. What comes after it:
+
+1. Moving along with [Blood](https://github.com/anomalyco/blood). It has no 1.0 yet, and as it releases its way there, Vamplifier moves with it.
 2. A desktop app for macOS and Linux
 
 The [design](docs/design.md) explains the choices behind Vamplifier.

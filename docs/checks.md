@@ -1,10 +1,19 @@
 # Checks on real devices
 
-For [version 1.0](design.md#what-10-means). GitHub's computers have no speakers, so these checks need a real Mac and a Linux computer with a real sound card. Do them with version 0.17.2.
+For [version 1.0](design.md#what-10-means). GitHub's computers have no speakers, so these checks need a real Mac and a Linux computer with a real sound card. Do them with the pre-release of 1.0.0, before you approve it.
 
 ## Before you start
 
-Get version 0.17.2: [install Vamplifier](../README.md#install), or [update it](../README.md#update-or-remove). `vamp version` shows which one you have.
+1. Get the pre-release with the command on the page of its [release run](https://github.com/jackspiering/vamplifier/actions/workflows/release.yml). It ends up in a temporary folder, and leaves the version that you have alone.
+2. Quit it, and type this in the same window:
+
+   ```sh
+   echo "alias vamp=$dir/vamplifier/vamp"
+   ```
+
+   It shows a line that starts with `alias`. Type that line too, so that `vamp` is the new one in this window, and keep it for later. `vamp version` shows whether it worked.
+
+The pre-release uses your own favourites and settings.
 
 ## On both
 
@@ -30,7 +39,7 @@ Open Apple's app *Audio MIDI Setup*, which shows the rate of every output.
 
 | | Do this | This should happen |
 |---|---|---|
-| 5 | If you never [allowed more sample rates](../README.md#allow-more-sample-rates-on-linux): play a station at 44.1 kHz | Above the keys, it says that the sound is resampled to 48 kHz, and <kbd>?</kbd> explains it. Now allow them, and log in again. |
+| 5 | If you never [allowed more sample rates](../README.md#allow-more-sample-rates-on-linux): play a station at 44.1 kHz | Above the keys, it says that the sound is resampled to 48 kHz, and <kbd>?</kbd> explains it. Now allow them, log in again and type the line with `alias` again. |
 | 6 | Play stations at 44.1, 96 and 192 kHz, with the volume at 100% and <kbd>n</kbd> for the nerd stats. Run `pw-top` in another window. | "Plays at" has the same rate as the line of your output in `pw-top`, under `RATE`. If your DAC shows a rate, that is the same too. For a rate that the output supports, it says "bit-perfect". |
 | 7 | Compare "Output's maximum" and "Output supports" in the nerd stats with the specifications of your sound card or DAC | They are the same |
 
@@ -46,7 +55,7 @@ curl -fsSL https://raw.githubusercontent.com/jackspiering/vamplifier/main/test/s
   48000 16 18  88200 24 18  44100 16 18  96000 24 18  48000 24 18
 ```
 
-In the first window, play it for three minutes:
+In the window where `vamp` is the new version, play it for three minutes:
 
 ```sh
 vamp play http://127.0.0.1:8123/
@@ -60,4 +69,4 @@ In the player, press <kbd>n</kbd> and <kbd>g</kbd> right after it happened, and 
 
 Write down the number of the check, what you did and what happened, and paste the copy below it in a [new issue](https://github.com/jackspiering/vamplifier/issues/new/choose).
 
-When all is well, tick the points in [Still to prove](design.md#still-to-prove).
+When all is well, approve the release, and tick the points in [Still to prove](design.md#still-to-prove).
