@@ -7,11 +7,11 @@
 #
 # usage: no-machine.sh RUN ATTEMPT    (with GH_TOKEN and GH_REPO)
 set -eu
-# "All checks" fails along with any other job, so it says nothing about the reason.
+# These two fail along with any other job, so they say nothing about the reason.
 jobs=$(gh api --paginate "repos/$GH_REPO/actions/runs/$1/attempts/$2/jobs?per_page=100" --jq '
   .jobs[]
   | select(.conclusion != "success" and .conclusion != "skipped")
-  | select(.name | endswith("All checks") | not)
+  | select(.name | endswith("All checks") or endswith("All checks and macOS") | not)
   | "\(.id) \(.name)"')
 answer=no
 while read -r id name; do

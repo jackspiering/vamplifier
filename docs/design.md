@@ -186,7 +186,7 @@ flowchart TB
 ```
 
 - **Repository:** a Blood workspace with three packages: the shared core, `vamp` and the desktop app. Only the desktop app depends on `ui`.
-- **Checks:** the desktop app's jobs go in `checks.yml`, under "All checks". Only that one is required to merge, so jobs in another workflow couldn't stop a bad merge. A change to the core tests both programs.
+- **Checks:** the desktop app's jobs go in `checks.yml`, under "All checks", and its Mac job under "All checks and macOS". Only the first is required to merge, so jobs in another workflow couldn't stop a bad merge. A change to the core tests both programs.
 - **Releases:** the desktop app has its own changelog, pre-release and approval. Its tags look like `desktop-v0.1.0`.
 - **Homebrew:** a second formula in the tap, written with the same key.
 
@@ -232,7 +232,7 @@ Checked on 29 December 2026, with Blood 0.0.26:
 
 Raising the version number on `main` starts a release. The number is in `package.blood` and `src/app/words.blood`, and `CHANGELOG.md` needs a section for it.
 
-1. **Checks:** every pull request, and every commit on `main`, is built and tested on macOS and on both kinds of Linux. A test station plays noise, and the samples that come out of the system have to be the same. Every build has to agree on P-384 with a server that takes nothing else. The Linux build also plays on an emulated old processor and starts on old systems, and Homebrew installs all of them. The full player may use at most 25% of one processor core and 25 MB of memory on Linux, and 40% and 50 MB on macOS. That is well above what it needs, because GitHub's computers vary. A change to only `assets/`, `docs/` or `README.md` skips all this, except when there is a version to release.
+1. **Checks:** every pull request, and every commit on `main`, is built and tested on macOS and on both kinds of Linux. A test station plays noise, and the samples that come out of the system have to be the same. Every build has to agree on P-384 with a server that takes nothing else. The Linux build also plays on an emulated old processor and starts on old systems, and Homebrew installs all of them. The full player may use at most 25% of one processor core and 25 MB of memory on Linux, and 40% and 50 MB on macOS. That is well above what it needs, because GitHub's computers vary. A change to only `assets/`, `docs/` or `README.md` skips all this, except when there is a version to release. A pull request can be merged before the Mac is done, because GitHub often has none free. So a fault that only a Mac shows can reach `main`, but the release stops there.
 2. **Pre-release:** GitHub publishes exactly those files, with checksums. From then on nobody can change them, and the version number can't be used again.
 3. **Install from the internet,** with and without Homebrew, on every system.
 4. **Approval:** the run waits until the author has tried it and presses *Approve*. The run's page has the command to try it.
