@@ -1,0 +1,559 @@
+/// Pen: a small path canvas on top of `Stage.tri`. Curves, fills, strokes, convex clips and
+/// outline type, in the 1920 x 1080 coordinates of the storyboard.
+namespace bloodshot.vamplifier
+
+pub const TAU: f32 = 6.2831855
+pub const PI: f32 = 3.1415927
+
+pub const RED: u32 = 0xDC1F3Au32
+pub const PURPLE: u32 = 0x9355C8u32
+pub const LAVENDER: u32 = 0xD4ABE9u32
+pub const GREEN: u32 = 0x289A4Eu32
+pub const YELLOW: u32 = 0xFBDF3Eu32
+pub const NIGHT: u32 = 0x140B10u32
+pub const BONE: u32 = 0xF6EFE6u32
+pub const GREY: u32 = 0x9C948Fu32
+pub const SHADE: u32 = 0x7A1528u32
+
+pub fn hex(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+priv fn channel(a: u32, b: u32, u: f32, s: u32) -> u32 {
+    let x = ((a >> s) & 255u32).to_f32()
+    let y = ((b >> s) & 255u32).to_f32()
+    (x + (y - x) * u + 0.5).to_u32() << s
+}
+/// Mixes two palette colours the way a browser does, in sRGB.
+pub fn blend(a: u32, b: u32, k: f32) -> ui.Color {
+    let u = unit(k)
+    hex(channel(a, b, u, 16u32) | channel(a, b, u, 8u32) | channel(a, b, u, 0u32))
+}
+
+pub fn unit(x: f32) -> f32 { if x > 1.0 { 1.0 } else if x > 0.0 { x } else { 0.0 } }
+pub fn clamp(x: f32, lo: f32, hi: f32) -> f32 { if x > hi { hi } else if x > lo { x } else { lo } }
+pub fn mix(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
+/// Progress of `t` through the `d` seconds after `a`.
+pub fn prog(t: f32, a: f32, d: f32) -> f32 { unit((t - a) / d) }
+pub fn exp(x: f32) -> f32 { std.f32.exp(x) }
+pub fn sin(x: f32) -> f32 { std.f32.sin(x) }
+pub fn cos(x: f32) -> f32 { std.f32.cos(x) }
+pub fn pow(x: f32, y: f32) -> f32 { if x <= 0.0 { 0.0 } else { std.f32.pow(x, y) } }
+pub fn floor(x: f32) -> f32 { std.f32.floor(x) }
+pub fn min(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+pub fn max(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+pub fn out_expo(x: f32) -> f32 { if x >= 1.0 { 1.0 } else { 1.0 - std.f32.pow(2.0, -10.0 * x) } }
+pub fn in_out(x: f32) -> f32 {
+    if x < 0.5 { 4.0 * x * x * x } else { let y = 2.0 - 2.0 * x; 1.0 - y * y * y * 0.5 }
+}
+pub fn smooth(x: f32) -> f32 { x * x * (3.0 - 2.0 * x) }
+pub fn spring(x: f32, f: f32, d: f32) -> f32 {
+    if x <= 0.0 { 0.0 } else { 1.0 - exp(-d * x) * cos(f * PI * x) }
+}
+/// The same value between 0 and 1 for the same number, always.
+pub fn rnd(n: f32) -> f32 {
+    let x = std.f64.sin(n.to_f64() * 127.1 + 311.7) * 43758.5453
+    (x - std.f64.floor(x)).to_f32()
+}
+
+@derive(Copy)
+pub struct P { pub x: f32, pub y: f32 }
+pub fn p(x: f32, y: f32) -> P { P { x, y } }
+
+@derive(Copy)
+pub struct Affine { pub a: f32, pub b: f32, pub c: f32, pub d: f32, pub e: f32, pub f: f32 }
+pub fn Affine.at(m: Affine, x: f32, y: f32) -> P { P { x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f } }
+
+/// One side of a clip: what lies to the right of the way from `a` to `b` stays.
+@derive(Copy)
+pub struct Side { a: P, b: P }
+
+@derive(Copy)
+pub struct Saved { m: Affine, alpha: f32 }
+
+/// Draws everything towards `to`, turning and shrinking, as if it goes down a drain.
+@derive(Copy)
+pub struct Drain { pub k: f32, pub x: f32, pub y: f32 }
+
+pub struct Pen {
+    pub m: Affine
+    pub alpha: f32
+    saved: Vec<Saved>
+    pts: Vec<P>
+    starts: Vec<u64>
+    tip: P
+    clip: Vec<Side>
+    marks: Vec<u64>
+    pub drain: Option<Drain>
+    /// How far this tap of the shutter moves the picture. Type stands still: it has soft edges itself.
+    pub tap: P
+}
+
+/// The taps of the shutter. Each draws the picture a part of a pixel further, so the average of a
+/// frame has soft edges too: triangles have none of their own on Linux. Render with
+/// `--shutter-samples 8 --shutter-kernel box`.
+pub const TAPS: u64 = 8
+priv const TAP_X: [f32; 8] = [0.0625, -0.3125, 0.3125, -0.0625, 0.4375, -0.1875, 0.1875, -0.4375]
+
+/// Storyboard pixels are half points.
+pub fn Pen.new(s: bloodshot.Sample) -> Pen {
+    let open = s.frame.to_f64() * 1.0e9 / 60.0 - 1.0e9 / 240.0
+    let tap = clamp(((s.t_ns.to_f64() - open) * 240.0 * 4.0e-9).to_f32(), 0.0, 7.0).to_u64()
+    let by = p(TAP_X[tap] * 0.5, ((tap.to_f32() + 0.5) / 8.0 - 0.5) * 0.5)
+    Pen {
+        m: Affine { a: 0.5, b: 0.0, c: 0.0, d: 0.5, e: by.x, f: by.y }, alpha: 1.0, tap: by
+        saved: [], pts: [], starts: [], tip: p(0.0, 0.0), clip: [], marks: [], drain: .None
+    }
+}
+pub fn Pen.save(mut g: Pen) { g.saved.push(Saved { m: g.m, alpha: g.alpha }) }
+pub fn Pen.restore(mut g: Pen) {
+    if g.saved.is_empty() { return }
+    let s = g.saved[g.saved.len() - 1]
+    g.saved.truncate(g.saved.len() - 1)
+    g.m = s.m
+    g.alpha = s.alpha
+}
+pub fn Pen.shift(mut g: Pen, x: f32, y: f32) { let q = g.m.at(x, y); g.m = Affine { e: q.x, f: q.y, ..g.m } }
+pub fn Pen.turn(mut g: Pen, r: f32) {
+    let c = cos(r)
+    let s = sin(r)
+    let m = g.m
+    g.m = Affine { a: m.a * c + m.c * s, b: m.b * c + m.d * s, c: m.c * c - m.a * s, d: m.d * c - m.b * s, e: m.e, f: m.f }
+}
+pub fn Pen.scale(mut g: Pen, x: f32, y: f32) {
+    let m = g.m
+    g.m = Affine { a: m.a * x, b: m.b * x, c: m.c * y, d: m.d * y, e: m.e, f: m.f }
+}
+/// The size of one storyboard pixel under the current transform, in points.
+pub fn Pen.unit_pt(g: Pen) -> f32 { std.f32.sqrt((g.m.a * g.m.d - g.m.b * g.m.c).abs()) }
+
+pub fn Pen.begin(mut g: Pen) { g.pts.clear(); g.starts.clear() }
+pub fn Pen.to(mut g: Pen, x: f32, y: f32) {
+    g.starts.push(g.pts.len())
+    g.pts.push(g.m.at(x, y))
+    g.tip = p(x, y)
+}
+pub fn Pen.line(mut g: Pen, x: f32, y: f32) { g.pts.push(g.m.at(x, y)); g.tip = p(x, y) }
+priv fn Pen.steps(g: Pen, span: f32, most: f32) -> u64 {
+    clamp(std.f32.sqrt(span * g.unit_pt() * 2.0) * 0.95, 4.0, most).to_u64()
+}
+pub fn Pen.quad(mut g: Pen, cx: f32, cy: f32, x: f32, y: f32) {
+    let a = g.tip
+    let n = g.steps((cx - a.x).abs() + (cy - a.y).abs() + (x - cx).abs() + (y - cy).abs(), 18.0)
+    for i in 1..n + 1 {
+        let t = i.to_f32() / n.to_f32()
+        let u = 1.0 - t
+        g.pts.push(g.m.at(u * u * a.x + 2.0 * u * t * cx + t * t * x, u * u * a.y + 2.0 * u * t * cy + t * t * y))
+    }
+    g.tip = p(x, y)
+}
+pub fn Pen.cubic(mut g: Pen, c: [f32; 4], x: f32, y: f32) {
+    let a = g.tip
+    let n = g.steps((c[0] - a.x).abs() + (c[1] - a.y).abs() + (c[2] - c[0]).abs() + (c[3] - c[1]).abs() + (x - c[2]).abs() + (y - c[3]).abs(), 24.0)
+    for i in 1..n + 1 {
+        let t = i.to_f32() / n.to_f32()
+        let u = 1.0 - t
+        let k0 = u * u * u
+        let k1 = 3.0 * u * u * t
+        let k2 = 3.0 * u * t * t
+        let k3 = t * t * t
+        g.pts.push(g.m.at(k0 * a.x + k1 * c[0] + k2 * c[2] + k3 * x, k0 * a.y + k1 * c[1] + k2 * c[3] + k3 * y))
+    }
+    g.tip = p(x, y)
+}
+/// An arc of an ellipse, added to the path. From angle `from` to `till`, clockwise on screen.
+pub fn Pen.arc(mut g: Pen, x: f32, y: f32, rx: f32, ry: f32, from: f32, till: f32) {
+    let n = g.steps((till - from).abs() * max(rx, ry) * 1.6, 72.0)
+    if g.starts.is_empty() { g.starts.push(0) }
+    for i in 0..n + 1 {
+        let q = from + (till - from) * i.to_f32() / n.to_f32()
+        g.pts.push(g.m.at(x + rx * cos(q), y + ry * sin(q)))
+    }
+    g.tip = p(x + rx * cos(till), y + ry * sin(till))
+}
+pub fn Pen.ellipse(mut g: Pen, x: f32, y: f32, rx: f32, ry: f32) {
+    g.starts.push(g.pts.len())
+    let n = g.steps(TAU * max(rx, ry) * 1.6, 96.0)
+    for i in 0..n {
+        let q = TAU * i.to_f32() / n.to_f32()
+        g.pts.push(g.m.at(x + rx * cos(q), y + ry * sin(q)))
+    }
+}
+pub fn Pen.round(mut g: Pen, x: f32, y: f32, w: f32, h: f32, r: f32) {
+    g.starts.push(g.pts.len())
+    g.arc(x + w - r, y + r, r, r, -PI * 0.5, 0.0)
+    g.arc(x + w - r, y + h - r, r, r, 0.0, PI * 0.5)
+    g.arc(x + r, y + h - r, r, r, PI * 0.5, PI)
+    g.arc(x + r, y + r, r, r, PI, PI * 1.5)
+}
+
+/// Keeps only what falls inside the current path, and inside the clips before it. The path has to
+/// be convex. `unclip` takes the last one away.
+pub fn Pen.clip_path(mut g: Pen) {
+    g.marks.push(g.clip.len())
+    let n = g.pts.len()
+    let turn = area(g.pts.view_of()) < 0.0
+    for i in 0..n {
+        let a = g.pts[i]
+        let b = g.pts[(i + 1) % n]
+        if (a.x - b.x).abs() + (a.y - b.y).abs() < 0.0005 { continue }
+        g.clip.push(if turn { Side { a: b, b: a } } else { Side { a, b } })
+    }
+}
+pub fn Pen.clip_rect(mut g: Pen, x: f32, y: f32, w: f32, h: f32) {
+    g.begin()
+    g.to(x, y)
+    g.line(x + w, y)
+    g.line(x + w, y + h)
+    g.line(x, y + h)
+    g.clip_path()
+}
+pub fn Pen.unclip(mut g: Pen) {
+    if g.marks.is_empty() { return }
+    g.clip.truncate(g.marks[g.marks.len() - 1])
+    g.marks.truncate(g.marks.len() - 1)
+}
+
+priv fn area(q: [P]) -> f32 {
+    let s: f32 = 0.0
+    for i in 0..q.len {
+        let a = q[i]
+        let b = q[(i + 1) % q.len]
+        s += a.x * b.y - b.x * a.y
+    }
+    s * 0.5
+}
+priv fn side(a: P, b: P, c: P) -> f32 { (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) }
+
+priv fn Drain.move_point(d: Drain, q: P) -> P {
+    let dx = q.x - d.x
+    let dy = q.y - d.y
+    let r = std.f32.sqrt(dx * dx + dy * dy) + 0.5
+    let k = d.k * d.k
+    let pull = 1.0 / (1.0 + k * (375.0 / (r + 30.0) + 7.5 * d.k))
+    let a = -k * 130.0 / (r * pull + 60.0)
+    p(d.x + (dx * cos(a) - dy * sin(a)) * pull, d.y + (dx * sin(a) + dy * cos(a)) * pull)
+}
+
+/// A triangle whose three edges say whether a neighbour shares them (no soft edge there).
+@derive(Copy)
+pub struct Tri { pub a: P, pub b: P, pub c: P, pub ab: bool, pub bc: bool, pub ca: bool }
+
+/// The ink of a fill: one colour, or a straight blend between two points.
+@derive(Copy)
+pub struct Ink {
+    pub c0: ui.Color
+    pub c1: ui.Color
+    pub from: P = P { x: 0.0, y: 0.0 }
+    pub till: P = P { x: 0.0, y: 0.0 }
+    pub flat: bool = true
+}
+pub fn solid(c: ui.Color) -> Ink { Ink { c0: c, c1: c } }
+priv fn Ink.at(k: Ink, q: P) -> ui.Color {
+    if k.flat { return k.c0 }
+    let dx = k.till.x - k.from.x
+    let dy = k.till.y - k.from.y
+    let u = ((q.x - k.from.x) * dx + (q.y - k.from.y) * dy) / max(dx * dx + dy * dy, 0.000001)
+    let a = mix(k.c0.a, k.c1.a, u)
+    ui.Color { r: mix(k.c0.r, k.c1.r, u), g: mix(k.c0.g, k.c1.g, u), b: mix(k.c0.b, k.c1.b, u), a: unit(a) }
+}
+
+priv fn flag(ab: bool, bc: bool, ca: bool) -> u32 {
+    let f: u32 = 0u32
+    if ab { f = f | ui.engine.TRI_SHARP_AB }
+    if bc { f = f | ui.engine.TRI_SHARP_BC }
+    if ca { f = f | ui.engine.TRI_SHARP_CA }
+    f
+}
+
+pub fn Pen.tri(g: Pen, mut st: bloodshot.Stage, t: Tri, ink: Ink) {
+    if g.clip.is_empty() { g.put(mut st, t, ink); return }
+    // Cut it along every side of the clip, and remember which edges were shared.
+    let q: Vec<P> = [t.a, t.b, t.c]
+    let s: Vec<bool> = [t.ab, t.bc, t.ca]
+    let n = g.clip.len()
+    for i in 0..n {
+        let a = g.clip[i].a
+        let b = g.clip[i].b
+        let m = q.len()
+        let inside = 0u64
+        for j in 0..m { if side(a, b, q[j]) >= 0.0 { inside += 1 } }
+        if inside == m { continue }
+        if inside == 0 { return }
+        let q2: Vec<P> = Vec.with_capacity(m + 2)
+        let s2: Vec<bool> = Vec.with_capacity(m + 2)
+        for j in 0..m {
+            let u = q[j]
+            let w = q[(j + 1) % m]
+            let du = side(a, b, u)
+            let dw = side(a, b, w)
+            if du >= 0.0 {
+                q2.push(u)
+                s2.push(s[j])
+                if dw < 0.0 {
+                    let k = du / (du - dw)
+                    q2.push(p(mix(u.x, w.x, k), mix(u.y, w.y, k)))
+                    s2.push(false)
+                }
+            } else if dw >= 0.0 {
+                let k = du / (du - dw)
+                q2.push(p(mix(u.x, w.x, k), mix(u.y, w.y, k)))
+                s2.push(s[j])
+            }
+        }
+        q = move q2
+        s = move s2
+        if q.len() < 3 { return }
+    }
+    let m = q.len()
+    for j in 1..m - 1 {
+        g.put(mut st, Tri { a: q[0], b: q[j], c: q[j + 1], ab: if j == 1 { s[0] } else { true }, bc: s[j], ca: if j + 2 == m { s[m - 1] } else { true } }, ink)
+    }
+}
+
+priv fn Pen.put(g: Pen, mut st: bloodshot.Stage, t: Tri, ink: Ink) {
+    let a = t.a
+    let b = t.b
+    let c = t.c
+    if g.drain is .Some(d) {
+        a = d.move_point(a)
+        b = d.move_point(b)
+        c = d.move_point(c)
+    }
+    if side(a, b, c).abs() < 0.00002 { return }
+    st.tri(ui.engine.tri_inst(a.x, a.y, b.x, b.y, c.x, c.y, ink.at(t.a), ink.at(t.b), ink.at(t.c), g.alpha, ui.engine.NO_CLIP, flag(t.ab, t.bc, t.ca)))
+}
+
+/// Cuts one simple outline into triangles, ear by ear.
+pub fn ears(q: [P], mut out: Vec<Tri>) {
+    let ring: Vec<u64> = Vec.with_capacity(q.len)
+    for i in 0..q.len {
+        let b = q[(i + 1) % q.len]
+        if (q[i].x - b.x).abs() + (q[i].y - b.y).abs() > 0.0005 { ring.push(i) }
+    }
+    if ring.len() < 3 { return }
+    if area(q) < 0.0 { ring.reverse() }
+    // An edge between two neighbours of the outline is an outer one.
+    let outer: Vec<bool> = Vec.filled(ring.len(), true)
+    let i: u64 = 0
+    let missed: u64 = 0
+    while ring.len() > 3 {
+        let n = ring.len()
+        let ia = (i + n - 1) % n
+        let ib = i % n
+        let ic = (i + 1) % n
+        let a = q[ring[ia]]
+        let b = q[ring[ib]]
+        let c = q[ring[ic]]
+        let turn = side(a, b, c)
+        let ear = turn > 0.0
+        if ear {
+            for j in 0..n {
+                if j == ia || j == ib || j == ic { continue }
+                let w = q[ring[j]]
+                if side(a, b, w) >= 0.0 && side(b, c, w) >= 0.0 && side(c, a, w) >= 0.0 { ear = false; break }
+            }
+        }
+        if ear || missed > n || turn.abs() < 0.0000001 {
+            if turn > 0.0 { out.push(Tri { a, b, c, ab: !outer[ia], bc: !outer[ib], ca: true }) }
+            outer[ia] = false
+            for j in ib..n - 1 { ring[j] = ring[j + 1]; outer[j] = outer[j + 1] }
+            ring.truncate(n - 1)
+            outer.truncate(n - 1)
+            missed = 0
+            i = if ib < ring.len() { ib } else { 0 }
+        } else {
+            missed += 1
+            i = (i + 1) % n
+        }
+    }
+    let a = q[ring[0]]
+    let b = q[ring[1]]
+    let c = q[ring[2]]
+    if side(a, b, c) > 0.0 { out.push(Tri { a, b, c, ab: !outer[0], bc: !outer[1], ca: !outer[2] }) }
+}
+
+pub fn Pen.fill(mut g: Pen, mut st: bloodshot.Stage, ink: ui.Color) { g.fill_ink(mut st, solid(ink)) }
+/// Fills every outline of the path on its own (no holes).
+pub fn Pen.fill_ink(mut g: Pen, mut st: bloodshot.Stage, ink: Ink) {
+    let n = g.starts.len()
+    for i in 0..n {
+        let hi = if i + 1 < n { g.starts[i + 1] } else { g.pts.len() }
+        if hi < g.starts[i] + 3 { continue }
+        let out: Vec<Tri> = Vec.with_capacity(hi - g.starts[i])
+        ears(g.pts[g.starts[i]..hi], mut out)
+        for t in out { g.tri(mut st, t, ink) }
+    }
+}
+
+/// Draws the path as a line, `w` storyboard pixels wide, with round corners.
+pub fn Pen.stroke(mut g: Pen, mut st: bloodshot.Stage, ink: ui.Color, w: f32, closed: bool = false, caps: bool = true) {
+    let h = w * g.unit_pt() * 0.5
+    if h <= 0.0 { return }
+    let n = g.starts.len()
+    for i in 0..n {
+        let hi = if i + 1 < n { g.starts[i + 1] } else { g.pts.len() }
+        let q: Vec<P> = Vec.with_capacity(hi - g.starts[i])
+        for j in g.starts[i]..hi {
+            let w2 = g.pts[j]
+            if q.len() > 0 { let b = q[q.len() - 1]; if (b.x - w2.x).abs() + (b.y - w2.y).abs() < 0.01 { continue } }
+            q.push(w2)
+        }
+        if closed && q.len() > 2 {
+            let a = q[0]
+            let b = q[q.len() - 1]
+            if (b.x - a.x).abs() + (b.y - a.y).abs() < 0.01 { q.truncate(q.len() - 1) }
+        }
+        g.ribbon(mut st, q.view_of(), h, solid(ink), closed, caps)
+    }
+}
+
+priv fn Pen.ribbon(g: Pen, mut st: bloodshot.Stage, q: [P], h: f32, ink: Ink, closed: bool, caps: bool) {
+    let n = q.len
+    if n < 2 { return }
+    let l: Vec<P> = Vec.with_capacity(n)
+    let r: Vec<P> = Vec.with_capacity(n)
+    for i in 0..n {
+        let has_in = closed || i > 0
+        let has_out = closed || i + 1 < n
+        let a = if has_in { dir(q[(i + n - 1) % n], q[i]) } else { dir(q[i], q[i + 1]) }
+        let b = if has_out { dir(q[i], q[(i + 1) % n]) } else { a }
+        let mx = -(a.y + b.y)
+        let my = a.x + b.x
+        let k = max(std.f32.sqrt(mx * mx + my * my), 0.0001)
+        let c = a.x * b.x + a.y * b.y
+        let out = min(1.0 / max(std.f32.sqrt(max((1.0 + c) * 0.5, 0.0)), 0.45), 2.2) * h
+        l.push(p(q[i].x + mx / k * out, q[i].y + my / k * out))
+        r.push(p(q[i].x - mx / k * out, q[i].y - my / k * out))
+    }
+    let m = if closed { n } else { n - 1 }
+    for i in 0..m {
+        let j = (i + 1) % n
+        let first = !closed && i == 0
+        let last = !closed && i + 1 == m
+        g.tri(mut st, Tri { a: l[i], b: l[j], c: r[j], ab: false, bc: !last, ca: true }, ink)
+        g.tri(mut st, Tri { a: l[i], b: r[j], c: r[i], ab: true, bc: false, ca: !first }, ink)
+    }
+    if caps && !closed && h > 0.45 {
+        g.cap(mut st, q[0], dir(q[1], q[0]), h, ink)
+        g.cap(mut st, q[n - 1], dir(q[n - 2], q[n - 1]), h, ink)
+    }
+}
+/// The unit step from `a` to `b`.
+priv fn dir(a: P, b: P) -> P {
+    let l = max(std.f32.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)), 0.00001)
+    p((b.x - a.x) / l, (b.y - a.y) / l)
+}
+/// A point `k` along the half circle around `c` that looks towards `d`.
+priv fn rim(c: P, d: P, h: f32, k: f32) -> P {
+    let a = PI * (k - 0.5)
+    p(c.x + h * (d.x * cos(a) - d.y * sin(a)), c.y + h * (d.x * sin(a) + d.y * cos(a)))
+}
+priv fn Pen.cap(g: Pen, mut st: bloodshot.Stage, c: P, d: P, h: f32, ink: Ink) {
+    let n = clamp(h * 1.6, 3.0, 10.0).to_u64()
+    let a0 = rim(c, d, h, 0.0)
+    for i in 1..n {
+        let fi = i.to_f32() / n.to_f32()
+        g.tri(mut st, Tri { a: a0, b: rim(c, d, h, fi), c: rim(c, d, h, fi + 1.0 / n.to_f32()), ab: true, bc: false, ca: true }, ink)
+    }
+}
+
+// ── Short cuts ──
+pub fn Pen.rect(mut g: Pen, mut st: bloodshot.Stage, x: f32, y: f32, w: f32, h: f32, ink: ui.Color) {
+    if w <= 0.0 || h <= 0.0 { return }
+    g.rect_ink(mut st, x, y, w, h, solid(ink))
+}
+pub fn Pen.rect_ink(mut g: Pen, mut st: bloodshot.Stage, x: f32, y: f32, w: f32, h: f32, ink: Ink) {
+    let a = g.m.at(x, y)
+    let b = g.m.at(x + w, y)
+    let c = g.m.at(x + w, y + h)
+    let d = g.m.at(x, y + h)
+    g.tri(mut st, Tri { a, b, c, ab: false, bc: false, ca: true }, ink)
+    g.tri(mut st, Tri { a, b: c, c: d, ab: true, bc: false, ca: false }, ink)
+}
+/// A straight blend between two points of the storyboard.
+pub fn Pen.blend_ink(g: Pen, x0: f32, y0: f32, c0: ui.Color, x1: f32, y1: f32, c1: ui.Color) -> Ink {
+    Ink { c0, c1, from: g.m.at(x0, y0), till: g.m.at(x1, y1), flat: false }
+}
+pub fn Pen.disc(mut g: Pen, mut st: bloodshot.Stage, x: f32, y: f32, rx: f32, ry: f32, ink: ui.Color) {
+    g.begin()
+    g.ellipse(x, y, rx, ry)
+    // Round shapes are a fan, which is cheaper than looking for ears.
+    let n = g.pts.len()
+    for i in 1..n - 1 {
+        g.tri(mut st, Tri { a: g.pts[0], b: g.pts[i], c: g.pts[i + 1], ab: i > 1, bc: false, ca: i + 2 < n }, solid(ink))
+    }
+}
+pub fn Pen.poly(mut g: Pen, mut st: bloodshot.Stage, q: [P], ink: ui.Color) {
+    g.begin()
+    for i in 0..q.len { if i == 0 { g.to(q[i].x, q[i].y) } else { g.line(q[i].x, q[i].y) } }
+    g.fill(mut st, ink)
+}
+pub fn Pen.seg(mut g: Pen, mut st: bloodshot.Stage, a: P, b: P, ink: ui.Color, w: f32, caps: bool = true) {
+    g.begin()
+    g.to(a.x, a.y)
+    g.line(b.x, b.y)
+    g.stroke(mut st, ink, w, false, caps)
+}
+pub fn Pen.bend(mut g: Pen, mut st: bloodshot.Stage, a: P, c: P, b: P, ink: ui.Color, w: f32) {
+    g.begin()
+    g.to(a.x, a.y)
+    g.quad(c.x, c.y, b.x, b.y)
+    g.stroke(mut st, ink, w)
+}
+priv fn bell(u: f32, a: f32) -> f32 { a * (exp(-4.5 * u * u) - exp(-4.5) * u) }
+/// A soft pool of light: a bell curve in ten rings.
+pub fn Pen.glow(mut g: Pen, mut st: bloodshot.Stage, x: f32, y: f32, r: f32, ink: ui.Color, a: f32) {
+    let rings: u64 = 10
+    let n: u64 = 40
+    for i in 0..rings {
+        let r0 = r * i.to_f32() / rings.to_f32()
+        let r1 = r * (i + 1).to_f32() / rings.to_f32()
+        let c0 = ui.Color { a: unit(bell(i.to_f32() / rings.to_f32(), a)), ..ink }
+        let c1 = ui.Color { a: if i + 1 == rings { 0.0 } else { unit(bell((i + 1).to_f32() / rings.to_f32(), a)) }, ..ink }
+        for j in 0..n {
+            let q0 = TAU * j.to_f32() / n.to_f32()
+            let q1 = TAU * (j + 1).to_f32() / n.to_f32()
+            let a0 = g.m.at(x + r0 * cos(q0), y + r0 * sin(q0))
+            let a1 = g.m.at(x + r0 * cos(q1), y + r0 * sin(q1))
+            let b0 = g.m.at(x + r1 * cos(q0), y + r1 * sin(q0))
+            let b1 = g.m.at(x + r1 * cos(q1), y + r1 * sin(q1))
+            let all = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+            st.tri(ui.engine.tri_inst(a0.x, a0.y, b0.x, b0.y, b1.x, b1.y, c0, c1, c1, g.alpha, ui.engine.NO_CLIP, all))
+            if i > 0 { st.tri(ui.engine.tri_inst(a0.x, a0.y, b1.x, b1.y, a1.x, a1.y, c0, c1, c0, g.alpha, ui.engine.NO_CLIP, all)) }
+        }
+    }
+}
+/// The path as dashes of `on` storyboard pixels with `off` between them, moved along by `at`.
+pub fn Pen.dash(mut g: Pen, mut st: bloodshot.Stage, ink: ui.Color, w: f32, on: f32, off: f32, at: f32) {
+    let k = g.unit_pt()
+    let long = (on + off) * k
+    let way = -(at * k)
+    way = way - floor(way / long) * long
+    // `way` is where the first dash starts; a part of the one before it may still show.
+    let q: Vec<P> = []
+    let pos: f32 = 0.0
+    let n = g.pts.len()
+    for i in 0..n - 1 {
+        let a = g.pts[i]
+        let b = g.pts[i + 1]
+        let l = std.f32.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y))
+        let steps = max(std.f32.ceil(l / 3.0), 1.0).to_u64()
+        for j in 0..steps {
+            let u = j.to_f32() / steps.to_f32()
+            let s = pos + l * u - way + long * 4.0
+            let inside = s - floor(s / long) * long < on * k
+            if inside {
+                q.push(p(mix(a.x, b.x, u), mix(a.y, b.y, u)))
+            } else if q.len() > 0 {
+                g.ribbon(mut st, q.view_of(), w * k * 0.5, solid(ink), false, false)
+                q.clear()
+            }
+        }
+        pos += l
+    }
+    g.ribbon(mut st, q.view_of(), w * k * 0.5, solid(ink), false, false)
+}
+/// A four-sided patch in stage points, from `c0` at its first and last corner to `c1`.
+pub fn Pen.quad4(g: Pen, mut st: bloodshot.Stage, q: [P; 4], c0: ui.Color, c1: ui.Color) {
+    st.tri(ui.engine.tri_inst(q[0].x, q[0].y, q[1].x, q[1].y, q[2].x, q[2].y, c0, c1, c1, g.alpha, ui.engine.NO_CLIP, flag(true, true, true)))
+    st.tri(ui.engine.tri_inst(q[0].x, q[0].y, q[2].x, q[2].y, q[3].x, q[3].y, c0, c1, c0, g.alpha, ui.engine.NO_CLIP, flag(true, true, true)))
+}

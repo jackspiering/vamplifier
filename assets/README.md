@@ -104,6 +104,10 @@ Each SVG size describes its scalable coordinate system. The ICNS contains both s
 | [hicolor/scalable/apps/vamplifier.svg](linux/hicolor/scalable/apps/vamplifier.svg) | 512 × 512 viewBox | Transparent | Scalable Linux app icon |
 | [hicolor/symbolic/apps/vamplifier-symbolic.svg](linux/hicolor/symbolic/apps/vamplifier-symbolic.svg) | 16 × 16 viewBox | Transparent | Monochrome Linux icon |
 
+## Video
+
+The bat, Dracula and the other characters, and the film they play in, are in [`video/`](video/README.md). The script below doesn’t make or check those.
+
 ## Rebuild and verification
 
 Use Python 3.10 or later in a virtual environment. From the unpacked folder run
@@ -124,7 +128,7 @@ The script uses resvg for SVG rendering and FontTools for text outlines. It asse
 |---|---|---|
 | [README.md](README.md) | Markdown | Usage and file inventory |
 | [contact-sheet.png](contact-sheet.png) | 2400 × 4523 px | Paired light and dark previews |
-| [source/build.py](source/build.py) | 24,632 bytes | Build, verification and ZIP creation |
+| [source/build.py](source/build.py) | 24,823 bytes | Build, verification and ZIP creation |
 | [source/Rubik-Bold.ttf](source/Rubik-Bold.ttf) | 140,396 bytes | Openly licensed font |
 | [source/OFL.txt](source/OFL.txt) | 4,110 bytes | Font copyright and licence |
 | [source/masters/mark.svg](source/masters/mark.svg) | 460 bytes | Approved mark master |

@@ -1,0 +1,515 @@
+/// The bat, Dracula and his coffin, drawn with `Pen` in the colours of the repository.
+namespace bloodshot.vamplifier
+
+pub fn deep() -> ui.Color { blend(PURPLE, NIGHT, 0.42) }
+pub fn deeper() -> ui.Color { blend(PURPLE, NIGHT, 0.68) }
+priv fn hair() -> ui.Color { blend(NIGHT, PURPLE, 0.20) }
+priv fn skin_shade() -> ui.Color { blend(BONE, PURPLE, 0.28) }
+pub fn veil(c: ui.Color, a: f32) -> ui.Color { ui.Color { a: c.a * a, ..c } }
+
+const SIDES: [f32; 2] = [1.0, -1.0]
+
+priv fn finger(w: P, q: f32, l: f32) -> P { p(w.x + l * cos(q), w.y - l * sin(q)) }
+/// One wing, to the right. `a` is 1 when it is up and -1 when it is down.
+priv fn wing(mut g: Pen, mut st: bloodshot.Stage, a: f32) {
+    let th = 0.18 + 0.80 * a
+    let sh = p(26.0, 0.0)
+    let el = p(sh.x + 58.0 * cos(th + 0.42), sh.y - 58.0 * sin(th + 0.42))
+    let wr = p(el.x + 74.0 * cos(th + 0.02), el.y - 74.0 * sin(th + 0.02))
+    let k = th - 0.30 - 0.18 * (1.0 - a)
+    let t: [P; 4] = [finger(wr, k, 104.0), finger(wr, k - 0.78, 106.0), finger(wr, k - 1.5, 96.0), p(20.0, 52.0)]
+    g.begin()
+    g.to(sh.x, sh.y)
+    g.quad(mix(sh.x, el.x, 0.6), mix(sh.y, el.y, 0.6) - 5.0, el.x, el.y)
+    g.line(wr.x, wr.y)
+    g.line(t[0].x, t[0].y)
+    for i in 0..3 {
+        let u = t[i]
+        let w = t[i + 1]
+        g.quad(mix((u.x + w.x) * 0.5, wr.x, 0.42), mix((u.y + w.y) * 0.5, wr.y, 0.42), w.x, w.y)
+    }
+    g.fill(mut st, deep())
+    g.stroke(mut st, hex(PURPLE), 5.0, true)
+    for i in 1..3 { g.seg(mut st, wr, t[i], hex(PURPLE), 4.0) }
+    g.begin()
+    g.to(sh.x, sh.y)
+    g.line(el.x, el.y)
+    g.line(wr.x, wr.y)
+    g.stroke(mut st, hex(PURPLE), 9.0)
+    g.poly(mut st, [p(wr.x - 5.0, wr.y - 3.0), p(wr.x + 1.0, wr.y - 19.0), p(wr.x + 6.0, wr.y - 1.0)], hex(LAVENDER))
+}
+
+priv fn folded(mut g: Pen, mut st: bloodshot.Stage, w: f32) {
+    g.begin()
+    g.to(24.0, -2.0)
+    g.cubic([62.0 + w, 0.0, 70.0 + w, 34.0], 52.0 + w, 84.0)
+    g.quad(44.0, 70.0, 36.0, 78.0)
+    g.quad(28.0, 64.0, 16.0, 68.0)
+    g.fill(mut st, deep())
+    g.stroke(mut st, hex(PURPLE), 5.0, true)
+    g.bend(mut st, p(34.0, 2.0), p(52.0 + w, 36.0), p(36.0, 76.0), hex(PURPLE), 3.5)
+}
+
+/// How the bat looks right now.
+@derive(Copy)
+pub struct BatPose {
+    /// Wings, from 1 (up) to -1 (down).
+    pub wings: f32 = 0.2
+    pub fold: bool = false
+    pub look: P = P { x: 0.0, y: 0.0 }
+    pub blink: bool = false
+    pub open: f32 = 0.0
+    /// How full of blood it is, 0 to 1.
+    pub belly: f32 = 0.0
+    pub glasses: bool = false
+    pub turn: f32 = 0.0
+    pub sx: f32 = 1.0
+    pub sy: f32 = 1.0
+    pub happy: bool = false
+    pub ear: f32 = 0.0
+    pub t: f32 = 0.0
+}
+
+/// The bat, seen from the front. About 420 wide with its wings out, and 150 high.
+pub fn bat(mut g: Pen, mut st: bloodshot.Stage, x: f32, y: f32, s: f32, o: BatPose) {
+    let b = o.belly
+    let purple = hex(PURPLE)
+    let lavender = hex(LAVENDER)
+    g.save()
+    g.shift(x, y)
+    g.turn(o.turn)
+    g.scale(s * o.sx, s * o.sy)
+    for m in SIDES {
+        g.save()
+        g.scale(m, 1.0)
+        if o.fold { folded(mut g, mut st, b * 14.0) } else { wing(mut g, mut st, o.wings) }
+        g.restore()
+    }
+    for m in SIDES {
+        for d in [-5.0f32, 0.0, 5.0] { g.seg(mut st, p(m * 14.0, 66.0 + b * 8.0), p(m * 14.0 + d, 78.0 + b * 8.0), lavender, 5.0) }
+    }
+    let bw = 31.0 + b * 19.0
+    let bh = 36.0 + b * 9.0
+    let by = 36.0 + b * 3.0
+    g.disc(mut st, 0.0, by, bw, bh, purple)
+    if b > 0.0 {
+        g.begin()
+        g.ellipse(0.0, by, bw - 6.0, bh - 6.0)
+        g.clip_path()
+        let ly = mix(by + bh, by - bh + 16.0, b)
+        g.begin()
+        g.to(-80.0, 120.0)
+        for i in 0..21 {
+            let q = -80.0 + 8.0 * i.to_f32()
+            g.line(q, ly + 2.5 * sin(q * 0.12 + o.t * 9.0))
+        }
+        g.line(80.0, 120.0)
+        g.fill(mut st, hex(RED))
+        g.unclip()
+    } else {
+        g.disc(mut st, 0.0, by + 5.0, bw * 0.62, bh * 0.68, veil(lavender, 0.35))
+    }
+    for m in SIDES {
+        let e = o.ear * 8.0
+        g.begin()
+        g.to(m * 8.0, -44.0)
+        g.quad(m * (22.0 + e), -76.0, m * (44.0 + e), -98.0)
+        g.quad(m * (58.0 + e * 0.6), -62.0, m * 42.0, -26.0)
+        g.fill(mut st, purple)
+        g.begin()
+        g.to(m * 19.0, -46.0)
+        g.quad(m * (29.0 + e), -68.0, m * (42.0 + e), -82.0)
+        g.quad(m * (49.0 + e * 0.6), -60.0, m * 37.0, -36.0)
+        g.fill(mut st, lavender)
+    }
+    g.begin()
+    g.to(-48.0, -14.0)
+    g.cubic([-48.0, -50.0, -24.0, -60.0], 0.0, -60.0)
+    g.cubic([24.0, -60.0, 48.0, -50.0], 48.0, -14.0)
+    g.cubic([48.0, 14.0, 26.0, 26.0], 0.0, 26.0)
+    g.cubic([-26.0, 26.0, -48.0, 14.0], -48.0, -14.0)
+    g.fill(mut st, purple)
+    g.disc(mut st, 0.0, 8.0, 25.0, 14.0, veil(lavender, 0.5))
+    let night = hex(NIGHT)
+    let bone = hex(BONE)
+    for m in SIDES {
+        if o.happy {
+            g.begin()
+            g.arc(m * 19.0, -14.0, 10.0, 10.0, PI * 1.1, PI * 1.9)
+            g.stroke(mut st, night, 4.5)
+            continue
+        }
+        if o.blink {
+            g.bend(mut st, p(m * 19.0 - 10.0, -17.0), p(m * 19.0, -10.0), p(m * 19.0 + 10.0, -17.0), night, 4.5)
+            continue
+        }
+        g.disc(mut st, m * 19.0, -18.0, 14.0, 15.0, bone)
+        g.begin()
+        g.ellipse(m * 19.0, -18.0, 14.0, 15.0)
+        g.clip_path()
+        g.disc(mut st, m * 19.0 + o.look.x * 5.0, -18.0 + o.look.y * 5.0, 9.5, 9.5, hex(RED))
+        g.disc(mut st, m * 19.0 + o.look.x * 5.6, -18.0 + o.look.y * 5.6, 5.0, 5.0, night)
+        g.disc(mut st, m * 19.0 + o.look.x * 5.0 - 4.0, -22.0 + o.look.y * 5.0, 2.8, 2.8, bone)
+        g.unclip()
+    }
+    g.disc(mut st, 0.0, -1.0, 4.5, 3.2, night)
+    g.begin()
+    g.to(-14.0, 7.0)
+    g.quad(0.0, 13.0, 14.0, 7.0)
+    g.quad(12.0, 12.0 + o.open * 22.0, 0.0, 14.0 + o.open * 20.0)
+    g.quad(-12.0, 12.0 + o.open * 22.0, -14.0, 7.0)
+    g.fill(mut st, night)
+    g.stroke(mut st, night, 3.0, true)
+    for m in SIDES { g.poly(mut st, [p(m * 11.5, 8.0), p(m * 4.5, 9.5), p(m * 8.0, 20.0)], bone) }
+    if o.glasses {
+        let yellow = hex(YELLOW)
+        for m in SIDES {
+            g.disc(mut st, m * 20.0, -17.0, 18.5, 18.5, veil(bone, 0.14))
+            g.begin()
+            g.ellipse(m * 20.0, -17.0, 18.5, 18.5)
+            g.stroke(mut st, yellow, 4.5, true)
+            g.seg(mut st, p(m * 38.0, -20.0), p(m * 47.0, -25.0), yellow, 4.5)
+        }
+        g.bend(mut st, p(-3.0, -19.0), p(0.0, -23.0), p(3.0, -19.0), yellow, 4.5)
+    }
+    g.restore()
+}
+
+/// A bat in the distance.
+pub fn small_bat(mut g: Pen, mut st: bloodshot.Stage, x: f32, y: f32, s: f32, a: f32, turn: f32, ink: ui.Color) {
+    g.save()
+    g.shift(x, y)
+    g.turn(turn)
+    g.scale(s, s)
+    let u = -a * 26.0
+    g.begin()
+    g.to(0.0, -9.0)
+    g.line(4.0, -15.0)
+    g.line(7.0, -6.0)
+    g.quad(24.0, -8.0 + u * 0.6, 48.0, -6.0 + u)
+    g.quad(43.0, 8.0 + u * 0.7, 46.0, 16.0 + u * 0.4)
+    g.quad(34.0, 6.0 + u * 0.4, 27.0, 17.0 + u * 0.2)
+    g.quad(17.0, 7.0, 0.0, 20.0)
+    g.quad(-17.0, 7.0, -27.0, 17.0 + u * 0.2)
+    g.quad(-34.0, 6.0 + u * 0.4, -46.0, 16.0 + u * 0.4)
+    g.quad(-43.0, 8.0 + u * 0.7, -48.0, -6.0 + u)
+    g.quad(-24.0, -8.0 + u * 0.6, -7.0, -6.0)
+    g.line(-4.0, -15.0)
+    g.fill(mut st, ink)
+    if s > 0.7 {
+        g.disc(mut st, -3.0, -3.0, 1.5, 1.5, hex(RED))
+        g.disc(mut st, 3.0, -3.0, 1.5, 1.5, hex(RED))
+    }
+    g.restore()
+}
+
+@derive(Copy)
+pub struct Swarm {
+    pub x: f32
+    pub y: f32
+    pub n: u64 = 26
+    pub up: bool = false
+    pub w: f32 = 120.0
+    pub h: f32 = 120.0
+    pub v: f32 = 900.0
+    pub s: f32 = 1.0
+    pub life: f32 = 1.6
+    pub seed: f32 = 0.0
+    pub dark: bool = false
+}
+/// A swarm of bats that bursts from one place, `u` seconds ago.
+pub fn swarm(mut g: Pen, mut st: bloodshot.Stage, u: f32, o: Swarm) {
+    if u <= 0.0 || u > o.life { return }
+    let inks: [ui.Color; 4] = [hex(PURPLE), deep(), if o.dark { deeper() } else { hex(PURPLE) }, if o.dark { deep() } else { hex(LAVENDER) }]
+    for i in 0..o.n {
+        let fi = i.to_f32()
+        let q = rnd(fi * 3.3 + o.seed)
+        let an = if o.up { -PI * (0.04 + 0.92 * q) } else { q * TAU }
+        let v = o.v * (0.45 + 0.85 * rnd(fi + 0.5))
+        let d = v * (1.0 - exp(-u * 1.7)) + v * 0.35 * u * u
+        let x = o.x + (rnd(fi + 7.0) - 0.5) * o.w + cos(an) * d * 1.35
+        let y = o.y + (rnd(fi + 8.0) - 0.5) * o.h + sin(an) * d * 0.85 + sin(u * 7.0 + fi) * 26.0
+        let s = o.s * (0.45 + 1.5 * rnd(fi + 4.0)) * (0.35 + u * 1.5)
+        if x < -300.0 || x > 2220.0 || y < -300.0 || y > 1400.0 { continue }
+        small_bat(mut g, mut st, x, y, s, sin(u * 30.0 + fi * 2.0), cos(an) * 0.35, veil(inks[i % 4], unit(u * 12.0) * unit((o.life - u) * 5.0)))
+    }
+}
+
+pub fn puff(mut g: Pen, mut st: bloodshot.Stage, x: f32, y: f32, u: f32, s: f32) {
+    if u <= 0.0 || u > 0.75 { return }
+    let k = u / 0.75
+    for i in 0..22 {
+        let fi = i.to_f32()
+        let a = rnd(fi + 21.0) * TAU
+        let d = (60.0 + 230.0 * rnd(fi + 22.0)) * out_expo(k) * s
+        let r = (26.0 + 50.0 * rnd(fi + 23.0)) * (1.0 - k * 0.55) * s
+        let ink = match i % 5 { 1 => deep(), 3 => hex(LAVENDER), _ => hex(PURPLE) }
+        g.disc(mut st, x + cos(a) * d, y + sin(a) * d * 1.15, r, r, veil(ink, pow(1.0 - k, 1.4) * 0.9))
+    }
+}
+
+pub fn moon(mut g: Pen, mut st: bloodshot.Stage, x: f32, y: f32, r: f32) {
+    let rim = blend(LAVENDER, PURPLE, 0.45)
+    // The light comes from the top left: one smooth ring, from a small disc out to the rim.
+    let lx = x - r * 0.3
+    let ly = y - r * 0.35
+    g.disc(mut st, lx, ly, r * 0.12, r * 0.12, hex(LAVENDER))
+    for i in 0..128 {
+        let a = TAU * i.to_f32() / 128.0
+        let b = TAU * (i + 1).to_f32() / 128.0
+        g.quad4(mut st, [ring_at(g, lx, ly, r * 0.1, a), ring_at(g, x, y, r, a), ring_at(g, x, y, r, b), ring_at(g, lx, ly, r * 0.1, b)], hex(LAVENDER), rim)
+    }
+    for q in [[-0.45f32, -0.2, 0.17], [0.35, -0.5, 0.12], [0.55, 0.15, 0.2], [-0.2, 0.45, 0.14], [-0.62, 0.3, 0.08], [0.12, -0.12, 0.07]] {
+        g.disc(mut st, x + q[0] * r, y + q[1] * r, q[2] * r, q[2] * r, veil(hex(PURPLE), 0.30))
+    }
+}
+
+/// How Dracula stands.
+@derive(Copy)
+pub struct CountPose {
+    /// The cape, from closed (0) to wide open (1).
+    pub open: f32 = 0.0
+    /// The cape in front of his face, 0 to 1.
+    pub hide: f32 = 0.0
+    pub look: P = P { x: 0.0, y: 0.0 }
+    pub blink: bool = false
+    pub smile: f32 = 0.0
+    pub brow: f32 = 0.0
+    pub t: f32 = 0.0
+}
+
+/// Dracula, 610 high, with his feet at `x`, `y`.
+pub fn dracula(mut g: Pen, mut st: bloodshot.Stage, x: f32, y: f32, s: f32, o: CountPose) {
+    let op = o.open
+    let t = o.t
+    let purple = hex(PURPLE)
+    let red = hex(RED)
+    let night = hex(NIGHT)
+    let bone = hex(BONE)
+    let shade = hex(SHADE)
+    let yellow = hex(YELLOW)
+    let skin2 = skin_shade()
+    let pd = deep()
+    g.save()
+    g.shift(x, y)
+    g.scale(s, s)
+    let sways: [f32; 2] = [sin(t * 2.3 + 1.7) * (3.0 + 5.0 * op), sin(t * 2.3 - 1.7) * (3.0 + 5.0 * op)]
+    let hx = mix(96.0, 292.0, op)
+    let hy = mix(-300.0, -420.0, op)
+    let ox = mix(128.0, 262.0, op)
+    // The lining, with a hem like the wings of a bat.
+    for m in SIDES {
+        g.save()
+        g.scale(m, 1.0)
+        g.begin()
+        g.to(0.0, -440.0)
+        g.line(80.0, -436.0)
+        g.quad(mix(92.0, 190.0, op), mix(-420.0, -462.0, op), hx, hy)
+        g.quad(mix(118.0, 250.0, op), mix(-160.0, -210.0, op), ox + (if m > 0.0 { sways[0] } else { sways[1] }), -6.0)
+        let px = ox + (if m > 0.0 { sways[0] } else { sways[1] })
+        for i in 1..4 {
+            let q = ox * (1.0 - i.to_f32() / 3.0)
+            g.quad((px + q) * 0.5, -34.0, q, if i == 3 { -8.0 } else { 0.0 })
+            px = q
+        }
+        g.fill(mut st, red)
+        for k in [0.32f32, 0.62] {
+            g.bend(mut st, p(mix(40.0, hx, k), mix(-400.0, hy, k) + 22.0), p(mix(40.0, hx, k) * 1.02, -200.0), p(ox * k, -26.0), shade, 5.0)
+        }
+        g.restore()
+    }
+    // The collar.
+    for m in SIDES {
+        g.save()
+        g.scale(m, 1.0)
+        g.begin()
+        g.to(0.0, -436.0)
+        g.line(78.0, -432.0)
+        g.quad(96.0, -520.0, 128.0, -598.0)
+        g.quad(76.0, -580.0, 52.0, -520.0)
+        g.line(0.0, -500.0)
+        g.fill(mut st, red)
+        g.bend(mut st, p(80.0, -434.0), p(97.0, -520.0), p(128.0, -598.0), purple, 11.0)
+        g.restore()
+    }
+    // The suit.
+    g.poly(mut st, [p(-76.0, -430.0), p(76.0, -430.0), p(66.0, -216.0), p(58.0, -10.0), p(8.0, -10.0), p(0.0, -196.0), p(-8.0, -10.0), p(-58.0, -10.0), p(-66.0, -216.0)], night)
+    for m in SIDES {
+        g.begin()
+        g.arc(m * 40.0, -8.0, 32.0, 12.0, PI, TAU)
+        g.fill(mut st, hair())
+    }
+    g.poly(mut st, [p(-44.0, -438.0), p(44.0, -438.0), p(30.0, -250.0), p(0.0, -226.0), p(-30.0, -250.0)], pd)
+    g.poly(mut st, [p(-30.0, -444.0), p(30.0, -444.0), p(0.0, -330.0)], bone)
+    for m in SIDES { g.poly(mut st, [p(m * 30.0, -446.0), p(m * 62.0, -434.0), p(m * 50.0, -330.0), p(m * 6.0, -262.0), p(m * 3.0, -300.0)], hair()) }
+    for q in [-306.0f32, -282.0, -258.0] { g.disc(mut st, 0.0, q, 4.5, 4.5, yellow) }
+    for m in SIDES { g.poly(mut st, [p(0.0, -432.0), p(m * 26.0, -446.0), p(m * 26.0, -416.0)], red) }
+    g.disc(mut st, 0.0, -431.0, 6.5, 6.5, shade)
+    g.begin()
+    g.to(-20.0, -424.0)
+    g.line(0.0, -378.0)
+    g.line(20.0, -424.0)
+    g.stroke(mut st, red, 5.0)
+    g.disc(mut st, 0.0, -366.0, 14.0, 14.0, yellow)
+    g.disc(mut st, 0.0, -366.0, 6.5, 6.5, red)
+    // The arms.
+    if op > 0.05 {
+        for m in SIDES {
+            g.save()
+            g.scale(m, 1.0)
+            g.bend(mut st, p(62.0, -404.0), p(mix(80.0, 160.0, op), mix(-340.0, -392.0, op)), p(hx - 38.0, hy + 16.0), night, 34.0)
+            g.shift(hx - 34.0, hy + 15.0)
+            g.turn(mix(1.0, -0.22, op))
+            g.rect(mut st, 0.0, -20.0, 13.0, 40.0, bone)
+            g.disc(mut st, 28.0, 0.0, 17.0, 14.0, bone)
+            for f in [-10.0f32, -3.0, 4.0, 11.0] { g.seg(mut st, p(32.0, f * 0.7), p(52.0, f * 1.5), bone, 8.0) }
+            g.restore()
+        }
+    }
+    // The outside of the cape.
+    for m in SIDES {
+        g.save()
+        g.scale(m, 1.0)
+        let ix = mix(0.0, ox * 0.90, pow(op, 0.55))
+        let tx = mix(0.0, 78.0, pow(op, 0.5))
+        g.begin()
+        g.to(tx * 0.6, -446.0)
+        g.line(82.0, -440.0)
+        g.quad(mix(100.0, 190.0, op), mix(-420.0, -470.0, op), hx + 4.0, hy)
+        g.quad(mix(122.0, 262.0, op), mix(-160.0, -210.0, op), ox + 8.0 + (if m > 0.0 { sways[0] } else { sways[1] }), 0.0)
+        if op < 0.3 {
+            g.quad(ox * 0.82, -20.0, ox * 0.64, 4.0)
+            g.quad(ox * 0.46, -18.0, ox * 0.30, 4.0)
+            g.quad(ox * 0.16, -12.0, ix, 2.0)
+        } else {
+            g.line(ix + (if m > 0.0 { sways[0] } else { sways[1] }), -8.0)
+        }
+        g.quad(mix(4.0, 236.0, op), mix(-200.0, -210.0, op), mix(0.0, hx - 12.0, op), mix(-360.0, hy + 10.0, op))
+        g.quad(mix(0.0, 180.0, op), mix(-420.0, -452.0, op), tx * 0.6, -446.0)
+        g.fill(mut st, purple)
+        if op < 0.5 {
+            let fold = veil(pd, 1.0 - op * 2.0)
+            for k in [0.36f32, 0.7] { g.bend(mut st, p(84.0 * k, -404.0), p(100.0 * k, -200.0), p(ox * k * 1.02, -14.0), fold, 7.0) }
+            g.seg(mut st, p(0.0, -430.0), p(0.0, -4.0), fold, 7.0)
+        }
+        g.restore()
+    }
+    // The head.
+    for m in SIDES { g.poly(mut st, [p(m * 42.0, -540.0), p(m * 70.0, -572.0), p(m * 50.0, -506.0)], skin2) }
+    g.begin()
+    g.to(-50.0, -556.0)
+    g.cubic([-54.0, -512.0, -46.0, -474.0], -20.0, -450.0)
+    g.quad(0.0, -438.0, 20.0, -450.0)
+    g.cubic([46.0, -474.0, 54.0, -512.0], 50.0, -556.0)
+    g.quad(0.0, -624.0, -50.0, -556.0)
+    g.fill(mut st, bone)
+    for m in SIDES { g.poly(mut st, [p(m * 49.0, -520.0), p(m * 30.0, -486.0), p(m * 24.0, -452.0), p(m * 40.0, -478.0)], skin2) }
+    g.begin()
+    g.to(-54.0, -530.0)
+    g.cubic([-70.0, -632.0, 70.0, -632.0], 54.0, -530.0)
+    g.line(47.0, -556.0)
+    g.quad(32.0, -584.0, 0.0, -552.0)
+    g.quad(-32.0, -584.0, -47.0, -556.0)
+    g.fill(mut st, hair())
+    for k in [-22.0f32, 0.0, 22.0] { g.bend(mut st, p(k * 0.9, -572.0 - k.abs() * 0.1), p(k * 1.4, -592.0), p(k * 1.5, -600.0 + k.abs() * 0.25), pd, 4.0) }
+    for m in SIDES {
+        let b = if m > 0.0 { o.brow } else { 0.0 }
+        g.bend(mut st, p(m * 9.0, -533.0 - b * 4.0), p(m * 24.0, -546.0 - b * 14.0), p(m * 38.0, -541.0 - b * 9.0), night, 6.5)
+    }
+    for m in SIDES {
+        let ey = -521.0
+        if o.blink { g.bend(mut st, p(m * 22.0 - 12.0, ey), p(m * 22.0, ey + 6.0), p(m * 22.0 + 12.0, ey), night, 4.5); continue }
+        let l: f32 = if m > 0.0 { 3.0 } else { -2.0 }
+        let r: f32 = if m > 0.0 { -2.0 } else { 3.0 }
+        g.begin()
+        g.to(m * 22.0 - 14.0, ey + l)
+        g.quad(m * 22.0, ey - 12.0, m * 22.0 + 14.0, ey + r)
+        g.quad(m * 22.0, ey + 11.0, m * 22.0 - 14.0, ey + l)
+        g.fill(mut st, night)
+        g.clip_path()
+        g.disc(mut st, m * 22.0 + o.look.x * 6.0, ey + o.look.y * 4.0, 6.5, 6.5, red)
+        g.disc(mut st, m * 22.0 + o.look.x * 6.0 - 1.5, ey + o.look.y * 4.0 - 2.0, 2.2, 2.2, bone)
+        g.unclip()
+    }
+    g.begin()
+    g.to(3.0, -520.0)
+    g.line(8.0, -498.0)
+    g.line(-3.0, -495.0)
+    g.stroke(mut st, skin2, 5.0)
+    let sm = o.smile
+    let mo = 6.0 + sm * 9.0
+    g.begin()
+    g.to(-23.0, -482.0 - sm * 3.0)
+    g.quad(0.0, -474.0, 23.0, -482.0 - sm * 3.0)
+    g.quad(12.0, -472.0 + mo, 0.0, -472.0 + mo)
+    g.quad(-12.0, -472.0 + mo, -23.0, -482.0 - sm * 3.0)
+    g.fill(mut st, night)
+    for m in SIDES { g.poly(mut st, [p(m * 15.0, -480.0), p(m * 6.0, -478.5), p(m * 10.5, -464.0 + sm * 2.0)], bone) }
+    if sm > 0.3 {
+        g.rect(mut st, 8.8, -463.0, 3.4, 10.0 * sm, red)
+        g.disc(mut st, 10.5, -452.0 + 4.0 * sm, 3.4, 3.4, red)
+    }
+    // The cape in front of his face.
+    if o.hide > 0.01 {
+        g.save()
+        g.shift(0.0, (1.0 - o.hide) * 230.0)
+        g.begin()
+        g.to(104.0, -408.0)
+        g.cubic([108.0, -470.0, 60.0, -512.0], -14.0, -506.0)
+        g.quad(-60.0, -506.0, -84.0, -494.0)
+        g.quad(-74.0, -430.0, -104.0, -370.0)
+        g.quad(-60.0, -330.0, 0.0, -340.0)
+        g.quad(70.0, -340.0, 104.0, -408.0)
+        g.fill(mut st, purple)
+        for k in [0.0f32, 26.0, 56.0] { g.bend(mut st, p(-70.0 + k * 0.8, -484.0 + k * 0.35), p(-14.0 + k, -446.0 + k * 0.4), p(78.0, -404.0 + k * 0.6), pd, 7.0) }
+        for f in [0.0f32, 13.0, 26.0] { g.seg(mut st, p(-70.0 + f * 0.5, -496.0 + f * 0.9), p(-48.0 + f * 0.5, -490.0 + f * 0.9), bone, 11.0) }
+        g.restore()
+    }
+    g.restore()
+}
+
+priv fn box_path(mut g: Pen, k: f32) {
+    g.begin()
+    let first = true
+    for q in [[-96.0f32, -330.0], [96.0, -330.0], [168.0, -168.0], [86.0, 330.0], [-86.0, 330.0], [-168.0, -168.0]] {
+        let y = q[1] * (1.0 - (1.0 - k) * 0.55)
+        if first { g.to(q[0] * k, y) } else { g.line(q[0] * k, y) }
+        first = false
+    }
+}
+/// The coffin, 660 high, around `x`, `y`. `open` slides the lid aside.
+pub fn coffin(mut g: Pen, mut st: bloodshot.Stage, type: Type, x: f32, y: f32, s: f32, open: f32, o: CountPose) {
+    g.save()
+    g.shift(x, y)
+    g.scale(s, s)
+    box_path(mut g, 1.0)
+    g.fill(mut st, deeper())
+    g.stroke(mut st, deep(), 12.0, true)
+    box_path(mut g, 0.88)
+    g.fill(mut st, hex(SHADE))
+    g.clip_path()
+    let quilt = blend(SHADE, NIGHT, 0.45)
+    for i in 0..17 {
+        let q = (i.to_f32() - 8.0) * 46.0
+        g.seg(mut st, p(q - 330.0, -330.0), p(q + 330.0, 330.0), quilt, 4.0)
+        g.seg(mut st, p(q + 330.0, -330.0), p(q - 330.0, 330.0), quilt, 4.0)
+    }
+    if open > 0.01 { dracula(mut g, mut st, 0.0, 300.0, 0.92, CountPose { open: 0.0, hide: 0.0, ..o }) }
+    let ink = g.blend_ink(-150.0, 0.0, veil(hex(NIGHT), 0.0), 150.0, 0.0, veil(hex(NIGHT), 0.75 - 0.5 * open))
+    g.rect_ink(mut st, -150.0, -340.0, 300.0, 700.0, ink)
+    g.unclip()
+    g.save()
+    g.shift(open * 232.0, open * 20.0)
+    g.turn(open * 0.11)
+    box_path(mut g, 1.0)
+    g.fill(mut st, hex(PURPLE))
+    g.stroke(mut st, blend(PURPLE, NIGHT, 0.25), 10.0, true)
+    box_path(mut g, 0.86)
+    g.stroke(mut st, hex(LAVENDER), 4.0, true)
+    type.still(mut g, mut st, "R.I.P.", 0.0, -150.0, 54.0, 0.5, hex(NIGHT))
+    type.still(mut g, mut st, "1897", 0.0, -74.0, 38.0, 0.5, hex(NIGHT))
+    g.rect(mut st, -9.0, -20.0, 18.0, 190.0, deep())
+    g.rect(mut st, -46.0, 28.0, 92.0, 18.0, deep())
+    g.restore()
+    g.restore()
+}

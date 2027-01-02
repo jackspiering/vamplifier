@@ -1,0 +1,174 @@
+SUN Le Son Unique	16-bit / 48 kHz
+SECTOR Progressive	24-bit / 48 kHz
+Zappa Stream Radio	16-bit / 44.1 kHz
+Radio Paradise Global Mix	16-bit / 44.1 kHz
+Hard Dance Radio Label CANTROLL	16-bit / 44.1 kHz
+Hard Dance Radio (Radio SHAMAN)	16-bit / 44.1 kHz
+ISEKOI Ambient	16-bit / 48 kHz
+The Cheese	16-bit / 48 kHz
+SECTOR Jazz	24-bit / 96 kHz
+Punkrockers-Radio	16-bit / 44.1 kHz
+Fréquence 3 World	16-bit / 44.1 kHz
+ABF 2	16-bit / 48 kHz
+SECTOR 80s	24-bit / 44.1 kHz
+Radio Club 80 Trance	24-bit / 192 kHz
+Hebigat Radio	16-bit / 44.1 kHz
+Pure Radio Holland Underground	16-bit / 48 kHz
+Distorsión FM	16-bit / 48 kHz
+Bailrigg FM	16-bit / 48 kHz
+Roxy Rádió	16-bit / 44.1 kHz
+Rondo Classic Klasu Pro	16-bit / 44.1 kHz
+Radio Calico	24-bit / 48 kHz
+Urban Revolution	16-bit / 48 kHz
+Munich Vinyl Radio (Germany only)	24-bit / 192 kHz
+Pure Lounge Radio	24-bit / 44.1 kHz
+Naim Jazz	16-bit / 44.1 kHz
+Radio Paradise 2050	16-bit / 44.1 kHz
+Radio BluesFlac	16-bit / 44.1 kHz
+SmoothJazz.com.pl	16-bit / 44.1 kHz
+Radio Haugaland	24-bit / 48 kHz
+ISEKOI Chill Zone	16-bit / 48 kHz
+Pure Radio Holland Downtempo	16-bit / 48 kHz
+Sveriges Radio P2	24-bit / 48 kHz
+Tripletail FM	16-bit / 48 kHz
+ONAIR66 Canal 01	16-bit / 44.1 kHz
+Magic Radio Proxima	16-bit / 48 kHz
+SECTOR Space	24-bit / 44.1 kHz
+Czech Radio Jazz	16-bit / 48 kHz
+P-Node Piano	16-bit / 44.1 kHz
+EBSsystems.co Radio 2	24-bit / 96 kHz
+FurryFM	16-bit / 48 kHz
+Haarlem Shuffle	16-bit / 48 kHz
+1st Greek Classical FLAC Radio	16-bit / 48 kHz
+1st Greek New Age FLAC Radio	16-bit / 48 kHz
+SECTOR 90s	24-bit / 44.1 kHz
+Miku Radio	16-bit / 48 kHz
+Naim Radio	16-bit / 44.1 kHz
+SECTOR 10s	24-bit / 44.1 kHz
+radio.audiomastering.lt	16-bit / 44.1 kHz
+Hard Dance Radio Happy Hardcore	16-bit / 44.1 kHz
+Radio Club 80 Baladas	24-bit / 192 kHz
+Hard Dance Radio Scooter	16-bit / 44.1 kHz
+Dance Wave Retro!	16-bit / 44.1 kHz
+24Dubstep CalmFlow	16-bit / 48 kHz
+shadowfr69 Radio	16-bit / 48 kHz
+RadioTEDU Classic	24-bit / 48 kHz
+Pure Classix Radio	24-bit / 44.1 kHz
+440HzRadio	16-bit / 48 kHz
+Le Bon Mix	16-bit / 44.1 kHz
+Radio Bias	24-bit / 48 kHz
+Radio Sing Sing	16-bit / 44.1 kHz
+Radio G!	16-bit / 48 kHz
+La Pop'ulaire	16-bit / 48 kHz
+1Slavic (Первое Славянское)	16-bit / 48 kHz
+RadioSEGA	16-bit / 48 kHz
+Le Son Parisien	16-bit / 44.1 kHz
+SpaceFM Romania	16-bit / 48 kHz
+RadioTEDU Jazz	24-bit / 48 kHz
+1st Greek Folk & Traditional FLAC Radio	16-bit / 48 kHz
+Ulia.Radio	16-bit / 44.1 kHz
+RadioSputnik.nl	16-bit / 44.1 kHz
+Hard Dance Radio Eurodisco 80	16-bit / 44.1 kHz
+Sanctuary Radio Retro 80s	16-bit / 44.1 kHz
+Radio Random	16-bit / 44.1 kHz
+Fréquence 3 Gold	16-bit / 44.1 kHz
+Hard Dance Radio Dance Music	16-bit / 44.1 kHz
+WTSC The Source	16-bit / 44.1 kHz
+Radio Club 80 Retro	24-bit / 192 kHz
+1st Greek Hits FLAC Radio	16-bit / 48 kHz
+ForEver La Radio	16-bit / 44.1 kHz
+Open Broadcast Radio	16-bit / 44.1 kHz
+Futura.FM	16-bit / 44.1 kHz
+Fréquence 3 Dance	16-bit / 44.1 kHz
+1st Greek 80s FLAC Radio	16-bit / 48 kHz
+Djam Radio	16-bit / 44.1 kHz
+GGRN: Global German Radio Network	24-bit / 48 kHz
+Danubius Rádió	16-bit / 44.1 kHz
+KFRP Radio	24-bit / 48 kHz
+Riverside Radio	24-bit / 48 kHz
+Radio Paradise Serenity	16-bit / 44.1 kHz
+ONAIR66 Canal 04	16-bit / 44.1 kHz
+Jammin Vibez Classic Oldies	16-bit / 48 kHz
+Radio Energy Is On	24-bit / 48 kHz
+JB Radio 2	24-bit / 44.1 kHz
+Pure Radio Holland Various	16-bit / 48 kHz
+Calamarrradio	16-bit / 48 kHz
+Fréquence 3 La Radio Locale	16-bit / 48 kHz
+Czech Radio Wave	16-bit / 48 kHz
+Naim Classical	16-bit / 44.1 kHz
+Jammin Vibez Caribbean Christmas	16-bit / 48 kHz
+TrancePulse Dublin	24-bit / 44.1 kHz
+Omroep Lingewaard	16-bit / 44.1 kHz
+Radio Club 80 Señal Latinos	24-bit / 192 kHz
+SECTOR Terra	24-bit / 48 kHz
+Fréquence 3 Urban	16-bit / 44.1 kHz
+Pop Radio	16-bit / 48 kHz
+SECTOR 00s	24-bit / 44.1 kHz
+95bFM	16-bit / 44.1 kHz
+MaXXima	24-bit / 48 kHz
+Salland1 Radio	16-bit / 48 kHz
+City Radio Smooth & Jazz	24-bit / 44.1 kHz
+BluesWave Radio	24-bit / 48 kHz
+Hard Dance Radio Russian 1995-2005	16-bit / 44.1 kHz
+Radio Club 80 Clásicos	24-bit / 192 kHz
+H2O La Radio du Lac d'Annecy	16-bit / 48 kHz
+LapFox Radio	16-bit / 48 kHz
+Radio Prahova	24-bit / 48 kHz
+Harder.fm	16-bit / 48 kHz
+Radio Club 80 Rock Hits	24-bit / 96 kHz
+Radio Paradise KFAT	16-bit / 44.1 kHz
+Pure Radio Holland Dance	16-bit / 48 kHz
+Zyphonic Radio	16-bit / 48 kHz
+Magic Radio	16-bit / 48 kHz
+Radio Club 80 Eurobeat	24-bit / 96 kHz
+Sanctuary Radio Club Mix	16-bit / 44.1 kHz
+C9 Radio	16-bit / 44.1 kHz
+Rondo Classic Klasu	16-bit / 44.1 kHz
+Progressieve Rock	16-bit / 44.1 kHz
+Radio Paradise Mellow Mix	16-bit / 44.1 kHz
+24Dubstep DropZone Radio	16-bit / 48 kHz
+Rlocale Radio	24-bit / 48 kHz
+Fréquence 3	16-bit / 48 kHz
+TEKnival Radio	16-bit / 48 kHz
+Radio Paradise Rock Mix	16-bit / 44.1 kHz
+SECTOR Classic	24-bit / 48 kHz
+Internetowe Radio Skoczów	16-bit / 48 kHz
+OSDM Radio	16-bit / 48 kHz
+AIDAradio	24-bit / 48 kHz
+Dance Wave!	16-bit / 44.1 kHz
+Youventus Rádió	16-bit / 44.1 kHz
+Pure Radio Holland Rap & Hip-Hop	16-bit / 48 kHz
+BDPST Rock Radio	16-bit / 44.1 kHz
+Czech Radio Vltava	16-bit / 48 kHz
+Jammin Vibez Reggae Classics	16-bit / 48 kHz
+DHECTAR	16-bit / 44.1 kHz
+Pure Radio Holland Live Party	16-bit / 48 kHz
+Radio Paradise Beyond	16-bit / 44.1 kHz
+Radio APH	24-bit / 48 kHz
+Radio X	24-bit / 48 kHz
+KALX 90.7 FM Berkeley	16-bit / 44.1 kHz
+1st Greek Jazz FLAC Radio	16-bit / 48 kHz
+Intense Radio	16-bit / 44.1 kHz
+SolidCast	16-bit / 44.1 kHz
+Czech Radio D-dur	16-bit / 48 kHz
+Radio ABF	16-bit / 48 kHz
+Violent Forces Radio '80s Thrash	16-bit / 48 kHz
+Sanctuary Radio Dark Electro	16-bit / 44.1 kHz
+Radio Paradise ParaSoul	16-bit / 44.1 kHz
+Pure Radio Holland Trance-Electro	16-bit / 48 kHz
+Radio Energy Rock Selection	16-bit / 48 kHz
+Radio Paradise Main Mix	16-bit / 44.1 kHz
+Radio Fury Fusion	16-bit / 48 kHz
+1Zwolle Radio	16-bit / 48 kHz
+Radio 90 FM	16-bit / 48 kHz
+Hard Dance Radio Lounge & Chill	16-bit / 44.1 kHz
+Radio Paradise Velvet	16-bit / 44.1 kHz
+ISEKOI Radio Electronic	16-bit / 48 kHz
+Free Music Radio	24-bit / 48 kHz
+CLASSY NetRadio	24-bit / 48 kHz
+60 North Radio	16-bit / 44.1 kHz
+Hard Dance Radio Eurodance 90	16-bit / 44.1 kHz
+EasyRadio	16-bit / 192 kHz
+Pure Radio Holland Hardcore	16-bit / 48 kHz
+Pure Radio Holland DJ R.I.P.'s Podcast	16-bit / 48 kHz
+Insanity Radio 103.2 FM	16-bit / 44.1 kHz

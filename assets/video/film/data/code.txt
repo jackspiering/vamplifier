@@ -1,0 +1,90 @@
+@derive(Copy, Eq, Show)
+pub enum Area { Station, Output }
+@derive(Eq, Show)
+pub struct Stats {
+    pub speed: u64 = 0
+    pub unpacked: u64 = 0
+    pub received: u64 = 0
+    pub decoded: u64 = 0
+    pub waiting: u64 = 0
+    pub seconds: u64 = 0
+    pub damaged: u64 = 0
+    pub drops: u32 = 0
+    pub tries: u32 = 0
+    pub gaps: u32 = 0
+}
+pub shareable service Listener { fn tell(move u: Update) }
+priv const CUSHION_US: u64 = 2_000_000
+priv const LARGEST_CUSHION_US: u64 = 8_000_000
+priv const SLOW_NS: u64 = 120_000_000_000
+priv const FADE_NS: u64 = 30_000_000_000
+priv const AHEAD: u64 = 5
+priv const SOUND_TRIES: u32 = 5
+priv const SECOND: u64 = 1_000_000_000
+priv const SPEED_OVER: u64 = 5
+priv const MOST_TITLES: u64 = 5
+priv const MOST_FORMATS: u64 = 5
+priv enum End {
+    Switch(Station)
+    Stopped
+    Slept
+    Failed(str)
+    Quit
+}
+priv struct Player {
+    volume: u8
+    gain: f64
+    sleep_at: Option<u64> = .None
+    moved: bool = false
+    meter: Meter
+    wide: Vec<u8> = []
+}
+pub fn run(commands: std.sync.Channel<Command>, volume: u8)
+    needs { Speaker, Listener, Handshake, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup, std.tasks.Tasks } {
+    let p = Player { volume, gain: loudness(volume), meter: Meter.new() }
+    let next: Option<Station> = .None
+    loop {
+        let now = std.mem.replace(mut next, .None)
+        let end: End = match move now {
+            .Some(s) => p.play(s, commands),
+            .None => {
+                let .Ok(c) = (try commands.recv()) else { break }
+                match p.obey(c) {
+                    .Some(e) => e,
+                    .None => continue,
+                }
+            }
+        }
+        match move end {
+            .Switch(s) => {
+                next = .Some(s)
+                continue
+            }
+            .Quit => break,
+            .Stopped => {
+                Speaker.release()
+                Listener.tell(.State(.Idle))
+            }
+            .Slept => {
+                Speaker.release()
+                Listener.tell(.State(.Asleep))
+            }
+            .Failed(why) => {
+                Speaker.release()
+                Listener.tell(.State(.Failed(why)))
+            }
+        }
+        if p.sleep_at.is_some() {
+            p.sleep_at = .None
+            Listener.tell(.Sleep(.None))
+        }
+    }
+    Speaker.release()
+}
+priv fn Player.obey(mut p: Player, move c: Command) -> Option<End> needs { Speaker, Listener, std.sys.Clock } {
+    match move c {
+        .Play(s) => .Some(.Switch(s)),
+        .Stop => .Some(.Stopped),
+        .Quit => .Some(.Quit),
+        .Volume(v) => {
+            p.volume = std.num.min(v, 100)

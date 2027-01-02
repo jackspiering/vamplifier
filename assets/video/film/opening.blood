@@ -1,0 +1,396 @@
+/// The first half: bad radio, the name, the player, the stations and the bag.
+namespace bloodshot.vamplifier
+
+/// What the lens and the paper do with a picture.
+@derive(Copy)
+pub struct Look {
+    pub bloom: f32 = 0.8
+    /// A red pool of light behind everything: its place, radius and strength.
+    pub pool: [f32; 4] = [0.5, 0.5, 0.5, 1.0]
+    pub flash: f32 = 0.0
+    pub fade: f32 = 1.0
+    pub vignette: f32 = 0.5
+    pub pitch: f32 = 0.0
+    pub yaw: f32 = 0.0
+    pub soft: f32 = 0.0
+    pub focus: P = P { x: 0.5, y: 0.5 }
+    pub zoom: f32 = 1.0
+}
+
+pub fn cam(mut g: Pen, z: f32, x: f32, y: f32, px: f32, py: f32) {
+    g.shift(px, py)
+    g.scale(z, z)
+    g.shift(-x, -y)
+}
+/// The time of the frame that `t` belongs to. A recorded screen never changes while the shutter is open.
+pub fn whole(t: f32) -> f32 { floor(t * 60.0 + 0.5) / 60.0 }
+/// Comes in fast from one side and leaves to another.
+pub fn travel(t: f32, a: f32, b: f32, from: P, to: P, last: f32 = 0.22) -> P {
+    let k = 1.0 - out_expo(prog(t, a, 0.55))
+    let q = pow(prog(t, b - last, last), 3.0)
+    p(from.x * k + to.x * q, from.y * k + to.y * q)
+}
+pub fn bits_of(t: f32, a: f32, b: f32) -> bool { t > a && t < b }
+
+/// Opens a layer above everything drawn so far.
+pub fn above(mut st: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, a: f32 = 1.0) { st.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: a }) }
+/// Opens a layer that is moved by `o` storyboard pixels. What is drawn in it stays at rest, so its
+/// type keeps to the pixels it was set on.
+pub fn slide(mut st: bloodshot.Stage, v: ui.View<bloodshot.PreviewMsg>, o: P, z: f32 = 1.0, a: f32 = 1.0) {
+    st.layer_begin(v, bloodshot.gpu.LayerTransform { tx: o.x * 0.5, ty: o.y * 0.5, sx: z, sy: z, anchor_x: 480.0, anchor_y: 270.0, opacity: a })
+}
+
+// 0. Most internet radio sucks.
+pub fn Film.sucks(f: Film, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, t: f32) -> Look {
+    let p0 = prog(t, 3.72, 0.66)
+    if p0 > 0.0 {
+        g.glow(mut st, 960.0, 560.0, 60.0 + 80.0 * p0, hex(BONE), p0 * 0.9)
+        g.drain = .Some(Drain { k: p0 * p0 * (1.0 + p0 * 2.4), x: 480.0, y: 280.0 })
+    }
+    let life = if t < 2.5 { 1.0 } else { 1.0 - smooth(prog(t, 2.55, 1.35)) }
+    let q = 1.0 - life
+    let cy: f32 = 850.0
+    for i in 0..74 {
+        let fi = i.to_f32()
+        let d = (fi - 36.5).abs() / 37.0
+        let h = 26.0 + 210.0 * pow(unit(f.sound.level(t, d * 22.0 + 2.0) * 1.9 + 0.10 * sin(t * 7.0 + fi * 1.7) + 0.12 * sin(t * 3.1 - fi * 0.6)), 0.9) * (1.0 - 0.45 * d)
+        h = mix(h, std.f32.ceil(h / 46.0) * 32.0, q)
+        let x = 60.0 + fi * 24.4
+        let w: f32 = 14.0
+        let li = unit(life * 1.35 - d * 0.35 * (1.0 - life))
+        if q > 0.02 {
+            let rim = veil(hex(PURPLE), unit(q * 3.0))
+            g.rect(mut st, x, cy - h, w, 2.0, rim)
+            g.rect(mut st, x, cy - 2.0, w, 2.0, rim)
+            g.rect(mut st, x, cy - h + 2.0, 2.0, h - 4.0, rim)
+            g.rect(mut st, x + w - 2.0, cy - h + 2.0, 2.0, h - 4.0, rim)
+        }
+        g.rect(mut st, x, cy - h * li, w, h * li, if li > 0.5 { hex(RED) } else { blend(PURPLE, RED, li * 2.0) })
+        if li > 0.55 && h > 70.0 { g.rect(mut st, x, cy - h * li - 13.0 - 10.0 * sin(t * 3.0 + fi).abs(), w, 5.0, hex(YELLOW)) }
+        g.rect(mut st, x, cy + 6.0, w, h * 0.38 * li, veil(hex(SHADE), 0.8))
+    }
+    let _ = f.type.rise(mut g, mut st, "MOST INTERNET RADIO", 960.0, 232.0, t, Rise { ink: BONE, cap: 82.0, al: 0.5, at: -0.42, gap: 0.016, out: 2.38 })
+    let _ = f.type.rise(mut g, mut st, "SUCKS", 960.0, 610.0, t, Rise { cap: 315.0, al: 0.5, at: 1.5, gap: 0.04, d: 0.42, out: 2.36 })
+    let _ = f.type.rise(mut g, mut st, "THE LIFE", 960.0, 330.0, t, Rise { cap: 200.0, al: 0.5, at: 2.46, gap: 0.03, d: 0.45 })
+    let _ = f.type.rise(mut g, mut st, "OUT OF YOUR MUSIC", 960.0, 560.0, t, Rise { ink: BONE, cap: 138.0, al: 0.5, at: 2.78, gap: 0.03, d: 0.45 })
+    g.drain = .None
+    Look { bloom: 0.75, pool: [0.5, 0.62, 0.5, 1.3 * (1.0 - p0)], fade: if t > 4.4 { 0.0 } else { 1.0 - pow(prog(t, 4.3, 0.1), 2.0) } }
+}
+
+// 1. The name, on blood.
+pub fn Film.name(f: Film, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, t: f32, now: bloodshot.Sample) -> Look {
+    let u = t - 4.5
+    let hot = exp(-u * 7.0)
+    f.plate(mut st, 0, now, 270)
+    above(mut st, v)
+    g.save()
+    cam(mut g, zoom_of(dolly(u)), 960.0, 540.0, 960.0, 540.0)
+    swarm(mut g, mut st, u, Swarm { x: 960.0, y: 370.0, up: true, w: 1000.0, h: 260.0, v: 1150.0, s: 1.15, life: 1.15, dark: true })
+    f.stacked.draw(mut g, mut st, 455.0, SHORE - 599.4 + 3.0, 1010.0, blend(RED, BONE, hot * 0.85))
+    g.restore()
+    st.layer_end(v)
+    Look { bloom: 0.8, pool: [0.5, 0.4, 0.42, 0.0], flash: 0.28 * exp(-u * 11.0), vignette: 0.6, fade: 1.0 - pow(prog(t, 8.24, 0.26), 2.0) }
+}
+/// Plays one of the traced shots. `first` is the frame of the film where it starts.
+pub fn Film.plate(f: Film, mut st: bloodshot.Stage, i: u64, now: bloodshot.Sample, first: u64) {
+    let n = if now.frame > first { now.frame - first } else { 0 }
+    if i < f.plates.len() { st.video(f.plates[i], n * 1_000_000_000 / 60 + 2_000_000, st.canvas, 1.0) }
+}
+
+// 2. A hi-fi radio for your terminal.
+const PINGS: [f32; 6] = [8.5, 8.67, 9.5, 9.67, 10.5, 10.67]
+pub fn Film.for_terminal(f: Film, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, t: f32) -> Look {
+    let zi = pow(prog(t, 11.1, 0.4), 3.0)
+    let x: f32 = 170.0
+    let cx = x + f.type.width("TERMINAL", 150.0) + 112.0
+    let z = 1.0 + 0.02 * (t - 8.5) + zi * 26.0
+    let k = unit(zi * 6.0)
+    g.save()
+    cam(mut g, z, mix(960.0, cx, k), mix(540.0, 785.0, k), 960.0, 540.0)
+    let hb: f32 = 0.0
+    for b in PINGS {
+        if t >= b { hb = max(hb, exp(-(t - b) * 9.0)) }
+        for i in 0..2 {
+            let a = t - b - i.to_f32() * 0.09
+            if a <= 0.0 || a > 1.9 { continue }
+            g.begin()
+            g.ellipse(1585.0, 498.0, 70.0 + a * 520.0, 70.0 + a * 520.0)
+            g.stroke(mut st, veil(hex(if i == 1 { PURPLE } else { RED }), pow(1.0 - a / 1.9, 2.0) * 0.75), 5.0 * (1.0 - a / 2.2), true)
+        }
+    }
+    above(mut st, v)
+    let e = out_expo(prog(t, 8.5, 0.7))
+    bat(mut g, mut st, mix(2200.0, 1585.0, e), mix(120.0, 506.0 + 16.0 * sin(t * 5.2), e), 1.2 + 0.07 * hb, BatPose {
+        t, wings: sin((t - 8.5) * 15.7), open: hb, ear: hb, look: p(-0.55, 0.1), turn: 0.35 * (1.0 - e), blink: t > 9.25 && t < 9.36
+    })
+    st.layer_end(v)
+    above(mut st, v)
+    let _ = f.type.rise(mut g, mut st, "A HI-FI", x, 330.0, t, Rise { ink: BONE, cap: 150.0, at: 8.6 })
+    let _ = f.type.rise(mut g, mut st, "RADIO", x + f.type.width("A HI-FI", 150.0) + 46.0, 330.0, t, Rise { ink: BONE, cap: 150.0, at: 9.02 })
+    let _ = f.type.rise(mut g, mut st, "FOR YOUR", x, 595.0, t, Rise { ink: BONE, cap: 150.0, at: 9.72 })
+    let _ = f.type.rise(mut g, mut st, "TERMINAL", x, 860.0, t, Rise { cap: 150.0, at: 10.28 })
+    if t > 10.55 && (t > 11.0 || floor((t - 10.55) / 0.22).to_u64() % 2 == 0) { g.rect(mut st, cx - 42.0, 777.0, 84.0, 166.0, hex(RED)) }
+    g.restore()
+    st.layer_end(v)
+    Look { bloom: 0.85, pool: [0.72, 0.45, 0.5, 1.1 + 0.8 * hb] }
+}
+
+// 3. The real player.
+const UPS: [f32; 6] = [12.15, 12.27, 12.39, 12.51, 12.63, 12.75]
+const ENTER: f32 = 13.62
+/// The moment of the recording that belongs to `t`. Its marks are: Enter, the music, and each press.
+priv fn Film.tape(f: Film, time: f32) -> f32 {
+    let t = whole(time)
+    let m = f.player.marks
+    if t >= 16.5 { return m[1] + (t - 16.5) + 0.045 }
+    if t >= ENTER { return min(m[0] + (t - ENTER) * 0.8 + 0.02, m[0] + 2.12) }
+    let c = m[2] - 0.05
+    for i in 0..6 { if t >= UPS[i] { c = m[2 + i] + 0.06 } }
+    c
+}
+/// The bat jumps with every press, and then to the other key.
+priv fn hop(mut g: Pen, mut st: bloodshot.Stage, t: f32, press: f32) {
+    let next: f32 = 99.0
+    let last: f32 = 12.0
+    let land: f32 = 0.0
+    for i in 0..7 {
+        let b = if i < 6 { UPS[i] } else { ENTER }
+        if b >= t && b < next { next = b }
+        if b < t { last = b }
+        if t >= b { land = max(land, exp(-(t - b) * 16.0)) }
+    }
+    let x: f32 = 1447.0
+    let y: f32 = 0.0
+    if t < UPS[0] {
+        let e = out_expo(prog(t, 11.95, 0.2))
+        x = mix(1900.0, 1447.0, e)
+        y = -330.0 * (1.0 - e)
+    } else if next < 99.0 {
+        let q = (t - last) / (next - last)
+        if next == ENTER {
+            x = mix(1447.0, 1640.0, smooth(unit((q - 0.35) / 0.55)))
+            y = -175.0 * pow(sin(PI * unit((q - 0.35) / 0.65)), 0.8)
+        } else {
+            y = -44.0 * sin(PI * q)
+        }
+    } else {
+        x = 1640.0
+    }
+    bat(mut g, mut st, x, 498.0 + y + 12.0 * press + land * 10.0, 0.82, BatPose {
+        t, fold: y >= -8.0 && t > 12.1, wings: sin(t * 34.0), sx: 1.0 + land * 0.13, sy: 1.0 - land * 0.15
+        look: if t < 13.0 { p(-0.8, 0.2) } else if t < ENTER { p(0.4, 0.8) } else { p(-0.5, 0.6) }
+        happy: t > ENTER + 0.05 && t < ENTER + 0.4, ear: land
+    })
+}
+/// The camera track of both player shots, in points. See `player_moves`.
+pub fn Film.pick(f: Film, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, t: f32) -> Look {
+    let zi = in_out(prog(t, 14.15, 0.6))
+    window(mut v, mut st, mut g, "~ / vamp")
+    if zi > 0.0 { for b in f.veins { b.draw(mut g, mut st, prog(t, 14.75, 1.7) * 74.0) } }
+    if t < 11.98 {
+        let n = floor(clamp((t - 11.56) / 0.075, 0.0, 4.0)).to_u64()
+        let _ = label(mut v, mut st, g, "prompt", "$", TX + 18.0, TY + 60.0, Label { px: 40.0, face: MONO, ink: hex(GREY) })
+        let w = label(mut v, mut st, g, "typed", "vamp"[0..n], TX + 66.0, TY + 60.0, Label { px: 40.0, face: MONO_BOLD, ink: hex(BONE) })
+        g.rect(mut st, TX + 70.0 + w, TY + 26.0, 22.0, 44.0, hex(RED))
+    } else {
+        f.player.part(mut v, mut st, mut g, f.player.shot(f.tape(t)), 16, t > 14.14 && t < 14.77)
+    }
+    let ka = prog(t, 12.0, 0.25) * (1.0 - prog(t, 14.0, 0.2))
+    if ka > 0.0 {
+        above(mut st, v, ka)
+        g.save()
+        g.shift(0.0, (1.0 - out_expo(prog(t, 12.0, 0.4))) * 60.0)
+        let pu: f32 = 0.0
+        for b in UPS { if t >= b - 0.03 && t < b + 0.055 { pu = 1.0 } }
+        let pe: f32 = if t >= ENTER - 0.03 && t < ENTER + 0.2 { 1.0 } else { 0.0 }
+        key(mut v, mut st, mut g, "↑", 1395.0, 560.0, 104.0, pu)
+        key(mut v, mut st, mut g, "enter", 1525.0, 560.0, 230.0, pe)
+        hop(mut g, mut st, t, max(pu, pe))
+        g.restore()
+        st.layer_end(v)
+    }
+    Look {
+        bloom: mix(0.42, 0.6, zi), pool: [0.5, 0.5, 0.6, 0.9], pitch: 2.9 * (1.0 - zi), yaw: -5.2 * (1.0 - out_expo(prog(t, 11.5, 1.4))) - 1.2
+        zoom: mix(1.0 + 0.048 * (t - 11.5) / 2.65, 1.0, zi) * (1.0 + 0.07 * prog(t, 14.75, 1.74)), flash: 0.45 * pow(1.0 - prog(t, 11.5, 0.45), 3.0), fade: if t > 16.42 { 1.0 - prog(t, 16.42, 0.06) } else { 1.0 }, soft: 7.0 * zi
+        focus: p(0.5, 0.44)
+    }
+}
+/// The whole player. While the camera moves, its type below row `near` lets go of the pixel grid.
+pub fn Recording.part(m: Recording, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, shot: u64, near: u64, moving: bool) {
+    let all = Crop { x: TX, y: TY, cw: CW, ch: CH, c0: 0, c1: m.cols, r0: 0, r1: near }
+    m.draw(mut v, mut st, mut g, shot, all)
+    m.draw(mut v, mut st, mut g, shot, Crop { y: TY + near.to_f32() * CH, r0: near, r1: m.rows, loose: if moving { 1.0 } else { 0.0 }, ..all })
+}
+pub fn Film.playing(f: Film, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, t: f32) -> Look {
+    let u = t - 16.5
+    let b = f.sound.beat(t, 9.0)
+    let sw = in_out(prog(t, 18.3, 0.42))
+    window(mut v, mut st, mut g, "~ / vamp")
+    f.player.part(mut v, mut st, mut g, f.player.shot(f.tape(t)), 11, sw > 0.0)
+    Look {
+        bloom: 0.52 + 0.20 * b, pool: [0.5, 0.75, 0.6, 1.0 + 1.2 * b], pitch: mix(1.2, 15.0, sw), yaw: mix(5.7 * exp(-u * 1.6) - 1.7, mix(8.0, -8.0, prog(t, 18.5, 2.0)), sw)
+        zoom: 1.0 + 0.022 * prog(t, 16.5, 1.8) * (1.0 - sw), flash: 0.4 * exp(-u * 9.0), soft: 9.0 * sw, focus: p(0.5, 0.52)
+    }
+}
+/// Where the camera looks in the player shots. Everything else keeps it at rest.
+pub fn player_moves(mut tl: bloodshot.Timeline) -> bloodshot.CameraRig {
+    let c = bloodshot.CameraRig.build(mut tl, 960.0, 540.0)
+    c.key(mut tl, 11500, 480.0, 270.0, 1.0)
+    let vx = (TX + 15.6 * CW) * 0.5
+    let vy = (TY + 23.55 * CH) * 0.5 + 70.0 * 0.5 / 2.4
+    let _ = tl.ease(c.x, bloodshot.ms(14150), bloodshot.ms(600), vx, .CubicInOut)
+    let _ = tl.ease(c.y, bloodshot.ms(14150), bloodshot.ms(600), vy, .CubicInOut)
+    let _ = tl.ease(c.zoom, bloodshot.ms(14150), bloodshot.ms(600), 2.36, .CubicInOut)
+    c.key(mut tl, 16500, 480.0, 270.0, 1.0)
+    let _ = tl.ease(c.x, bloodshot.ms(18300), bloodshot.ms(420), 290.0, .CubicInOut)
+    let _ = tl.ease(c.y, bloodshot.ms(18300), bloodshot.ms(420), (TY + 22.2 * CH) * 0.5, .CubicInOut)
+    let _ = tl.ease(c.zoom, bloodshot.ms(18300), bloodshot.ms(420), 1.62, .CubicInOut)
+    let _ = tl.ease(c.x, bloodshot.ms(18720), bloodshot.ms(1560), 640.0, .Smoothstep)
+    let _ = tl.ease(c.x, bloodshot.ms(20280), bloodshot.ms(219), 1500.0, .CubicIn)
+    c.key(mut tl, 20500, 480.0, 270.0, 1.0)
+    c
+}
+pub fn bloodshot.CameraRig.key(c: bloodshot.CameraRig, mut tl: bloodshot.Timeline, at_ms: u64, x: f32, y: f32, z: f32) {
+    let _ = tl.set(c.x, bloodshot.ms(at_ms), x)
+    let _ = tl.set(c.y, bloodshot.ms(at_ms), y)
+    let _ = tl.set(c.zoom, bloodshot.ms(at_ms), z)
+}
+
+// 4. Stations.
+pub fn Film.choice(f: Film, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, t: f32) -> Look {
+    let o = travel(t, 20.5, 23.8, p(1900.0, 0.0), p(0.0, -1200.0))
+    let n = f.names.len()
+    let wall: [[f32; 3]; 4] = [[760.0, 0.13, 150.0], [985.0, 0.22, -190.0], [1210.0, 0.42, 230.0], [1435.0, 0.75, -260.0]]
+    for c in 0..4 {
+        let x = wall[c][0]
+        let a = wall[c][1]
+        let run = (t - 20.5) * wall[c][2].abs() * 1.15 / 47.0
+        let s0 = floor(run).to_u64()
+        let off = (run - floor(run)) * 47.0
+        let up = wall[c][2] < 0.0
+        let way = if up { -off } else { off }
+        slide(mut st, v, p(o.x, o.y + way))
+        for r in 0..23 {
+            let i = (if up { r + 2000 + s0 } else { r + 2000 - s0 } + c * 41) % n
+            let y = 36.0 + r.to_f32() * 47.0
+            // The list fades out at the top and the bottom of the picture.
+            let edge = unit((y + way - 30.0) / 70.0) * unit((1076.0 - y - way) / 70.0)
+            if edge <= 0.01 { continue }
+            let q = f.names[i].quality
+            let fine = q.contains("192") || (q.contains("24-bit") && i % 3 == 0)
+            let s = cut(f.names[i].name, if c == 3 { 33 } else { 13 })
+            if fine && c > 1 { g.rect(mut st, x, y - 27.0, mono_width(s, 25.0, 0.0) + 14.0, 36.0, veil(hex(RED), a * 0.95 * edge)) }
+            let ink = if fine && c > 1 { veil(hex(BONE), edge) } else { veil(hex(if i % 3 == 0 { PURPLE } else if i % 3 == 1 { GREY } else { RED }), a * 0.8 * edge) }
+            let _ = label(mut v, mut st, g, "s$c.${if up { r + s0 } else { r + 900 - s0 }}", s, x + 7.0, y, Label { px: 25.0, face: if fine && c > 1 { MONO_BOLD } else { MONO_MEDIUM }, ink })
+        }
+        st.layer_end(v)
+    }
+    slide(mut st, v, o)
+    let shade = g.blend_ink(560.0, 0.0, hex(NIGHT), 1240.0, 0.0, veil(hex(NIGHT), 0.0))
+    g.rect_ink(mut st, 560.0, 0.0, 680.0, 1080.0, shade)
+    let _ = f.type.rise(mut g, mut st, "100+", 110.0, 480.0, t, Rise { cap: 300.0, at: 20.92, gap: 0.05 })
+    let _ = f.type.rise(mut g, mut st, "STATIONS", 110.0, 680.0, t, Rise { ink: BONE, cap: 138.0, at: 21.3 })
+    let k = prog(t, 22.72, 0.22)
+    if k > 0.0 {
+        g.rect(mut st, 88.0, 740.0, (f.type.width("LOSSLESS", 138.0) + 44.0) * out_expo(k), 190.0, hex(RED))
+        let _ = f.type.rise(mut g, mut st, "LOSSLESS", 110.0, 904.0, t, Rise { ink: BONE, cap: 138.0, at: 22.74 })
+    }
+    st.layer_end(v)
+    Look { bloom: 0.8, pool: [0.3, 0.5, 0.5, 0.9] }
+}
+/// The first `n` characters of `s`.
+pub fn cut(s: str, n: u64) -> str {
+    let k: u64 = 0
+    for i in 0..s.len {
+        if (s.byte(i) & 0xC0u8) != 0x80u8 {
+            if k == n { return s[0..i].clone() }
+            k += 1
+        }
+    }
+    s.clone()
+}
+
+priv fn bag_path(mut g: Pen) {
+    g.begin()
+    g.to(40.0, 0.0)
+    g.line(290.0, 0.0)
+    g.quad(330.0, 0.0, 330.0, 50.0)
+    g.line(330.0, 400.0)
+    g.quad(330.0, 470.0, 250.0, 470.0)
+    g.line(80.0, 470.0)
+    g.quad(0.0, 470.0, 0.0, 400.0)
+    g.line(0.0, 50.0)
+    g.quad(0.0, 0.0, 40.0, 0.0)
+}
+/// The blood bag, 330 wide and 470 high, `level` full.
+pub fn bag(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, x: f32, y: f32, level: f32, t: f32) {
+    g.save()
+    g.shift(x, y)
+    bag_path(mut g)
+    g.fill(mut st, hex(NIGHT))
+    g.clip_path()
+    let top = mix(464.0, 64.0, level)
+    for side in 0..2 {
+        let x0: f32 = if side == 0 { 0.0 } else { 99.0 }
+        let x1: f32 = if side == 0 { 99.0 } else { 330.0 }
+        g.begin()
+        g.to(x0, 480.0)
+        let n: u64 = 20
+        for i in 0..n + 1 {
+            let q = mix(x0, x1, i.to_f32() / n.to_f32())
+            g.line(q, top + 7.0 * sin(q * 0.030 + t * 8.0) + 4.0 * sin(q * 0.07 - t * 11.0))
+        }
+        g.line(x1, 480.0)
+        let ink = if side == 0 { g.blend_ink(0.0, 0.0, hex(SHADE), 99.0, 0.0, hex(RED)) } else { g.blend_ink(99.0, 0.0, hex(RED), 330.0, 0.0, hex(SHADE)) }
+        g.fill_ink(mut st, ink)
+    }
+    g.unclip()
+    bag_path(mut g)
+    g.stroke(mut st, hex(RED), 5.0, true)
+    g.begin()
+    g.round(119.0, 16.0, 92.0, 20.0, 10.0)
+    g.fill(mut st, hex(NIGHT))
+    g.stroke(mut st, hex(RED), 4.0, true)
+    g.begin()
+    g.round(58.0, 130.0, 214.0, 170.0, 8.0)
+    g.fill(mut st, hex(BONE))
+    let _ = label(mut v, mut st, g, "bag 1", "FLAC", 165.0, 214.0, Label { px: 72.0, al: 0.5, face: MONO_BOLD, ink: hex(NIGHT), loose: 1.0 })
+    let _ = label(mut v, mut st, g, "bag 2", "LOSSLESS", 165.0, 258.0, Label { px: 25.0, al: 0.5, face: MONO_BOLD, ink: hex(RED), track: 3.0, loose: 1.0 })
+    for i in [-60.0f32, 0.0, 60.0] {
+        g.begin()
+        g.round(165.0 + i - 15.0, 467.0, 30.0, if i == 0.0 { 56.0 } else { 36.0 }, 5.0)
+        g.fill(mut st, hex(NIGHT))
+        g.stroke(mut st, hex(RED), 4.0, true)
+    }
+    g.restore()
+}
+priv fn hose(mut g: Pen, x: f32, y: f32, bx: f32, by: f32) {
+    g.begin()
+    g.to(x + 165.0, y + 520.0)
+    g.cubic([x + 165.0, y + 760.0, x - 60.0, y + 720.0], x - 260.0, y + 745.0)
+    g.cubic([x - 460.0, y + 770.0, bx + 270.0, by + 112.0], bx + 80.0, by + 40.0)
+}
+pub fn Film.drinks(f: Film, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, t: f32) -> Look {
+    let o = travel(t, 23.8, 25.5, p(0.0, 1200.0), p(-2100.0, 0.0))
+    slide(mut st, v, o)
+    let _ = f.type.rise(mut g, mut st, "IT ONLY DRINKS", 110.0, 330.0, t, Rise { ink: BONE, cap: 104.0, at: 23.92, gap: 0.02 })
+    let _ = f.type.rise(mut g, mut st, "FLAC", 110.0, 740.0, t, Rise { cap: 330.0, at: 24.52, gap: 0.05 })
+    let x: f32 = 1335.0
+    let y: f32 = 150.0
+    let bx: f32 = 330.0
+    let by: f32 = 930.0
+    hose(mut g, x, y, bx, by)
+    g.stroke(mut st, hex(RED), 26.0, false, false)
+    g.stroke(mut st, hex(NIGHT), 18.0, false, false)
+    if t > 24.3 { g.dash(mut st, hex(RED), 15.0, 90.0, 26.0, (t - 24.0) * 1500.0) }
+    bag(mut v, mut st, mut g, x, y + 6.0 * sin(t * 9.0), 1.0 - 0.93 * smooth(prog(t, 24.35, 1.0)), t)
+    let gulp = if t > 24.35 { sin(t * 38.0) * 0.035 * (1.0 - prog(t, 25.2, 0.15)) } else { 0.0 }
+    bat(mut g, mut st, bx, by - 14.0, 1.42, BatPose {
+        t, fold: true, belly: smooth(prog(t, 24.4, 1.0)), sx: 1.0 + gulp, sy: 1.0 - gulp, happy: t > 24.5, look: p(0.9, -0.4)
+        ear: if t > 24.35 { 0.6 + 0.4 * sin(t * 20.0) } else { 0.0 }
+    })
+    g.seg(mut st, p(bx + 6.0, by + 2.0), p(bx + 86.0, by + 42.0), hex(BONE), 15.0)
+    g.seg(mut st, p(bx + 6.0, by + 2.0), p(bx + 86.0, by + 42.0), hex(RED), 7.0)
+    st.layer_end(v)
+    Look { bloom: 0.8, pool: [0.76, 0.4, 0.5, 1.2] }
+}

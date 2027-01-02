@@ -1,0 +1,166 @@
+/// Type: the condensed serif of the headlines as shaped outlines, and the monospace labels.
+namespace bloodshot.vamplifier
+
+pub const SERIF: u8 = 16u8
+pub const RUBIK: u8 = 17u8
+pub const MONO: u8 = 18u8
+pub const MONO_MEDIUM: u8 = 19u8
+pub const MONO_BOLD: u8 = 20u8
+
+/// Width of the serif letters, and the height of its capitals, in ems.
+priv const SQUEEZE: f32 = 0.76
+pub const CAP: f32 = 0.67
+
+pub struct Letter { pub x: f32, pub blank: bool, pub tris: Vec<Tri> }
+/// One line, measured in ems of its font.
+pub struct Line { pub key: str, pub letters: Vec<Letter>, pub w: f32, pub low: bool }
+/// Every headline of the film, shaped once.
+pub struct Type { pub lines: Vec<Line>, pub ascent: f32 }
+
+/// How a headline comes in and goes out. Times are film seconds.
+@derive(Copy)
+pub struct Rise {
+    pub cap: f32
+    pub al: f32 = 0.0
+    pub at: f32 = -9.0
+    pub gap: f32 = 0.028
+    pub d: f32 = 0.5
+    pub out: f32 = 1000000.0
+    pub ink: u32 = RED
+    pub a: f32 = 1.0
+}
+
+pub fn shape(text: str, face: u8, squeeze: f32, track: f32, space: f32) -> Line needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    // The outlines are cut into straight pieces at this size. The largest letters are 235 points high.
+    let size: f32 = 420.0
+    let l = bloodshot.DisplayLine.shape(text, bloodshot.DisplayFace { slot: face, size_pt: size, shape_scale: .Some(1.0) })?
+    let letters: Vec<Letter> = []
+    let n = l.layout.clusters.len()
+    let x0 = if n > 0 { l.layout.clusters[0].x } else { 0.0 }
+    let extra: f32 = 0.0
+    let w: f32 = 0.0
+    let low = false
+    for i in 0..n {
+        let c = l.layout.clusters[i]
+        let tris: Vec<Tri> = []
+        for q in l.layout.cluster_triangles(i) {
+            let f = q.flags
+            tris.push(Tri {
+                a: p(q.ax / size * squeeze, q.ay / size), b: p(q.bx / size * squeeze, q.by / size), c: p(q.cx / size * squeeze, q.cy / size)
+                ab: (f & ui.engine.TRI_SHARP_AB) != 0u32, bc: (f & ui.engine.TRI_SHARP_BC) != 0u32, ca: (f & ui.engine.TRI_SHARP_CA) != 0u32
+            })
+            if max(q.ay, max(q.by, q.cy)) > size * 0.05 { low = true }
+        }
+        let fi = i.to_f32()
+        letters.push(Letter { x: (c.x - x0 + extra) / size * squeeze + fi * track, blank: c.space, tris: move tris })
+        w = (c.x + c.advance - x0 + extra) / size * squeeze + fi * track
+        if c.space { extra += c.advance * (space - 1.0) }
+    }
+    Line { key: text.clone(), letters: move letters, w, low }
+}
+
+pub fn Type.find(t: Type, s: str) -> Option<u64> {
+    for i in 0..t.lines.len() { if t.lines[i].key == s { return .Some(i) } }
+    .None
+}
+/// The width of a line with capitals of `cap` storyboard pixels.
+pub fn Type.width(t: Type, s: str, cap: f32) -> f32 {
+    if t.find(s) is .Some(i) { t.lines[i].w * cap / CAP } else { 0.0 }
+}
+pub fn letter(g: Pen, mut st: bloodshot.Stage, l: Letter, ink: ui.Color) {
+    let k = solid(ink)
+    for q in l.tris {
+        g.tri(mut st, Tri { a: g.m.at(q.a.x, q.a.y), b: g.m.at(q.b.x, q.b.y), c: g.m.at(q.c.x, q.c.y), ..q }, k)
+    }
+}
+/// A line that just stands there, with its baseline at `y`.
+pub fn Type.still(t: Type, mut g: Pen, mut st: bloodshot.Stage, s: str, x: f32, y: f32, cap: f32, al: f32, ink: ui.Color) {
+    let .Some(i) = t.find(s) else { st.record_dropped(1); return }
+    let f = cap / CAP
+    let x0 = x - t.lines[i].w * f * al
+    for l in t.lines[i].letters {
+        if l.blank { continue }
+        g.save()
+        g.shift(x0 + l.x * f, y)
+        g.scale(f, f)
+        letter(g, mut st, l, ink)
+        g.restore()
+    }
+}
+/// Serif letters that rise from behind a line, one after the other. Returns where they end.
+pub fn Type.rise(t: Type, mut g: Pen, mut st: bloodshot.Stage, s: str, x: f32, y: f32, now: f32, o: Rise) -> f32 {
+    let .Some(i) = t.find(s) else { st.record_dropped(1); return x }
+    let f = o.cap / CAP
+    let w = t.lines[i].w * f
+    let x0 = x - w * o.al
+    let n = t.lines[i].letters.len().to_f32()
+    if now < o.at || now > o.out + 0.5 + o.gap * n || o.a <= 0.003 { return x0 + w }
+    let moving = now < o.at + o.d * 1.6 + o.gap * n || now > o.out
+    let ink = veil(hex(o.ink), o.a)
+    if moving { g.clip_rect(x0 - f, y - o.cap * 1.22, w + 2.0 * f, o.cap * (1.22 + if t.lines[i].low { 0.28 } else { 0.05 })) }
+    let j: f32 = 0.0
+    for l in t.lines[i].letters {
+        let k = j
+        j += 1.0
+        if l.blank { continue }
+        let q = spring(unit((now - o.at - k * o.gap) / (o.d * 1.7)), 1.05, 5.5)
+        let dy = (1.0 - q) * o.cap * 1.35
+        let ro = (1.0 - q) * 0.16
+        if now > o.out {
+            let u = unit((now - o.out - k * o.gap * 0.6) / 0.28)
+            let e = u * u * u
+            if e >= 1.0 { continue }
+            dy = -e * o.cap * 1.5
+            ro = -e * 0.12
+        }
+        if dy > o.cap * 1.34 { continue }
+        g.save()
+        g.shift(x0 + l.x * f, y + dy)
+        g.turn(ro)
+        g.scale(f, f)
+        letter(g, mut st, l, ink)
+        g.restore()
+    }
+    if moving { g.unclip() }
+    x0 + w
+}
+
+/// A monospace label. `track` is the extra space between letters, in storyboard pixels.
+@derive(Copy)
+pub struct Label {
+    pub px: f32
+    pub al: f32 = 0.0
+    pub face: u8 = MONO_MEDIUM
+    pub ink: ui.Color
+    pub track: f32 = 0.0
+    /// 1 lets moving type stand between two pixels. Type at rest is sharper without.
+    pub loose: f32 = 0.0
+}
+/// How many characters `s` has.
+pub fn letters_in(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len { if (s.byte(i) & 0xC0u8) != 0x80u8 { n += 1 } }
+    n
+}
+pub fn mono_width(s: str, px: f32, track: f32) -> f32 { letters_in(s).to_f32() * (px * 0.6 + track) }
+/// Draws `s` with its baseline at `y`, and returns its width.
+pub fn label(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, g: Pen, key: str, s: str, x: f32, y: f32, o: Label) -> f32 {
+    let w = mono_width(s, o.px, o.track)
+    if o.ink.a * g.alpha <= 0.004 || s.len == 0 { return w }
+    let k = g.unit_pt()
+    let size = o.px * k
+    let at = g.m.at(x - w * o.al, y)
+    let style = bloodshot.TypeStyle { size_pt: size, face: o.face, ink: veil(o.ink, g.alpha), tracking_em: o.track / o.px }
+    let spec = bloodshot.StyledTextSpec { x: at.x - g.tap.x, y: at.y - g.tap.y - baseline(size), style, loose: o.loose }
+    if o.track == 0.0 {
+        bloodshot.draw_text_styled(mut v, mut st, key, s, spec)
+    } else {
+        // Every character of this face is 0.6 em wide.
+        let edges: Vec<f32> = []
+        for i in 0..s.len + 1 { edges.push(i.to_f32() * 0.6 * size) }
+        bloodshot.draw_text_tracked_at(mut v, mut st, key, s, edges.view_of(), spec)
+    }
+    w
+}
+/// How far the baseline of the monospace font lies below the top of its line box.
+pub fn baseline(size_pt: f32) -> f32 { bloodshot.line_height(size_pt) * 0.5 + size_pt * 0.36 }

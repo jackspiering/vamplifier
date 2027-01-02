@@ -1,0 +1,176 @@
+/// The recorded data of the film: the real player, the real station list, the sound per frame
+/// and the logos. Everything loads before the first picture.
+namespace bloodshot.vamplifier
+
+pub fn broken(what: str) -> bloodshot.Error { bloodshot.err(bloodshot.ErrorKind.Io, "Vamplifier film: cannot read $what") }
+pub fn load(path: str) -> str needs { std.sys.Fs } fails { bloodshot.Error } {
+    try { std.sys.Fs.read_text(path)? } catch { _ => fail broken(path) }
+}
+priv fn num(s: str) -> f32 fails { bloodshot.Error } { (std.num.parse_f64(s.trim()) ?? fail broken("number '$s'")).to_f32() }
+priv fn count(s: str) -> u64 fails { bloodshot.Error } { std.num.parse_u64(s.trim()) ?? fail broken("count '$s'") }
+priv fn nibble(b: u8) -> u32 { if b >= 97u8 { b.to_u32() - 87u32 } else if b >= 65u8 { b.to_u32() - 55u32 } else { b.to_u32() - 48u32 } }
+priv fn hex_of(s: str) -> u32 {
+    let v: u32 = 0u32
+    for i in 0..s.len { v = (v << 4) | (nibble(s.byte(i)) & 15u32) }
+    v
+}
+
+/// The Unicode number of every character of `s`, and the byte where it starts.
+pub fn code_points(s: str, mut out: Vec<u32>, mut at: Vec<u64>) {
+    let i: u64 = 0
+    while i < s.len {
+        let b = s.byte(i).to_u32()
+        let n: u64 = if b < 0x80u32 { 1 } else if b < 0xE0u32 { 2 } else if b < 0xF0u32 { 3 } else { 4 }
+        let c = if n == 1 { b } else if n == 2 { b & 31u32 } else if n == 3 { b & 15u32 } else { b & 7u32 }
+        for k in 1..n { if i + k < s.len { c = (c << 6) | (s.byte(i + k).to_u32() & 63u32) } }
+        out.push(c)
+        at.push(i)
+        i += n
+    }
+}
+
+/// A piece of a row of the terminal, in one style.
+pub struct Run { pub x: u64, pub ink: u32, pub paper: u32, pub bold: bool, pub line: bool, pub text: str, pub cells: Vec<u32>, pub at: Vec<u64> }
+pub struct Row { pub runs: Vec<Run> }
+pub struct Shot { pub t: f32, pub rows: Vec<u64> }
+/// A recording of the terminal: every different row once, and which rows were there when.
+pub struct Recording { pub cols: u64, pub rows: u64, pub marks: Vec<f32>, pub bank: Vec<Row>, pub shots: Vec<Shot> }
+
+pub fn Recording.load(path: str) -> Recording needs { std.sys.Fs } fails { bloodshot.Error } {
+    let text = load(path)?
+    let lines: Vec<str> = []
+    for l in text.split("\n") { lines.push(l.clone()) }
+    let head: Vec<str> = []
+    for w in lines[0].split(" ") { head.push(w.clone()) }
+    let marks: Vec<f32> = []
+    for w in lines[1].split(" ") { marks.push(num(w)?) }
+    let n = count(head[2])?
+    let m = count(head[3])?
+    let bank: Vec<Row> = []
+    for i in 0..n {
+        let runs: Vec<Run> = []
+        let l = lines[2 + i]
+        if l.len > 0 {
+            for r in l.split("\t") {
+                // x ink paper bold line text
+                let cut: [u64; 5] = [0; 5]
+                let k: u64 = 0
+                for b in 0..r.len { if k < 5 && r.byte(b) == 32u8 { cut[k] = b; k += 1 } }
+                if k < 5 { fail broken("row '$r'") }
+                let body = r[(cut[4] + 1)..r.len]
+                let cells: Vec<u32> = []
+                let at: Vec<u64> = []
+                code_points(body, mut cells, mut at)
+                runs.push(Run {
+                    x: count(r[0..cut[0]])?, ink: hex_of(r[(cut[0] + 1)..cut[1]]), paper: hex_of(r[(cut[1] + 1)..cut[2]])
+                    bold: r.byte(cut[2] + 1) == 49u8, line: r.byte(cut[3] + 1) == 49u8, text: body.clone(), cells: move cells, at: move at
+                })
+            }
+        }
+        bank.push(Row { runs: move runs })
+    }
+    let shots: Vec<Shot> = []
+    for i in 0..m {
+        let rows: Vec<u64> = []
+        let t: f32 = 0.0
+        let first = true
+        for w in lines[2 + n + i].split(" ") { if first { t = num(w)?; first = false } else { rows.push(count(w)?) } }
+        shots.push(Shot { t, rows: move rows })
+    }
+    Recording { cols: count(head[0])?, rows: count(head[1])?, marks: move marks, bank: move bank, shots: move shots }
+}
+/// The screen at `t` seconds into the recording.
+pub fn Recording.shot(r: Recording, t: f32) -> u64 {
+    let a: u64 = 0
+    let b = r.shots.len() - 1
+    while a < b {
+        let m = (a + b + 1) / 2
+        if r.shots[m].t <= t { a = m } else { b = m - 1 }
+    }
+    a
+}
+
+/// The music, per picture: 48 bands from low to high, and when the drum falls.
+pub struct Sound { pub kicks: Vec<f32>, pub bands: Vec<u8>, pub frames: u64 }
+pub const BANDS: u64 = 48
+pub fn Sound.load(path: str) -> Sound needs { std.sys.Fs } fails { bloodshot.Error } {
+    let text = load(path)?
+    let kicks: Vec<f32> = []
+    let bands: Vec<u8> = []
+    let frames: u64 = 0
+    let first = true
+    for l in text.split("\n") {
+        if first { for w in l.split(" ") { kicks.push(num(w)?) }; first = false; continue }
+        if l.len < BANDS * 2 { continue }
+        for i in 0..BANDS { bands.push(((nibble(l.byte(i * 2)) << 4) | nibble(l.byte(i * 2 + 1))).to_u8()) }
+        frames += 1
+    }
+    Sound { kicks: move kicks, bands: move bands, frames }
+}
+priv fn Sound.band(s: Sound, n: u64, j: u64, k: f32) -> f32 { mix(s.bands[n * BANDS + j].to_f32(), s.bands[n * BANDS + j + 1].to_f32(), k) / 200.0 }
+/// The level of band `i`, which may fall between two bands, at `t` seconds. 0 to 1.
+pub fn Sound.level(s: Sound, t: f32, i: f32) -> f32 {
+    let f = clamp(t * 60.0, 0.0, s.frames.to_f32() - 2.0)
+    let n = floor(f).to_u64()
+    let b = clamp(i, 0.0, BANDS.to_f32() - 1.01)
+    let j = floor(b).to_u64()
+    mix(s.band(n, j, b - j.to_f32()), s.band(n + 1, j, b - j.to_f32()), f - n.to_f32())
+}
+/// 1 when the drum falls, and then away with `speed`.
+pub fn Sound.beat(s: Sound, t: f32, speed: f32) -> f32 {
+    let age: f32 = 9.0
+    for k in s.kicks { if k <= t { age = t - k } }
+    exp(-age * speed)
+}
+
+priv fn same(a: P, b: P) -> bool { a.x == b.x && a.y == b.y }
+/// Whether another triangle than `i` has the edge from `a` to `b` too.
+priv fn shared(at: [P], i: u64, a: P, b: P) -> bool {
+    for j in 0..at.len / 3 {
+        if j == i { continue }
+        for k in 0..3 {
+            let c = at[j * 3 + k]
+            let d = at[j * 3 + (k + 1) % 3]
+            if (same(a, c) && same(b, d)) || (same(a, d) && same(b, c)) { return true }
+        }
+    }
+    false
+}
+/// The bare outlines of a logo, as triangles in its own units.
+pub struct Logo { pub tris: Vec<Tri>, pub w: f32, pub h: f32 }
+pub fn Logo.load(path: str) -> Logo needs { std.sys.Fs } fails { bloodshot.Error } {
+    let doc = bloodshot.parse_svg(load(path)?)?
+    let tris: Vec<Tri> = []
+    for q in doc.paths {
+        let m = q.triangulate(0.5)?
+        let at: Vec<P> = []
+        for k in m.indices { at.push(p(m.vertices[k.to_u64()].x, m.vertices[k.to_u64()].y)) }
+        for i in 0..at.len() / 3 {
+            let a = at[i * 3]
+            let b = at[i * 3 + 1]
+            let c = at[i * 3 + 2]
+            tris.push(Tri { a, b, c, ab: shared(at.view_of(), i, a, b), bc: shared(at.view_of(), i, b, c), ca: shared(at.view_of(), i, c, a) })
+        }
+    }
+    Logo { tris: move tris, w: doc.view_box.width.to_f32(), h: doc.view_box.height.to_f32() }
+}
+/// The logo, `w` storyboard pixels wide, from its top left corner. Only ever in one flat colour.
+pub fn Logo.draw(l: Logo, mut g: Pen, mut st: bloodshot.Stage, x: f32, y: f32, w: f32, ink: ui.Color) {
+    g.save()
+    g.shift(x, y)
+    g.scale(w / l.w, w / l.w)
+    let k = solid(ink)
+    for q in l.tris { g.tri(mut st, Tri { a: g.m.at(q.a.x, q.a.y), b: g.m.at(q.b.x, q.b.y), c: g.m.at(q.c.x, q.c.y), ..q }, k) }
+    g.restore()
+}
+
+pub struct Station { pub name: str, pub quality: str }
+pub fn stations(path: str) -> Vec<Station> needs { std.sys.Fs } fails { bloodshot.Error } {
+    let out: Vec<Station> = []
+    for l in load(path)?.split("\n") {
+        let parts: Vec<str> = []
+        for w in l.split("\t") { parts.push(w.clone()) }
+        if parts.len() == 2 { out.push(Station { name: parts[0].clone(), quality: parts[1].clone() }) }
+    }
+    out
+}

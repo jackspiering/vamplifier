@@ -1,0 +1,481 @@
+/// The second half: the sound that follows, zero bits, nerd stats, Dracula, Blood, and the end.
+namespace bloodshot.vamplifier
+
+// 5. The sample rate follows.
+const RATE_AT: [f32; 6] = [25.5, 26.45, 27.0, 27.8, 28.5, 29.0]
+const RATE: [f32; 6] = [14.0, 15.2, 28.0, 30.5, 56.0, 61.0]
+pub const RATES: [str; 6] = ["44.1", "48", "88.2", "96", "176.4", "192"]
+priv fn curve(x: f32, t: f32) -> f32 { sin(x * 7.5 + t * 2.2) * 105.0 * (0.72 + 0.28 * sin(x * 3.0 + 1.0)) + sin(x * 19.0 + t * 3.0) * 34.0 }
+pub fn Film.follows(f: Film, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, t: f32) -> Look {
+    let o = travel(t, 25.5, 30.5, p(1900.0, 0.0), p(0.0, 1200.0))
+    slide(mut st, v, o)
+    let i: u64 = 0
+    while i < 5 && t >= RATE_AT[i + 1] { i += 1 }
+    let was = if i > 0 { i - 1 } else { 0 }
+    let pos: f32 = 0.0
+    for j in 1..6 { pos += spring(unit((t - RATE_AT[j]) / 0.75), 1.5, 5.5) }
+    let _ = f.type.rise(mut g, mut st, "SAMPLE RATE", 120.0, 196.0, t, Rise { ink: BONE, cap: 58.0, at: 25.65, gap: 0.018, out: 27.95 })
+    let _ = f.type.rise(mut g, mut st, "24-BIT", 120.0, 196.0, t, Rise { ink: BONE, cap: 58.0, at: 28.15, gap: 0.03 })
+    for j in 0..6 {
+        let _ = f.type.rise(mut g, mut st, RATES[j], 120.0, 560.0, t, Rise { cap: 270.0, at: RATE_AT[j] + if j == 0 { 0.12 } else { 0.0 }, gap: 0.03, d: 0.3, out: if j < 5 { RATE_AT[j + 1] - 0.08 } else { 1000000.0 } })
+    }
+    let quick = out_expo(unit((t - RATE_AT[i]) / 0.3))
+    let wide = mix(f.type.width(RATES[was], 270.0), f.type.width(RATES[i], 270.0), quick)
+    let _ = f.type.rise(mut g, mut st, "kHz", 120.0 + wide + 34.0, 560.0, t, Rise { ink: BONE, cap: 104.0, at: 25.75 })
+    // The same curve, with more and more samples.
+    let n = mix(RATE[was], RATE[i], out_expo(unit((t - RATE_AT[i]) / 0.4)))
+    g.rect(mut st, 1190.0, 371.0, 640.0, 2.0, hex(SHADE))
+    for j in 0..floor(n).to_u64() + 1 {
+        let q = j.to_f32() / n
+        let y = curve(q, t)
+        let x = 1190.0 + q * 640.0
+        g.rect(mut st, x - 1.25, 372.0 + min(y, 0.0), 2.5, y.abs(), veil(hex(PURPLE), 0.8))
+        let r = mix(8.0, 4.4, unit((n - 14.0) / 47.0))
+        g.disc(mut st, x, 372.0 + y, r, r, hex(LAVENDER))
+    }
+    // The dial.
+    let y0: f32 = 800.0
+    let gap: f32 = 430.0
+    let c = 960.0 - pos * gap
+    let none = veil(hex(SHADE), 0.0)
+    let some = veil(hex(SHADE), 0.55)
+    g.rect_ink(mut st, 0.0, y0 - 78.0, 960.0, 196.0, g.blend_ink(0.0, 0.0, none, 960.0, 0.0, some))
+    g.rect_ink(mut st, 960.0, y0 - 78.0, 960.0, 196.0, g.blend_ink(960.0, 0.0, some, 1920.0, 0.0, none))
+    for k in 0..80 {
+        let j = k.to_f32() - 14.0
+        let x = c + j * gap / 10.0
+        if x < -20.0 || x > 1940.0 { continue }
+        let whole = k >= 14 && k <= 64 && (k - 14) % 10 == 0
+        let half = (k + 1) % 5 == 0
+        let w: f32 = if whole { 6.0 } else { 3.0 }
+        let a = unit(pow(1.0 - (x - 960.0).abs() / 1000.0, 1.1) + 0.08)
+        g.rect(mut st, x - w * 0.5, y0 - 78.0, w, if whole { 78.0 } else if half { 46.0 } else { 28.0 }, veil(hex(RED), a))
+        if whole {
+            let m = (k - 14) / 10
+            let on = (pos - m.to_f32()).abs() < 0.5
+            let _ = label(mut v, mut st, g, "dial $m", RATES[m], x, y0 + 66.0, Label { px: if on { 50.0 } else { 38.0 }, al: 0.5, face: if on { MONO_BOLD } else { MONO_MEDIUM }, ink: veil(hex(if on { BONE } else { RED }), a), loose: 1.0 })
+        }
+    }
+    g.rect(mut st, 957.0, y0 - 112.0, 6.0, 142.0, hex(YELLOW))
+    g.poly(mut st, [p(940.0, y0 - 124.0), p(980.0, y0 - 124.0), p(960.0, y0 - 96.0)], hex(YELLOW))
+    let _ = label(mut v, mut st, g, "output", "YOUR SOUND OUTPUT", 960.0, y0 + 176.0, Label { px: 24.0, al: 0.5, ink: hex(GREY), track: 6.0 })
+    st.layer_end(v)
+    Look { bloom: 0.8, pool: [0.5, 0.75, 0.5, 1.1] }
+}
+
+// 6. Zero bits changed.
+priv fn digit(c: u64, r: u64) -> str { if rnd(c.to_f32() * 7.7 + r.to_f32() * 31.1) > 0.5 { "1" } else { "0" } }
+priv fn digits(r: u64, a: u64, b: u64) -> str {
+    let s: str = ""
+    for c in a..b { s = "${s}${digit(c, r)}" }
+    s
+}
+pub fn Film.zero(f: Film, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, t: f32) -> Look {
+    let o = travel(t, 30.5, 34.5, p(0.0, -1200.0), p(-2100.0, 0.0))
+    slide(mut st, v, o)
+    let _ = f.type.rise(mut g, mut st, "AT FULL VOLUME", 120.0, 196.0, t, Rise { ink: BONE, cap: 58.0, at: 30.95, gap: 0.018 })
+    let _ = f.type.rise(mut g, mut st, "0", 116.0, 590.0, t, Rise { cap: 340.0, at: 32.3, d: 0.4 })
+    let _ = f.type.rise(mut g, mut st, "BITS", 120.0, 762.0, t, Rise { ink: BONE, cap: 122.0, at: 32.9 })
+    let _ = f.type.rise(mut g, mut st, "CHANGED", 120.0, 926.0, t, Rise { ink: BONE, cap: 122.0, at: 33.12 })
+    let x: f32 = 850.0
+    let cw: f32 = 31.0
+    let scan = prog(t, 31.15, 1.9) * 36.0
+    let track = cw - 32.0 * 0.6
+    let _ = label(mut v, mut st, g, "sends", "WHAT THE STATION SENDS", x, 196.0, Label { px: 23.0, ink: hex(GREY), track: 3.0 })
+    let _ = label(mut v, mut st, g, "gets", "WHAT YOUR SYSTEM GETS", x, 626.0, Label { px: 23.0, ink: hex(GREY), track: 3.0 })
+    // Left of the scan line the bits have been read, right of it they wait, and around it they glow.
+    let here = if scan > 3.5 { floor(scan - 3.5).to_u64() } else { 0 }
+    let done = if here > 30 { 30 } else { here }
+    let ahead = if t < 31.15 { done } else if done + 6 > 30 { 30 } else { done + 6 }
+    for r in 0..7 {
+        let y = 246.0 + r.to_f32() * 43.0
+        let big = Label { px: 32.0, ink: veil(hex(RED), 0.95), track }
+        if done > 0 {
+            let _ = label(mut v, mut st, g, "up$r", digits(r, 0, done), x, y, big)
+            let _ = label(mut v, mut st, g, "low$r", digits(r, 0, done), x, y + 430.0, big)
+        }
+        for c in done..ahead {
+            let fc = c.to_f32()
+            let near = exp(-((fc + 0.5 - scan) / 1.6) * ((fc + 0.5 - scan) / 1.6))
+            let cx = x + fc * cw
+            let _ = label(mut v, mut st, g, "up$r.$c", digit(c, r), cx, y, Label { px: 32.0, ink: bloodshot.mix_color(veil(hex(RED), if fc < scan - 0.5 { 0.95 } else { 0.5 }), hex(BONE), near) })
+            let fall = unit((scan - 0.2 - fc) / 3.2)
+            if fall > 0.0 {
+                let _ = label(mut v, mut st, g, "low$r.$c", digit(c, r), cx, mix(y, y + 430.0, smooth(fall)), Label { px: 32.0, loose: if fall < 1.0 { 1.0 } else { 0.0 }, ink: bloodshot.mix_color(hex(BONE), veil(hex(RED), 0.95), smooth(unit((fall - 0.55) * 3.0))) })
+            }
+        }
+        if ahead < 30 { let _ = label(mut v, mut st, g, "wait$r", digits(r, ahead, 30), x + ahead.to_f32() * cw, y, Label { ink: veil(hex(RED), 0.5), ..big }) }
+    }
+    if scan < 31.0 && t > 31.15 {
+        g.glow(mut st, x + scan * cw, 570.0, 170.0, hex(RED), 0.28)
+        g.rect(mut st, x + scan * cw - 2.5, 206.0, 5.0, 740.0, hex(BONE))
+    }
+    let k = prog(t, 33.0, 0.2)
+    if k > 0.0 {
+        g.rect(mut st, x + 680.0, 600.0, 250.0 * out_expo(k), 38.0, hex(GREEN))
+        if k > 0.6 { let _ = label(mut v, mut st, g, "same", "IDENTICAL", x + 805.0, 628.0, Label { px: 26.0, al: 0.5, face: MONO_BOLD, ink: hex(BONE), track: 3.0 }) }
+    }
+    let _ = label(mut v, mut st, g, "checked", "CHECKED FOR EVERY RELEASE, ON MACOS AND LINUX", x, 1000.0, Label { px: 23.0, ink: veil(hex(GREY), prog(t, 33.2, 0.3)), track: 1.2 })
+    st.layer_end(v)
+    Look { bloom: 0.75, pool: [0.65, 0.5, 0.55, 1.0] }
+}
+
+// 7. Nerd stats, real ones.
+pub fn Film.nerds(f: Film, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, t: f32) -> Look {
+    let o = travel(t, 34.5, 37.5, p(1900.0, 0.0), p(0.0, -1200.0))
+    let u = t - 34.5
+    let b = f.sound.beat(t, 8.0)
+    slide(mut st, v, o)
+    g.begin()
+    g.round(832.0, 14.0, 1054.0, 1052.0, 18.0)
+    g.fill(mut st, hex(NIGHT))
+    g.stroke(mut st, hex(SHADE), 2.5, true)
+    f.nerd.draw(mut v, mut st, mut g, f.nerd.shot((whole(t) - 34.5) * 2.0), Crop { x: 901.0, y: 26.0, cw: 15.8, ch: 29.4, c0: 73, c1: 131, r0: 3, r1: 38 })
+    st.layer_end(v)
+    slide(mut st, v, o)
+    let _ = f.type.rise(mut g, mut st, "NERD", 120.0, 500.0, t, Rise { cap: 210.0, at: 34.72, gap: 0.04 })
+    let _ = f.type.rise(mut g, mut st, "STATS", 120.0, 770.0, t, Rise { cap: 210.0, at: 34.98, gap: 0.04 })
+    let e = out_expo(prog(t, 34.95, 0.45))
+    bat(mut g, mut st, 600.0, 206.0 - (1.0 - e) * 420.0 - b * 12.0, 1.12, BatPose {
+        t, fold: e > 0.9, wings: sin(t * 32.0), glasses: true, look: p(0.9, 0.35), sy: 1.0 - 0.05 * b, sx: 1.0 + 0.04 * b, blink: t > 36.3 && t < 36.4
+    })
+    let _ = f.type.rise(mut g, mut st, "FOR NERDS.", 124.0, 900.0, t, Rise { ink: BONE, cap: 64.0, at: 35.72, gap: 0.02 })
+    st.layer_end(v)
+    Look { bloom: 0.5 + 0.1 * b, pool: [0.25, 0.55, 0.5, 1.1], pitch: 1.2, yaw: -5.0 + 1.4 * u, soft: 3.0, focus: p(0.5, 0.48) }
+}
+
+// 8. No reflection. The words and the moon have one. He doesn't.
+pub fn Film.no_reflection(f: Film, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, t: f32, now: bloodshot.Sample) -> Look {
+    let x: f32 = 1500.0
+    let back: f32 = 39.93
+    f.plate(mut st, 1, now, 2250)
+    above(mut st, v)
+    g.save()
+    cam(mut g, zoom_of(0.024 * (t - 37.5)), 960.0, 540.0, 960.0, 540.0)
+    moon(mut g, mut st, x, 350.0 + 18.0 * (1.0 - out_expo(prog(t, 37.5, 2.0))), 262.0)
+    f.type.wade(mut g, mut st, "NO ACCOUNT", 100.0, SHORE - 5.0, 140.0, t, 37.62, 38.86)
+    f.type.wade(mut g, mut st, "NO TRACKING", 100.0, SHORE - 5.0, 140.0, t, 38.98, 99.0)
+    let e = in_out(prog(t, 37.55, 1.5))
+    let u = t - back
+    if u < 0.05 {
+        bat(mut g, mut st, mix(2120.0, x, e) + 26.0 * sin(t * 2.6) * e, mix(60.0, 330.0, e) + 24.0 * sin(t * 4.4), mix(0.9, 1.5, e), BatPose {
+            t, wings: sin(t * 17.0), look: p(-0.8, 0.4), turn: 0.30 * (1.0 - e) - 0.05 * sin(t * 2.6), blink: t > 38.7 && t < 38.8
+        })
+    }
+    let go = t - 42.12
+    let o = smooth(prog(t, 40.62, 0.42))
+    if u > 0.03 && go < 0.10 {
+        let l = out_expo(prog(t, back, 0.5))
+        let down = smooth(prog(t, 41.08, 0.2)) * (1.0 - smooth(prog(t, 41.72, 0.16)))
+        dracula(mut g, mut st, x, SHORE + 6.0 + (1.0 - l) * 30.0, mix(0.86, 1.0, l), CountPose {
+            t, open: o * (1.0 + 0.04 * sin(t * 5.0)), hide: 1.0 - smooth(prog(t, 40.5, 0.3)), look: p(mix(-0.7, 0.0, o), down)
+            smile: prog(t, 41.7, 0.2), brow: smooth(prog(t, 41.72, 0.16)), blink: (t > 40.3 && t < 40.4) || (t > 41.66 && t < 41.74)
+        })
+    }
+    st.layer_end(v)
+    above(mut st, v)
+    puff(mut g, mut st, x, SHORE - 300.0, u, 1.25)
+    puff(mut g, mut st, x, SHORE - 320.0, go + 0.04, 1.5)
+    swarm(mut g, mut st, go, Swarm { x, y: SHORE - 320.0, n: 34, w: 420.0, h: 520.0, v: 1500.0, s: 1.7, life: 0.7 })
+    st.layer_end(v)
+    above(mut st, v)
+    if t > 40.95 && t < 42.33 {
+        let q = out_expo(prog(t, 40.95, 0.25)) * (1.0 - prog(t, 42.2, 0.12))
+        let w = f.type.width("NOT EVEN A REFLECTION", 36.0) + 68.0
+        let cx = x - 14.0
+        g.alpha = q
+        g.rect(mut st, cx - w * 0.5, SHORE + 120.0, w, 84.0, hex(NIGHT))
+        g.begin()
+        g.to(cx - w * 0.5, SHORE + 120.0)
+        g.line(cx + w * 0.5, SHORE + 120.0)
+        g.line(cx + w * 0.5, SHORE + 204.0)
+        g.line(cx - w * 0.5, SHORE + 204.0)
+        g.stroke(mut st, hex(PURPLE), 4.0, true)
+        let _ = f.type.rise(mut g, mut st, "NOT EVEN A REFLECTION", cx, SHORE + 180.0, t, Rise { ink: BONE, cap: 36.0, al: 0.5, at: 41.0, gap: 0.012, d: 0.4 })
+        g.alpha = 1.0
+    }
+    g.restore()
+    st.layer_end(v)
+    Look { bloom: 0.7, pool: [0.78, 0.4, 0.5, 0.0], vignette: 0.55, fade: prog(t, 37.5, 0.12) * (1.0 - prog(t, 42.4, 0.1)) }
+}
+/// Letters that rise out of the pool and sink into it again, as the traced ones do.
+pub fn Type.wade(t: Type, mut g: Pen, mut st: bloodshot.Stage, s: str, x: f32, y: f32, cap: f32, now: f32, at: f32, out: f32) {
+    let .Some(i) = t.find(s) else { st.record_dropped(1); return }
+    let f = cap / CAP
+    g.clip_rect(x - 200.0, 0.0, 1900.0, SHORE)
+    let j: f32 = 0.0
+    for l in t.lines[i].letters {
+        let up = letter_up(now, at, out, j)
+        j += 1.0
+        if l.blank || up < -0.05 || now < at { continue }
+        g.save()
+        g.shift(x + l.x * f, y + (1.0 - up) * cap * 1.35)
+        g.scale(f, f)
+        letter(g, mut st, l, hex(RED))
+        g.restore()
+    }
+    g.unclip()
+}
+
+// 9. Written in Blood.
+/// A run of blood from the foot of a letter: where it starts, in ems, and how it falls.
+@derive(Copy)
+pub struct Drip { pub x: f32, pub y: f32, pub wait: f32, pub long: f32, pub w: f32, pub order: u64 }
+priv fn foot(l: Line, x: f32) -> f32 {
+    let low: f32 = -9.0
+    for c in l.letters {
+        for q in c.tris {
+            for k in 0..3 {
+                let a = if k == 0 { q.a } else if k == 1 { q.b } else { q.c }
+                let b = if k == 0 { q.b } else if k == 1 { q.c } else { q.a }
+                let u = x - c.x
+                if (a.x <= u && b.x > u) || (b.x <= u && a.x > u) { low = max(low, mix(a.y, b.y, (u - a.x) / (b.x - a.x))) }
+            }
+        }
+    }
+    low
+}
+pub fn drips(l: Line, cap: f32) -> Vec<Drip> {
+    let out: Vec<Drip> = []
+    let f = cap / CAP
+    for i in 0..26 {
+        let n = i.to_f32()
+        let w = 6.0 + rnd(n + 7.0) * 11.0
+        let x0 = l.w * ((n + 0.5) / 26.0 + 0.02 * (rnd(n + 9.0) - 0.5))
+        let side = w * 0.7 / f
+        // The nearest place with letter on both sides, low enough to drip from.
+        for k in 0..120 {
+            let x = x0 + (k / 2).to_f32() / f * if k % 2 == 0 { 1.0 } else { -1.0 }
+            let y = foot(l, x)
+            if y > -0.27 && (foot(l, x - side) - y).abs() < 7.0 / f && (foot(l, x + side) - y).abs() < 7.0 / f {
+                let r = rnd(n + 5.0)
+                out.push(Drip { x, y, wait: rnd(n + 2.0) * 1.1, long: 60.0 + r * r * 330.0, w, order: i })
+                break
+            }
+        }
+    }
+    out
+}
+priv fn bead(mut g: Pen, mut st: bloodshot.Stage, x: f32, y: f32, r: f32, ink: ui.Color) {
+    g.begin()
+    g.to(x, y - r * 2.1)
+    g.cubic([x + r * 0.5, y - r * 1.2, x + r, y - r * 0.6], x + r, y)
+    g.arc(x, y, r, r, 0.0, PI)
+    g.cubic([x - r, y - r * 0.6, x - r * 0.5, y - r * 1.2], x, y - r * 2.1)
+    g.fill(mut st, ink)
+}
+pub fn Film.in_blood(f: Film, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, t: f32) -> Look {
+    let u = t - 42.5
+    let hot = exp(-u * 8.0)
+    let b = f.sound.beat(t, 8.0)
+    let ca = 0.62 * smooth(prog(t, 44.8, 0.4))
+    if ca > 0.0 {
+        let n = f.code.len()
+        let run = (t - 44.8) * 90.0 / 38.0
+        let s0 = floor(run).to_u64()
+        let way = -(run - floor(run)) * 38.0
+        slide(mut st, v, p(0.0, way), 1.0, ca)
+        for r in 0..28 {
+            let i = r + s0
+            let y = 44.0 + r.to_f32() * 38.0
+            let edge = unit((y + way - 20.0) / 60.0) * unit((1076.0 - y - way) / 60.0)
+            if edge <= 0.01 { continue }
+            let fi = i.to_f32()
+            let _ = label(mut v, mut st, g, "code l$i", cut(f.code[i % n], 60), 40.0, y, Label { px: 27.0, ink: veil(hex(PURPLE), edge * (0.6 + 0.4 * rnd(fi))) })
+            let _ = label(mut v, mut st, g, "code r$i", cut(f.code[(i + 37) % n], 40), 1330.0, y + 11.0, Label { px: 27.0, ink: veil(hex(PURPLE), edge * (0.6 + 0.4 * rnd(fi + 9.0))) })
+        }
+        st.layer_end(v)
+    }
+    if ca > 0.0 {
+        above(mut st, v)
+        g.hush(mut st, 960.0, 560.0, 420.0, 1080.0, hex(NIGHT), 0.93)
+        st.layer_end(v)
+    }
+    above(mut st, v)
+    g.save()
+    let sh = 12.0 * exp(-u * 7.0)
+    g.shift(sh * sin(t * 91.0), sh * cos(t * 77.0))
+    cam(mut g, 1.06 - 0.05 * out_expo(unit(u / 1.2)) + 0.006 * u + 0.008 * b, 960.0, 560.0, 960.0, 540.0)
+    swarm(mut g, mut st, u, Swarm { x: 960.0, y: 500.0, n: 30, w: 1300.0, h: 300.0, v: 1300.0, s: 1.6, life: 1.0, seed: 5.0, dark: true })
+    f.type.still(mut g, mut st, "WRITTEN IN", 960.0, 250.0, 84.0, 0.5, hex(BONE))
+    let ink = blend(RED, BONE, hot)
+    f.type.still(mut g, mut st, "BLOOD", 960.0, 720.0, 390.0, 0.5, ink)
+    let k = 390.0 / CAP
+    let x0 = 960.0 - f.type.width("BLOOD", 390.0) * 0.5
+    for d in f.drips {
+        let a = t - 42.95 - d.wait
+        if a <= 0.0 { continue }
+        let l = d.long * (1.0 - exp(-a * 0.85)) + a * 10.0
+        let w = d.w * 0.5
+        let x = x0 + d.x * k
+        let y = 720.0 + d.y * k
+        let n = min(l * 0.5, 26.0)
+        g.begin()
+        g.to(x - w * 2.1, y - 2.0)
+        g.quad(x - w * 0.9, y + 3.0, x - w * 0.72, y + n)
+        g.line(x - w * 0.62, y + l)
+        g.line(x + w * 0.62, y + l)
+        g.line(x + w * 0.72, y + n)
+        g.quad(x + w * 0.9, y + 3.0, x + w * 2.1, y - 2.0)
+        g.fill(mut st, ink)
+        bead(mut g, mut st, x, y + l + w * 0.6, w * 1.12, ink)
+        // A wet glint on the thick ones.
+        if d.w > 11.0 { g.seg(mut st, p(x - w * 0.25, y + l * 0.35), p(x - w * 0.25, y + l * 0.92), veil(hex(BONE), 0.34), w * 0.22) }
+        let fa = a - 1.3 - d.wait * 0.4
+        if fa > 0.0 && d.order % 3 == 0 { bead(mut g, mut st, x, y + l * 0.92 + d.w * 0.5 + 900.0 * fa * fa, w * 0.95, ink) }
+    }
+    g.restore()
+    st.layer_end(v)
+    above(mut st, v)
+    let q = prog(t, 44.98, 0.2)
+    if q > 0.0 {
+        let w = f.type.width("THE PROGRAMMING LANGUAGE", 56.0) + 68.0
+        g.alpha = out_expo(q)
+        g.rect(mut st, 960.0 - w * 0.5, 930.0, w, 104.0, hex(NIGHT))
+        g.begin()
+        g.to(960.0 - w * 0.5, 930.0)
+        g.line(960.0 + w * 0.5, 930.0)
+        g.line(960.0 + w * 0.5, 1034.0)
+        g.line(960.0 - w * 0.5, 1034.0)
+        g.stroke(mut st, hex(PURPLE), 4.0, true)
+        g.alpha = 1.0
+        let _ = f.type.rise(mut g, mut st, "THE PROGRAMMING LANGUAGE", 960.0, 1010.0, t, Rise { ink: BONE, cap: 56.0, al: 0.5, at: 45.0, gap: 0.012, d: 0.35 })
+    }
+    st.layer_end(v)
+    Look { bloom: 0.8 + 0.5 * hot, pool: [0.5, 0.5, 0.55, 1.4 + 4.0 * hot + 0.5 * b], flash: 0.30 * exp(-u * 12.0), fade: if t > 46.78 { 0.0 } else { 1.0 } }
+}
+/// A dark cloth over the middle of the picture, open towards the edge.
+pub fn Pen.hush(mut g: Pen, mut st: bloodshot.Stage, x: f32, y: f32, r0: f32, r1: f32, ink: ui.Color, a: f32) {
+    g.disc(mut st, x, y, r0, r0, veil(ink, a))
+    let n: u64 = 72
+    for i in 0..8 {
+        let u0 = i.to_f32() / 8.0
+        let u1 = (i + 1).to_f32() / 8.0
+        let c0 = veil(ink, a * (1.0 - smooth(u0)))
+        let c1 = veil(ink, a * (1.0 - smooth(u1)))
+        for j in 0..n {
+            let q0 = TAU * j.to_f32() / n.to_f32()
+            let q1 = TAU * (j + 1).to_f32() / n.to_f32()
+            g.quad4(mut st, [ring_at(g, x, y, mix(r0, r1, u0), q0), ring_at(g, x, y, mix(r0, r1, u1), q0), ring_at(g, x, y, mix(r0, r1, u1), q1), ring_at(g, x, y, mix(r0, r1, u0), q1)], c0, c1)
+        }
+    }
+}
+pub fn ring_at(g: Pen, x: f32, y: f32, r: f32, a: f32) -> P { g.m.at(x + r * cos(a), y + r * sin(a)) }
+
+pub fn Film.relax(f: Film, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, t: f32) -> Look {
+    let q = prog(t, 48.12, 0.38)
+    let shut = prog(t, 47.95, 0.12)
+    let open = smooth(prog(t, 47.12, 0.42)) * 0.93 * (1.0 - shut * shut)
+    let since = t - 48.07
+    let shake = if since > 0.0 { exp(-since * 22.0) * 10.0 * sin(since * 150.0) } else { 0.0 }
+    above(mut st, v, 1.0 - prog(t, 48.24, 0.14))
+    coffin(mut g, mut st, f.type, 960.0 - 60.0 * open + shake, 436.0 + 14.0 * exp(-(t - 46.82) * 14.0), 1.12, open, CountPose {
+        t, look: p(if t < 47.62 { 0.9 } else if t < 47.75 { -0.9 } else { 0.0 }, 0.0), blink: t > 47.74 && t < 47.82, smile: prog(t, 47.78, 0.12), brow: prog(t, 47.78, 0.1)
+    })
+    st.layer_end(v)
+    above(mut st, v)
+    let _ = f.type.rise(mut g, mut st, "Relax.", 960.0, 952.0, t, Rise { ink: BONE, cap: 78.0, al: 0.5, at: 46.9, gap: 0.0, d: 0.3, a: 1.0 - prog(t, 48.12, 0.12) })
+    if q > 0.0 {
+        let w = 1700.0 * pow(q, 2.4)
+        g.glow(mut st, 960.0, 540.0, 140.0 + 500.0 * q, hex(RED), 0.5 * q)
+        g.rect(mut st, 960.0 - w * 0.5, 537.0, w, 3.0 + 9.0 * q, hex(BONE))
+    }
+    st.layer_end(v)
+    Look { bloom: 0.6 + q, pool: [0.5, 0.42, 0.5, 1.2 + 3.0 * q] }
+}
+
+// 10. One command away.
+pub const COMMAND: str = "brew install jackspiering/tap/vamplifier"
+pub fn Film.command(f: Film, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, t: f32) -> Look {
+    let u = t - 48.5
+    let b = f.sound.beat(t, 9.0)
+    let o = travel(t, 48.5, 52.5, p(0.0, 0.0), p(0.0, -1200.0), 0.18)
+    let z = 1.0 + 0.012 * b + 0.006 * u
+    slide(mut st, v, o, z)
+    let _ = f.type.rise(mut g, mut st, "FREE.", 960.0, 520.0, t, Rise { cap: 300.0, al: 0.5, at: 48.52, gap: 0.03, d: 0.35, out: 49.4 })
+    let _ = f.type.rise(mut g, mut st, "OPEN SOURCE.", 960.0, 500.0, t, Rise { cap: 200.0, al: 0.5, at: 49.46, gap: 0.016, d: 0.35, out: 50.72 })
+    let _ = f.type.rise(mut g, mut st, "ONE COMMAND.", 960.0, 500.0, t, Rise { cap: 200.0, al: 0.5, at: 50.8, gap: 0.02, d: 0.4 })
+    let n = floor(clamp((t - 49.0) / 0.042, 0.0, COMMAND.len.to_f32())).to_u64()
+    let px: f32 = 57.0
+    let w = mono_width(COMMAND, px, 0.0) + 2.0 * px * 0.6 + 100.0
+    let x = 960.0 - w * 0.5
+    g.begin()
+    g.round(x, 650.0, w, 140.0, 16.0)
+    g.fill(mut st, hex(NIGHT))
+    g.stroke(mut st, hex(RED), 3.0, true)
+    let _ = label(mut v, mut st, g, "sign", "$", x + 48.0, 739.0, Label { px, face: MONO, ink: hex(GREY) })
+    let tw = label(mut v, mut st, g, "command", COMMAND[0..n], x + 48.0 + px * 1.2, 739.0, Label { px, face: MONO_BOLD, ink: hex(BONE) })
+    if n < COMMAND.len || floor(t * 3.0).to_u64() % 2 == 1 { g.rect(mut st, x + 52.0 + px * 1.2 + tw, 692.0, 28.0, 60.0, hex(RED)) }
+    let e = out_expo(prog(t, 48.7, 0.5))
+    let _ = label(mut v, mut st, g, "systems", "MACOS  +  LINUX", 960.0, 880.0, Label { px: 34.0, al: 0.5, ink: veil(hex(LAVENDER), prog(t, 49.2, 0.3)), track: 8.0 })
+    st.layer_end(v)
+    slide(mut st, v, o, z)
+    g.save()
+    g.shift(1610.0, 790.0)
+    g.turn(0.10 * sin(t * 3.14))
+    bat(mut g, mut st, 0.0, (1.0 - e) * -230.0 + 98.0, 1.12, BatPose { t, fold: true, turn: PI, blink: t < 50.8, look: p(0.0, 0.6), happy: t > 51.3 && t < 51.9, ear: if t > 50.8 { exp(-(t - 50.8) * 4.0) } else { 0.0 } })
+    g.restore()
+    st.layer_end(v)
+    Look { bloom: 0.75 + 0.15 * b, pool: [0.5, 0.5, 0.6, 1.2 + b], flash: 0.35 * exp(-u * 9.0) }
+}
+
+// 11. The end.
+pub fn Film.goodbye(f: Film, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, t: f32) -> Look {
+    let u = t - 52.5
+    let b = f.sound.beat(t, 8.0)
+    let on = 1.0 - smooth(prog(t, 57.65, 0.7))
+    let cy: f32 = 806.0
+    let hot = exp(-u * 7.0)
+    for i in 0..97 {
+        let fi = i.to_f32()
+        let d = (fi - 48.0).abs() / 48.0
+        let band = pow(d, 1.15) * 45.0
+        let size = 190.0 * (1.0 - 0.62 * d)
+        let h = (3.0 + size * f.sound.level(t, band)) * mix(0.02, 1.0, on) + 2.0
+        let x = 960.0 + (fi - 48.0) * 19.4
+        g.rect(mut st, x - 4.0, cy - h, 8.0, h, hex(RED))
+        g.rect(mut st, x - 4.0, cy + 5.0, 8.0, h * 0.42, hex(SHADE))
+        // The yellow caps hang for a moment, and then fall.
+        let top: f32 = 0.0
+        for j in 0..26 {
+            let age = j.to_f32() / 60.0
+            if t - age < 52.5 { break }
+            top = max(top, 3.0 + size * f.sound.level(t - age, band) - age * age * 420.0)
+        }
+        if top > 26.0 { g.rect(mut st, x - 4.0, cy - top - 11.0, 8.0, 4.0, veil(hex(YELLOW), on)) }
+    }
+    let a = prog(t, 53.2, 0.4)
+    let _ = label(mut v, mut st, g, "command", COMMAND, 960.0, 966.0, Label { px: 38.0, al: 0.5, face: MONO_BOLD, ink: veil(hex(BONE), a) })
+    let _ = label(mut v, mut st, g, "site", "github.com/jackspiering/vamplifier", 960.0, 1024.0, Label { px: 28.0, al: 0.5, ink: veil(hex(GREY), prog(t, 53.5, 0.4)) })
+    above(mut st, v)
+    swarm(mut g, mut st, u, Swarm { x: 960.0, y: 330.0, n: 24, w: 1300.0, h: 200.0, v: 1200.0, s: 1.3, life: 1.0, seed: 9.0, dark: true })
+    f.wide.draw(mut g, mut st, 340.0, 190.0, 1240.0, blend(RED, BONE, hot * 0.8))
+    st.layer_end(v)
+    above(mut st, v)
+    let say = "Maximize your biterate."
+    let x0 = 960.0 - f.type.width(say, CAP * 76.0) * 0.5
+    for q in [[0.0f32, 9.0, 54.62], [9.0, 14.0, 55.4], [14.0, 18.0, 55.8], [18.0, 23.0, 56.05]] {
+        let k = out_expo(prog(t, q[2], 0.35))
+        f.type.part(mut g, mut st, say, q[0].to_u64(), q[1].to_u64(), x0, 520.0 + (1.0 - k) * 26.0, 76.0, veil(hex(if q[0] == 14.0 { RED } else { BONE }), k))
+    }
+    let e = in_out(prog(t, 55.0, 1.15))
+    let fly = e < 1.0
+    bat(mut g, mut st, mix(2150.0, 1506.0, e), mix(700.0, 478.0, e), 0.80, BatPose {
+        t, fold: !fly, wings: 0.62 * sin(t * 30.0) - 0.25, turn: 0.2 * (1.0 - e), look: if t < 56.6 { p(-0.9, 0.1) } else { p(0.0, 0.0) }
+        sy: if fly { 1.0 } else { 1.0 - 0.14 * exp(-max(0.0, t - 56.15) * 12.0) }, happy: t > 57.0 && t < 57.5, blink: t > 56.7 && t < 56.8
+    })
+    st.layer_end(v)
+    Look { bloom: 0.55, pool: [0.5, 0.72, 0.5, 1.2 + 0.7 * b + 3.0 * hot], flash: 0.3 * exp(-u * 9.0), fade: 1.0 - smooth(prog(t, 58.05, 0.4)) }
+}
+/// Letters `a` to `b` of a line, `size` storyboard pixels to the em, where they stand in it.
+pub fn Type.part(t: Type, mut g: Pen, mut st: bloodshot.Stage, s: str, a: u64, b: u64, x: f32, y: f32, size: f32, ink: ui.Color) {
+    let .Some(i) = t.find(s) else { st.record_dropped(1); return }
+    for j in a..b {
+        if j >= t.lines[i].letters.len() || t.lines[i].letters[j].blank { continue }
+        g.save()
+        g.shift(x + t.lines[i].letters[j].x * size, y)
+        g.scale(size, size)
+        letter(g, mut st, t.lines[i].letters[j], ink)
+        g.restore()
+    }
+}

@@ -1,0 +1,164 @@
+/// The recorded terminal, its window, and the keys.
+namespace bloodshot.vamplifier
+
+/// Where the player stands in its window, and how large one character cell is.
+pub const TX: f32 = 96.0
+pub const TY: f32 = 88.0
+pub const CW: f32 = 18.0
+pub const CH: f32 = 34.4
+
+/// A part of a recorded screen: columns `c0` to `c1`, rows `r0` to `r1`.
+@derive(Copy)
+pub struct Crop { pub x: f32, pub y: f32, pub cw: f32, pub ch: f32, pub c0: u64, pub c1: u64, pub r0: u64, pub r1: u64, pub loose: f32 = 0.0 }
+
+/// Blocks and lines are drawn, so they join without gaps. Everything else is type.
+priv fn is_shape(c: u32) -> bool {
+    (c >= 0x2581u32 && c <= 0x2588u32) || c == 0x2594u32 || c == 0x2500u32 || c == 0x2502u32 || c == 0x275Au32 || c == 0x25BAu32 || c == 0x1FA78u32
+}
+priv fn blood_drop(mut g: Pen, mut st: bloodshot.Stage, x: f32, y: f32, k: f32) {
+    g.begin()
+    g.to(x, y + 2.0 * k)
+    g.cubic([x + 1.6 * k, y + 5.0 * k, x + 5.0 * k, y + 8.0 * k], x + 5.0 * k, y + 11.0 * k)
+    g.arc(x, y + 11.0 * k, 5.0 * k, 4.8 * k, 0.0, PI)
+    g.cubic([x - 5.0 * k, y + 8.0 * k, x - 1.6 * k, y + 5.0 * k], x, y + 2.0 * k)
+    g.fill(mut st, hex(RED))
+}
+
+pub fn Recording.draw(m: Recording, mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, shot: u64, o: Crop) {
+    let px = o.cw / 0.6
+    for r in o.r0..o.r1 {
+        let y = o.y + (r - o.r0).to_f32() * o.ch
+        let row = m.shots[shot].rows[r]
+        for i in 0..m.bank[row].runs.len() {
+            let run = m.bank[row].runs[i]
+            let n = run.cells.len()
+            let hollow = run.ink == NIGHT && run.paper != NIGHT
+            let bars = false
+            if hollow { for c in run.cells { if c >= 0x2581u32 && c <= 0x2587u32 { bars = true } } }
+            let ink = hex(run.ink)
+            let face = if run.bold { MONO_BOLD } else { MONO }
+            // The paper, cut to the part of the screen that shows.
+            let wide = n
+            for c in run.cells { if c == 0x1FA78u32 { wide += 1 } }
+            let a = if run.x > o.c0 { run.x } else { o.c0 }
+            let b = if run.x + wide < o.c1 { run.x + wide } else { o.c1 }
+            if b <= a { continue }
+            if run.paper != NIGHT && !bars { g.rect(mut st, o.x + (a - o.c0).to_f32() * o.cw, y, (b - a).to_f32() * o.cw + 0.5, o.ch + 0.5, hex(run.paper)) }
+            let col = run.x
+            // Where the type that waits to be drawn starts: its cell and its column.
+            let from: u64 = n
+            let start: u64 = 0
+            for k in 0..n {
+                let c = run.cells[k]
+                let seen = col >= o.c0 && col < o.c1
+                let x = o.x + (col.to_f32() - o.c0.to_f32()) * o.cw
+                if seen && !is_shape(c) {
+                    if from == n { from = k; start = col }
+                } else if from < n {
+                    say(mut v, mut st, g, r, start, run.text[run.at[from]..run.at[k]], o, y, px, face, ink)
+                    from = n
+                }
+                if seen && is_shape(c) {
+                    if c >= 0x2581u32 && c <= 0x2588u32 {
+                        let h = o.ch * (c - 0x2580u32).to_f32() / 8.0
+                        if bars { g.rect(mut st, x, y, o.cw, o.ch - h, hex(run.paper)) } else { g.rect(mut st, x, y + o.ch - h, o.cw, h + 0.4, ink) }
+                    } else if c == 0x2594u32 {
+                        g.rect(mut st, x, y, o.cw, o.ch / 8.0, ink)
+                    } else if c == 0x2500u32 {
+                        g.rect(mut st, x, y + o.ch * 0.5 - 1.2, o.cw + 0.5, 2.4, ink)
+                    } else if c == 0x2502u32 {
+                        g.rect(mut st, x + o.cw * 0.5 - 1.0, y, 2.0, o.ch + 0.5, ink)
+                    } else if c == 0x275Au32 {
+                        g.rect(mut st, x + o.cw * 0.28, y + o.ch * 0.22, o.cw * 0.5, o.ch * 0.56, ink)
+                    } else if c == 0x25BAu32 {
+                        g.poly(mut st, [p(x + 1.0, y + o.ch * 0.22), p(x + 1.0 + o.cw, y + o.ch * 0.5), p(x + 1.0, y + o.ch * 0.78)], ink)
+                    } else {
+                        blood_drop(mut g, mut st, x + o.cw, y, o.ch / 18.0)
+                    }
+                }
+                col += if c == 0x1FA78u32 { 2 } else { 1 }
+            }
+            if from < n { say(mut v, mut st, g, r, start, run.text[run.at[from]..run.text.len], o, y, px, face, ink) }
+            if run.line { g.rect(mut st, o.x + (a - o.c0).to_f32() * o.cw, y + o.ch * 0.87, (b - a).to_f32() * o.cw + 0.5, max(1.5, o.ch * 0.05), ink) }
+        }
+    }
+}
+priv fn say(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, g: Pen, r: u64, c: u64, s: str, o: Crop, y: f32, px: f32, face: u8, ink: ui.Color) {
+    // Skip the blanks at both ends: they cost a node and show nothing.
+    let a: u64 = 0
+    let b = s.len
+    while a < b && s.byte(a) == 32u8 { a += 1 }
+    while b > a && s.byte(b - 1) == 32u8 { b -= 1 }
+    if b <= a { return }
+    let _ = label(mut v, mut st, g, "r$r.$c", s[a..b], o.x + ((c - o.c0) + a).to_f32() * o.cw, y + o.ch * 0.77, Label { px, face, ink, loose: o.loose })
+}
+
+/// The window around the player.
+pub fn window(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, title: str) {
+    g.begin()
+    g.round(70.0, 30.0, 1780.0, 1022.0, 18.0)
+    g.fill(mut st, hex(NIGHT))
+    g.stroke(mut st, hex(SHADE), 2.5, true)
+    g.rect(mut st, 70.0, 73.3, 1780.0, 1.5, veil(hex(SHADE), 0.6))
+    for i in 0..3 { g.disc(mut st, 100.0 + i.to_f32() * 26.0, 52.0, 6.5, 6.5, hex(if i == 0 { RED } else { SHADE })) }
+    let _ = label(mut v, mut st, g, "title", title, 960.0, 60.0, Label { px: 20.0, al: 0.5, ink: hex(GREY) })
+}
+
+/// A key of the keyboard. `press` is 1 when it is down.
+pub fn key(mut v: ui.View<bloodshot.PreviewMsg>, mut st: bloodshot.Stage, mut g: Pen, s: str, x: f32, y: f32, w: f32, press: f32) {
+    let d = 12.0 * (1.0 - press)
+    g.begin()
+    g.round(x, y, w, 108.0, 16.0)
+    g.fill(mut st, hex(SHADE))
+    g.begin()
+    g.round(x, y - d + 12.0, w, 92.0, 16.0)
+    g.fill(mut st, hex(if press > 0.5 { RED } else { NIGHT }))
+    g.stroke(mut st, hex(RED), 3.0, true)
+    let _ = label(mut v, mut st, g, "key $s", s, x + w * 0.5, y - d + 12.0 + 58.0, Label { px: 34.0, al: 0.5, face: MONO_BOLD, ink: hex(BONE), loose: 1.0 })
+}
+
+/// A branch of the veins that grow while the player looks for a station.
+pub struct Vein { pub pts: Vec<P>, pub w: f32, pub t0: f32 }
+priv fn grow(mut all: Vec<Vein>, x0: f32, y0: f32, a: f32, len: u64, w: f32, t0: f32, depth: u64) {
+    let pts: Vec<P> = [p(x0, y0)]
+    let x = x0
+    let y = y0
+    let q = a
+    let fd = depth.to_f32()
+    for i in 0..len {
+        let fi = i.to_f32()
+        q += (rnd(x + fi * 3.1 + fd) - 0.5) * 0.75
+        q = mix(q, a, 0.18)
+        x += cos(q) * 15.0
+        y += sin(q) * 15.0
+        pts.push(p(x, y))
+        if depth < 3 && i > 4 && rnd(x * 0.13 + y * 0.07 + fd) > 0.86 {
+            let way: f32 = if rnd(x + y) > 0.5 { 1.0 } else { -1.0 }
+            grow(mut all, x, y, q + way * (0.45 + rnd(y) * 0.5), (len.to_f32() * 0.38).to_u64(), w * 0.6, t0 + fi, depth + 1)
+        }
+    }
+    all.push(Vein { pts: move pts, w, t0 })
+}
+pub fn veins() -> Vec<Vein> {
+    let all: Vec<Vein> = []
+    grow(mut all, 80.0, 955.0, -0.05, 125, 3.4, 0.0, 0)
+    all
+}
+pub fn Vein.draw(b: Vein, mut g: Pen, mut st: bloodshot.Stage, k: f32) {
+    // The camera is close by now, and sees only the left of the window.
+    let seen: u64 = 0
+    while seen < b.pts.len() && b.pts[seen].x < 860.0 && b.pts[seen].y < 1160.0 { seen += 1 }
+    if seen < 2 { return }
+    let n = clamp(k - b.t0, 0.0, (seen - 1).to_f32())
+    if n <= 0.0 { return }
+    g.begin()
+    g.to(b.pts[0].x, b.pts[0].y)
+    let e = floor(n).to_u64()
+    for i in 1..e + 1 { g.line(b.pts[i].x, b.pts[i].y) }
+    if e < seen - 1 {
+        let f = n - e.to_f32()
+        g.line(mix(b.pts[e].x, b.pts[e + 1].x, f), mix(b.pts[e].y, b.pts[e + 1].y, f))
+    }
+    g.stroke(mut st, hex(SHADE), b.w * 2.2)
+    g.stroke(mut st, hex(RED), b.w * 0.75)
+}

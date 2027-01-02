@@ -447,7 +447,9 @@ def documentation(sheet_size):
                 short=path.split('/',1)[1]
                 md.append(f'| [{short}]({path}) | {display_size(path)} | {"Transparent" if alpha else "Night"} | {usage} |')
         md.append('')
-    md.extend(['## Rebuild and verification','',
+    md.extend(['## Video','',
+        'The bat, Dracula and the other characters, and the film they play in, are in [`video/`](video/README.md). The script below doesn’t make or check those.','',
+        '## Rebuild and verification','',
         'Use Python 3.10 or later in a virtual environment. From the unpacked folder run','',
         '```sh','python3 -m pip install Pillow fonttools resvg-py',
         'python3 source/build.py','python3 source/build.py --check','```','',

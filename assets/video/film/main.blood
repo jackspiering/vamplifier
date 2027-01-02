@@ -1,0 +1,149 @@
+/// Vamplifier. The launch film of a hi-fi radio for the terminal, in 58.5 seconds.
+/// Stage coordinates: 960 x 540 points. The storyboard counts in pixels of 1920 x 1080.
+namespace bloodshot.vamplifier
+
+pub const DATA: str = "src/examples/studies/vamplifier/data/"
+
+pub struct Film {
+    pub type: Type
+    pub sound: Sound
+    pub stacked: Logo
+    pub wide: Logo
+    pub player: Recording
+    pub nerd: Recording
+    pub names: Vec<Station>
+    pub code: Vec<str>
+    pub veins: Vec<Vein>
+    pub drips: Vec<Drip>
+    pub plates: Vec<bloodshot.VideoPlate>
+}
+
+impl bloodshot.Painter for Film {
+    fn draw(f: Film, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        // A shutter never opens into the next shot: every tap keeps to the one its frame is in.
+        let mid = sample.frame.to_f32() / 60.0
+        let t = bloodshot.secs(sample.t_ns)
+        for c in CUTS {
+            if mid >= c - 0.001 && t < c { t = c }
+            if mid < c - 0.001 && t >= c { t = c - 0.0002 }
+        }
+        let root = v.style(ui.Style { bg: .Some(hex(NIGHT)) })
+        v.stack("root", ui.Box { style: root, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            // Every layer has a triangle budget of its own. 4,096 is the limit of one.
+            stage.layered_tri_limit = .Some(20_000)
+            let g = Pen.new(sample)
+            let k = if t < 4.5 { f.sucks(mut v, mut stage, mut g, t) }
+                else if t < 8.5 { f.name(mut v, mut stage, mut g, t, sample) }
+                else if t < 11.5 { f.for_terminal(mut v, mut stage, mut g, t) }
+                else if t < 16.5 { f.pick(mut v, mut stage, mut g, t) }
+                else if t < 20.5 { f.playing(mut v, mut stage, mut g, t) }
+                else if t < 23.8 { f.choice(mut v, mut stage, mut g, t) }
+                else if t < 25.5 { f.drinks(mut v, mut stage, mut g, t) }
+                else if t < 30.5 { f.follows(mut v, mut stage, mut g, t) }
+                else if t < 34.5 { f.zero(mut v, mut stage, mut g, t) }
+                else if t < 37.5 { f.nerds(mut v, mut stage, mut g, t) }
+                else if t < 42.5 { f.no_reflection(mut v, mut stage, mut g, t, sample) }
+                else if t < 46.82 { f.in_blood(mut v, mut stage, mut g, t) }
+                else if t < 48.5 { f.relax(mut v, mut stage, mut g, t) }
+                else if t < 52.5 { f.command(mut v, mut stage, mut g, t) }
+                else { f.goodbye(mut v, mut stage, mut g, t) }
+            if k.flash > 0.003 || k.fade < 0.998 {
+                above(mut stage, v)
+                let h = Pen.new(sample)
+                h.rect(mut stage, -8.0, -8.0, 1936.0, 1096.0, veil(hex(RED), k.flash))
+                h.rect(mut stage, -8.0, -8.0, 1936.0, 1096.0, veil(hex(NIGHT), 1.0 - k.fade))
+                stage.layer_end(v)
+            }
+            if k.pitch != 0.0 || k.yaw != 0.0 || k.zoom != 1.0 {
+                let lens = bloodshot.LensPose { pitch_deg: k.pitch, yaw_deg: k.yaw, focus_u: k.focus.x, focus_v: k.focus.y, screen_u: k.focus.x, screen_v: k.focus.y, bokeh_px: k.soft, focus_band: 0.16 }.cover(16.0 / 9.0)
+                stage.set_lens(bloodshot.LensPose { zoom: lens.zoom * k.zoom, ..lens })
+            }
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                bloom_threshold: 0.30, bloom_radius_px: 26.0, bloom_intensity: 0.06 * k.bloom, vignette: 0.16 * k.vignette
+                ambient_rgb: hex(RED), ambient_strength: 0.022 * k.pool[3], ambient_u: k.pool[0], ambient_v: k.pool[1], ambient_radius: k.pool[2]
+                grain: 0.012, grain_seed: sample.frame.to_u32()
+            })
+        }
+    }
+}
+const CUTS: [f32; 14] = [4.5, 8.5, 11.5, 16.5, 20.5, 23.8, 25.5, 30.5, 34.5, 37.5, 42.5, 46.82, 48.5, 52.5]
+
+priv fn lines() -> Vec<(str, f32)> {
+    [("MOST INTERNET RADIO", 0.0), ("SUCKS", 0.0), ("THE LIFE", 0.0), ("OUT OF YOUR MUSIC", 0.0), ("A HI-FI", 0.0), ("RADIO", 0.0), ("FOR YOUR", 0.0), ("TERMINAL", 0.0), ("100+", 0.0), ("STATIONS", 0.0), ("LOSSLESS", 0.0), ("IT ONLY DRINKS", 0.0), ("FLAC", 0.0), ("SAMPLE RATE", 0.0), ("24-BIT", 0.0), ("44.1", 0.0), ("48", 0.0), ("88.2", 0.0), ("96", 0.0), ("176.4", 0.0), ("192", 0.0), ("kHz", 0.0), ("AT FULL VOLUME", 0.0), ("0", 0.0), ("BITS", 0.0), ("CHANGED", 0.0), ("NERD", 0.0), ("STATS", 0.0), ("FOR NERDS.", 0.0), ("NO ACCOUNT", 0.0), ("NO TRACKING", 0.0), ("NOT EVEN A REFLECTION", 0.05), ("WRITTEN IN", 0.02), ("BLOOD", 0.0), ("THE PROGRAMMING LANGUAGE", 0.03), ("Relax.", 0.0), ("R.I.P.", 0.0), ("1897", 0.0), ("FREE.", 0.0), ("OPEN SOURCE.", 0.0), ("ONE COMMAND.", 0.0)]
+}
+
+priv fn register_fonts() -> Vec<bloodshot.FontSpec> needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let fonts: Vec<bloodshot.FontSpec> = []
+    for (slot, name) in [(SERIF, "serif"), (RUBIK, "rubik"), (MONO, "mono-Regular"), (MONO_MEDIUM, "mono-Medium"), (MONO_BOLD, "mono-Bold")] {
+        let path = "${DATA}fonts/${name}.ttf"
+        if !bloodshot.register_font_file(path, slot) { fail broken(path) }
+        fonts.push(bloodshot.FontSpec { slot, spec: path })
+    }
+    fonts
+}
+
+priv fn build_scene(sound: bool) -> bloodshot.Scene<Film> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    let fonts = register_fonts()?
+    let all: Vec<Line> = []
+    for (s, track) in lines() { all.push(shape(s, SERIF, 0.76, track, 1.55)?) }
+    all.push(shape("Maximize your biterate.", RUBIK, 1.0, 0.0, 1.0)?)
+    let type = Type { lines: move all, ascent: 0.0 }
+    let .Some(blood) = type.find("BLOOD") else { fail broken("the headline") }
+    let wet = drips(type.lines[blood], 390.0)
+    let code: Vec<str> = []
+    for l in load("${DATA}code.txt")?.split("\n") { if l.len > 0 { code.push(l.clone()) } }
+    let seq = bloodshot.Seq.new()
+    for (at, name) in [(0u64, "Sucks"), (4500, "Name"), (8500, "Terminal"), (11500, "Pick"), (16500, "Playing"), (20500, "Stations"), (23800, "Drinks"), (25500, "Rates"), (30500, "Zero"), (34500, "Nerds"), (37500, "No reflection"), (42500, "Blood"), (46820, "Relax"), (48500, "Command"), (52500, "End")] {
+        seq.seek(bloodshot.ms(at))
+        let _ = seq.beat(name)
+    }
+    seq.seek(bloodshot.ms(58500))
+    let camera = player_moves(mut seq.tl)
+    bloodshot.Scene<Film> {
+        title: "Vamplifier", duration_ns: bloodshot.ms(58500), tl: seq.compile_timeline()?, camera: .Some(camera)
+        spec: bloodshot.CanvasSpec { shutter_samples: bloodshot.SubSamples(8u8), deep: true, ..bloodshot.CanvasSpec.hd1080p60() }
+        rig: Film {
+            type: move type
+            sound: Sound.load("${DATA}sound.txt")?
+            stacked: Logo.load("${DATA}lockup-stacked.svg")?
+            wide: Logo.load("${DATA}lockup-horizontal.svg")?
+            player: Recording.load("${DATA}player.txt")?
+            nerd: Recording.load("${DATA}nerd.txt")?
+            names: stations("${DATA}stations.txt")?
+            code: move code, veins: veins(), drips: move wet, plates: []
+        }
+        audio: if sound { [bloodshot.AudioClip.single("${DATA}soundtrack.wav")] } else { [] }, fonts: move fonts
+    }
+}
+
+pub fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        let shot = params.integer(bloodshot.IntParam { name: "pool", initial: 0, min: 0, max: 2, help: "0 renders the film, 1 and 2 the two traced shots that it plays" })?
+        let spp = params.integer(bloodshot.IntParam { name: "spp", initial: 4, min: 1, max: 64, help: "Paths per pixel of a traced shot" })?
+        let .Some(opts) = params.finish()? else { return 0u8 }
+        if shot > 0 { register_fonts()?; return bloodshot.run_scene_cli(pool_scene(shot.to_u64(), spp.to_u32())?, opts) }
+        let film = build_scene(opts.uses_audio())?
+        let one = bloodshot.VideoSource.open("${DATA}pool1.mp4")?
+        let two = try { bloodshot.VideoSource.open("${DATA}pool2.mp4")? } catch {
+            e => { one.close(); fail e }
+        }
+        film.rig.plates = [one.plate(), two.plate()]
+        let code = bloodshot.run_scene_cli(film, opts)
+        one.close()
+        two.close()
+        code
+    } catch {
+        e => { std.sys.Stdio.eprintln("Vamplifier: ${e.detail}"); 1u8 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        run(std.os.args())
+    }
+}

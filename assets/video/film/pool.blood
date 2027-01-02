@@ -1,0 +1,306 @@
+/// The pool of blood. Two shots, path traced: the logo that rises out of it, and the moon over it.
+/// The camera looks straight ahead, so a flat drawing that stands in the pool stays flat, and the
+/// film can lay the sharp vectors over the traced picture.
+namespace bloodshot.vamplifier
+
+/// The field of view, and how high the camera hangs above the blood. What stands `DEPTH` away has
+/// its foot at storyboard line 700, and the horizon is line 540.
+priv const FOV: f32 = 30.0
+pub const FOCAL: f32 = 2015.3
+pub const DEPTH: f32 = 10.0
+priv const HIGH: f32 = 0.7939
+pub const SHORE: f32 = 700.0
+
+/// Where a storyboard point is in the world, on the plane of the logo.
+priv fn world(x: f32, y: f32) -> bloodshot.V3 {
+    bloodshot.v3((x - 960.0) * DEPTH / FOCAL, HIGH - (y - 540.0) * DEPTH / FOCAL, -DEPTH)
+}
+/// How far the camera has moved towards the plane, `u` seconds into the shot of the logo.
+pub fn dolly(u: f32) -> f32 { 0.52 * (1.0 - exp(-u * 0.5)) + 0.20 * (1.0 - exp(-u * 6.0)) - 0.20 }
+/// The same move for the flat drawings: a zoom around the middle of the horizon.
+pub fn zoom_of(d: f32) -> f32 { DEPTH / (DEPTH - d) }
+
+/// A drop that falls back into the pool.
+@derive(Copy)
+priv struct Hit { x: f32, z: f32, t: f32, a: f32 }
+@derive(Copy)
+priv struct Spray { x: f32, z: f32, vx: f32, vy: f32, vz: f32, r: f32, t: f32 }
+priv const FALL: f32 = 7.74
+
+/// The surface: slow swells, a wave from the logo, and a ring for every drop.
+priv struct Blood { logo: bool, hits: Vec<Hit>, rows: u64, cols: u64, near: f32 }
+
+priv fn wave(a: f32, kx: f32, kz: f32, w: f32, x: f32, z: f32, t: f32, mut g: [f32; 2]) -> f32 {
+    let q = kx * x + kz * z + w * t
+    let c = a * cos(q)
+    g[0] += kx * c
+    g[1] += kz * c
+    a * sin(q)
+}
+/// The height at a place, without the swells.
+priv fn Blood.rings(b: Blood, x: f32, z: f32, t: f32) -> f32 {
+    let h: f32 = 0.0
+    for k in b.hits {
+        let u = t - k.t
+        if u <= 0.0 || u > 4.0 { continue }
+        let dx = x - k.x
+        let dz = z - k.z
+        let wide = k.a > 0.03
+        let ex = if wide { max(dx.abs() - 2.3, 0.0) } else { dx }
+        let r = std.f32.sqrt(ex * ex + dz * dz)
+        let front = u * if wide { 1.9 } else { 1.05 }
+        let d = (r - front) / (if wide { 0.55 } else { 0.16 } + 0.16 * u)
+        if d > 3.0 || d < -3.0 { continue }
+        h += k.a * exp(-d * d) * exp(-u * 1.1) * cos((r - front) * if wide { 7.5 } else { 21.0 })
+    }
+    h
+}
+impl bloodshot.PatchSource for Blood {
+    fn sample_vertex(b: Blood, index: u64, t_ns: u64) -> bloodshot.PatchVertex {
+        let (x, z) = b.place(index)
+        let t = bloodshot.secs(t_ns)
+        let far = 1.0 / (1.0 + z * z / 420.0)
+        let g: [f32; 2] = [0.0, 0.0]
+        let h = wave(0.0062, 1.7, 1.1, 0.9, x, z, t, mut g) + wave(0.0046, -1.3, 2.6, 1.3, x, z, t, mut g)
+        h += wave(0.0030, 3.9, 1.7, -1.7, x, z, t, mut g) + wave(0.0021, -2.9, 4.8, 2.1, x, z, t, mut g)
+        h += wave(0.0011, 6.1, -5.2, 2.9, x, z, t, mut g) + wave(0.0008, 2.2, 9.5, 3.3, x, z, t, mut g)
+        let d: f32 = 0.006
+        let r = b.rings(x, z, t)
+        let gx = (g[0] + (b.rings(x + d, z, t) - r) / d) * far
+        let gz = (g[1] + (b.rings(x, z + d, t) - r) / d) * far
+        bloodshot.PatchVertex { point: bloodshot.v3(x, (h + r) * far, z), normal: bloodshot.v3(-gx, 1.0, -gz).unit() }
+    }
+}
+/// The mesh has one row per few lines of the picture, so waves near the camera are as fine as the
+/// ones at the horizon.
+priv fn Blood.place(b: Blood, index: u64) -> (f32, f32) {
+    let row = (index / b.cols).to_f32() / (b.rows - 1).to_f32()
+    let col = (index % b.cols).to_f32() / (b.cols - 1).to_f32()
+    let line = mix(b.near, 3.0, row)
+    let away = HIGH * FOCAL / line
+    ((col - 0.5) * away * 1.10, -away)
+}
+
+/// A flat shape in the world that glows: a letter, a part of the logo, the moon.
+priv fn flat_mesh(tris: [Tri]) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    for q in tris {
+        for w in [q.a, q.b, q.c] {
+            m.indices.push(m.positions.len().to_u32())
+            m.positions.push(bloodshot.v3(w.x, -w.y, 0.0))
+            m.normals.push(bloodshot.v3(0.0, 0.0, 1.0))
+            m.uvs.push(bloodshot.UV3D { u: w.x, v: w.y })
+        }
+    }
+    m
+}
+priv fn disc_mesh() -> bloodshot.Mesh3D {
+    let n: u64 = 96
+    let tris: Vec<Tri> = []
+    for i in 0..n {
+        let a = TAU * i.to_f32() / n.to_f32()
+        let b = TAU * (i + 1).to_f32() / n.to_f32()
+        tris.push(Tri { a: p(0.0, 0.0), b: p(cos(a), sin(a)), c: p(cos(b), sin(b)), ab: true, bc: false, ca: true })
+    }
+    flat_mesh(tris.view_of())
+}
+
+priv struct Glyph { mesh: bloodshot.MeshId, x: f32, line: u64, order: f32 }
+
+pub struct Pool {
+    logo: bool
+    blood: Blood
+    skin: bloodshot.DynamicMesh3D
+    panel: bloodshot.MeshId
+    disc: bloodshot.MeshId
+    sign: bloodshot.MeshId
+    sign_w: f32
+    glyphs: Vec<Glyph>
+    haze: bloodshot.Map3D
+    red_sky: bloodshot.Map3D
+    spray: Vec<Spray>
+    spp: u32
+}
+
+/// The letters rise out of the blood, and sink again. 0 is under, 1 is up.
+pub fn letter_up(t: f32, at: f32, out: f32, order: f32) -> f32 {
+    let q = spring(unit((t - at - order * 0.028) / 0.85), 1.05, 5.5)
+    if t > out { let u = unit((t - out - order * 0.017) / 0.28); q - u * u * u * 1.2 } else { q }
+}
+
+/// Something that only gives light. `seen` tells whether the camera sees it, or only the blood.
+priv fn light(emission: bloodshot.V3, emissive_map: bloodshot.Map3D, seen: bool) -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: bloodshot.v3(0.0, 0.0, 0.0), roughness: 1.0, emission, emissive_map, camera_visible: seen }
+}
+priv fn glow_of(rgb: u32, k: f32) -> bloodshot.Material3D {
+    let c = bloodshot.V3.srgb(((rgb >> 16) & 255u32).to_u8(), ((rgb >> 8) & 255u32).to_u8(), (rgb & 255u32).to_u8())
+    bloodshot.Material3D { albedo: bloodshot.v3(0.0, 0.0, 0.0), roughness: 1.0, emission: c.mul(k) }
+}
+
+impl bloodshot.Painter for Pool {
+    fn draw(f: Pool, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        v.stack("pool", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let t = bloodshot.secs(sample.t_ns)
+            let open = f.camera(t)
+            let close = f.camera(t + stage.shutter_s)
+            stage.scene3d.begin_shutter(open, close, bloodshot.Trace3D {
+                spp: f.spp, bounces: 2u32, exposure: 1.0, firefly_limit: 6.0, environment: bloodshot.v3(0.0020, 0.0009, 0.0016)
+            })
+            // The haze at the horizon, and its light on the blood.
+            let wide: f32 = 150.0
+            let mid: f32 = if f.logo { 0.0 } else { 16.0 }
+            let back = bloodshot.Transform3D.at(bloodshot.v3(mid, 20.0, -90.0)).scaled(wide, 42.0, 1.0)
+            stage.scene3d.instance(f.panel, back, light(bloodshot.v3(1.0, 1.0, 1.0), f.haze, true))
+            // What only the blood sees: the same haze, and a red sky above it.
+            let front = bloodshot.Transform3D.at(bloodshot.v3(mid, 20.0, -89.0)).scaled(wide, 42.0, 1.0)
+            stage.scene3d.instance(f.panel, front, light(bloodshot.v3(1.0, 1.0, 1.0), f.red_sky, false))
+            let skin = bloodshot.Material3D { albedo: bloodshot.v3(0.62, 0.030, 0.052), metallic: 1.0, roughness: 0.03 }
+            let close_ns = sample.t_ns + (stage.shutter_s * 1.0e9).to_u64()
+            stage.scene3d.dynamic_shutter_instance(f.skin, f.blood, bloodshot.DynamicShutterSpec { open_ns: sample.t_ns, close_ns }, skin)
+            if f.logo { f.sign_shot(mut stage.scene3d, t, stage.shutter_s) } else { f.moon_shot(mut stage.scene3d, t) }
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { log_contrast: 1.0, bloom_threshold: 9.0, bloom_intensity: 0.0, vignette: 0.0, grain: 0.012, grain_seed: sample.frame.to_u32() })
+        }
+    }
+}
+priv fn Pool.camera(f: Pool, t: f32) -> bloodshot.Camera3D {
+    let d = if f.logo { dolly(t) } else { 0.024 * t }
+    bloodshot.Camera3D { eye: bloodshot.v3(0.0, HIGH, -d), target: bloodshot.v3(0.0, HIGH, -d - 1.0), fov_y_deg: FOV, focus_distance: DEPTH }
+}
+/// Two thin lamps beside the picture, above its edge: they only show where a wave turns to them.
+priv fn Pool.glints(f: Pool, mut s: bloodshot.Scene3D) {
+    s.instance(f.panel, bloodshot.Transform3D.at(bloodshot.v3(-6.6, 4.5, -14.0)).scaled(5.5, 0.16, 1.0), light(bloodshot.v3(1.9, 0.75, 1.1), bloodshot.Map3D {}, false))
+    s.instance(f.panel, bloodshot.Transform3D.at(bloodshot.v3(6.9, 4.7, -14.0)).scaled(5.0, 0.16, 1.0), light(bloodshot.v3(1.2, 0.70, 1.9), bloodshot.Map3D {}, false))
+}
+priv fn Pool.sign_shot(f: Pool, mut s: bloodshot.Scene3D, t: f32, open_s: f32) {
+    let hot = exp(-t * 7.0)
+    let w = 1010.0 * DEPTH / FOCAL
+    let at = world(960.0 - 505.0, SHORE - 599.4 + 3.0)
+    s.instance(f.sign, bloodshot.Transform3D.at(at).scaled(w / f.sign_w, w / f.sign_w, 1.0), glow_of(RED, 1.15 + 3.0 * hot))
+    f.glints(mut s)
+    let drops: Vec<bloodshot.Droplet> = []
+    for d in f.spray {
+        let u = t
+        let y = d.vy * u - FALL * 0.5 * u * u
+        if u > d.t { continue }
+        drops.push(bloodshot.Droplet { position: bloodshot.v3(d.x + d.vx * u, y, d.z + d.vz * u), radius: d.r, velocity: bloodshot.v3(d.vx, d.vy - FALL * u, d.vz).mul(open_s), stretch: 1.0 + 0.10 * (d.vy - FALL * u).abs() })
+    }
+    if !drops.is_empty() {
+        s.sphere_cloud(bloodshot.SphereCloud3D.from_droplets(drops.view_of()), bloodshot.Transform3D {}, bloodshot.Material3D {
+            albedo: bloodshot.v3(0.0, 0.0, 0.0), roughness: 1.0, emission: bloodshot.v3(0.62, 0.012, 0.036)
+        })
+    }
+}
+priv fn Pool.moon_shot(f: Pool, mut s: bloodshot.Scene3D, t: f32) {
+    let now = t + 37.5
+    let k = DEPTH / FOCAL
+    let my = 350.0 + 18.0 * (1.0 - out_expo(prog(now, 37.5, 2.0)))
+    let r: f32 = 262.0
+    for i in 0..12 {
+        let q = i.to_f32() / 11.0
+        let c = world(1500.0 - r * 0.3 * q * 0.62, my - r * 0.35 * q * 0.62)
+        let rr = r * (1.0 - q * 0.78) * k
+        let a = bloodshot.V3.srgb(183u8, 130u8, 219u8)
+        let b = bloodshot.V3.srgb(212u8, 171u8, 233u8)
+        s.instance(f.disc, bloodshot.Transform3D.at(c.add(bloodshot.v3(0.0, 0.0, 0.002 * i.to_f32()))).scaled(rr, rr, 1.0), bloodshot.Material3D {
+            albedo: bloodshot.v3(0.0, 0.0, 0.0), roughness: 1.0, emission: a.mul(1.0 - q).add(b.mul(q)).mul(0.95)
+        })
+    }
+    for g in f.glyphs {
+        let at: f32 = if g.line == 0 { 37.62 } else { 38.98 }
+        let out: f32 = if g.line == 0 { 38.86 } else { 99.0 }
+        let up = letter_up(now, at, out, g.order)
+        if up < -0.05 { continue }
+        let size = 140.0 / CAP * k
+        let base = world(100.0, SHORE - 5.0 + (1.0 - up) * 140.0 * 1.35)
+        s.instance(g.mesh, bloodshot.Transform3D.at(base.add(bloodshot.v3(g.x * size, 0.0, 0.0))).scaled(size, size, 1.0), glow_of(RED, 1.15))
+    }
+    f.glints(mut s)
+}
+
+/// The haze: bright at the horizon and in the middle, gone at the top and the sides. `red` adds the
+/// sky that gives the blood its colour.
+priv fn sky_map(red: f32) -> bloodshot.Color2D {
+    let px = bloodshot.Color2D { w: 256u32, h: 128u32, r: [], g: [], b: [], a: [] }
+    for y in 0..128 {
+        for x in 0..256 {
+            let u = (x.to_f32() + 0.5) / 128.0 - 1.0
+            let q = 1.0 - (y.to_f32() + 0.5) / 128.0
+            let a = exp(-q * 7.5) * exp(-u * u * 7.0)
+            let b = red * smooth(unit((q - 0.10) / 0.40)) * exp(-u * u * 3.4)
+            px.r.push(0.0055 + 0.17 * a + 0.085 * b)
+            px.g.push(0.0026 + 0.060 * a + 0.0035 * b)
+            px.b.push(0.0042 + 0.30 * a + 0.013 * b)
+            px.a.push(1.0)
+        }
+    }
+    px
+}
+
+/// Shot 1 is the logo, shot 2 the moon.
+pub fn pool_scene(shot: u64, spp: u32) -> bloodshot.Scene<Pool> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    let logo = shot == 1
+    let g = bloodshot.Geometry3D {}
+    let spray: Vec<Spray> = []
+    let hits: Vec<Hit> = []
+    let k = DEPTH / FOCAL
+    if logo {
+        hits.push(Hit { x: 0.0, z: -DEPTH, t: -0.05, a: 0.085 })
+        for i in 0..150 {
+            let n = i.to_f32()
+            let r = rnd(n + 0.9)
+            let d = Spray {
+                x: (rnd(n) - 0.5) * 1000.0 * k, z: -DEPTH + (rnd(n + 0.2) - 0.35) * 0.7
+                vx: (rnd(n + 0.7) - 0.5) * 620.0 * k, vy: (260.0 + rnd(n + 0.3) * 760.0) * k, vz: (rnd(n + 0.5) - 0.3) * 2.6
+                r: (1.6 + r * r * r * 9.5) * k, t: 0.0
+            }
+            let fall = 2.0 * d.vy / FALL
+            spray.push(Spray { t: fall, ..d })
+            if d.r > 4.4 * k { hits.push(Hit { x: d.x + d.vx * fall, z: d.z + d.vz * fall, t: fall, a: d.r * 0.35 }) }
+        }
+    } else {
+        // A few drops, for the life of it.
+        for q in [[-2.4f32, -6.2, 0.7], [3.1, -7.6, 1.5], [1.2, -5.2, 2.5], [-1.0, -8.0, 3.4]] { hits.push(Hit { x: q[0], z: q[1], t: q[2], a: 0.011 }) }
+        hits.push(Hit { x: 2.68, z: -9.4, t: 2.43, a: 0.026 })
+    }
+    let blood = Blood { logo, hits: move hits, rows: 300, cols: 420, near: 690.0 }
+    let rest = bloodshot.Mesh3D {}
+    for i in 0..blood.rows * blood.cols {
+        let (x, z) = blood.place(i)
+        rest.positions.push(bloodshot.v3(x, 0.0, z))
+        rest.normals.push(bloodshot.v3(0.0, 1.0, 0.0))
+        rest.uvs.push(bloodshot.UV3D { u: x, v: z })
+    }
+    for j in 0..blood.rows - 1 {
+        for i in 0..blood.cols - 1 {
+            let a = (j * blood.cols + i).to_u32()
+            let b = a + blood.cols.to_u32()
+            for q in [a, a + 1u32, b + 1u32, a, b + 1u32, b] { rest.indices.push(q) }
+        }
+    }
+    let skin = g.add_dynamic_mesh(move rest, true)?
+    let haze = sky_map(0.0).upload_hdr16(mut g)?
+    let red_sky = sky_map(1.0).upload_hdr16(mut g)?
+    let sign = Logo.load("${DATA}lockup-stacked.svg")?
+    let glyphs: Vec<Glyph> = []
+    let n: u64 = 0
+    for s in ["NO ACCOUNT", "NO TRACKING"] {
+        let l = shape(s, SERIF, 0.76, 0.0, 1.55)?
+        for i in 0..l.letters.len() {
+            if !l.letters[i].blank { glyphs.push(Glyph { mesh: g.add(flat_mesh(l.letters[i].tris.view_of())), x: l.letters[i].x, line: n, order: i.to_f32() }) }
+        }
+        n += 1
+    }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat(if logo { "Logo" } else { "Moon" })
+    let long = bloodshot.ms(if logo { 4000 } else { 5000 })
+    seq.seek(long)
+    bloodshot.Scene<Pool> {
+        title: "Vamplifier pool", duration_ns: long, tl: seq.compile_timeline()?
+        spec: bloodshot.CanvasSpec { shutter_samples: bloodshot.SubSamples(1u8), deep: true, ..bloodshot.CanvasSpec.hd1080p60() }
+        rig: Pool {
+            logo, blood: move blood, skin, panel: g.add(bloodshot.Mesh3D.panel()), disc: g.add(disc_mesh())
+            sign: g.add(flat_mesh(sign.tris.view_of())), sign_w: sign.w, glyphs: move glyphs, haze, red_sky, spray: move spray, spp
+        }
+        geometry: move g, audio: []
+    }
+}
