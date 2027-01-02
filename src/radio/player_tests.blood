@@ -338,6 +338,18 @@ test "a station that never answers well is given up" {
     }
 }
 
+test "a station that played before gets another chance" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let plays: Vec<Step> = [ok_head(""), .Send(song(CD, music(CD, 800, 1), 7, "A", "B")?)]
+        let full: Vec<Step> = [.Send(bytes("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"))]
+        // Such as the page of a hotel where you have to log in.
+        let page: Vec<Step> = [ok_head(""), .Send(bytes("<html>Welcome</html>"))]
+        let o = session([plays.clone(), full, page, plays], Tape {}, [Cue { when: "problem Area.Station: the station doesn't let you in", act: .Volume(100) }, Cue { when: "problem Area.Station: this station sends a web page", act: .Volume(100) }], "reviving: the station ended the stream")?
+        assert !o.has("failed")
+        assert o.tape.pcm.len() == 2 * wide(music(CD, 800, 1), 16).len()
+    }
+}
+
 test "a redirect to plain FLAC with ICY titles" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let a = music(CD, 800, 3)

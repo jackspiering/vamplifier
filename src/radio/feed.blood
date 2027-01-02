@@ -180,12 +180,15 @@ pub fn feed(station: Station, q: Queue)
         let r = try visit(station, q, mut played)
         if r is .Ok(_) { return } // the player has gone
         let .Err(f) = r else { return }
+        // A station that played before is no lost cause. Its server may be full for a moment,
+        // or your network may want you to log in first.
+        let passing = ever && !played
         if played {
             ever = true
             failures = 0
         }
         failures += 1
-        if f.lasting || (!ever && failures >= TRIES) {
+        if (f.lasting && !passing) || (!ever && failures >= TRIES) {
             let _ = q.pieces.send(.Refused(f.clone()))
             return
         }
