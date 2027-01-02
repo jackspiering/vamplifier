@@ -95,6 +95,9 @@ priv const AHEAD: u64 = 5
 /// How often the output may fail in a row before we give up.
 priv const SOUND_TRIES: u32 = 5
 priv const SECOND: u64 = 1_000_000_000
+/// An output that worked gets at least this long to come back. A sound server that starts
+/// again needs a few seconds.
+priv const SOUND_PATIENCE: u64 = 15 * SECOND
 /// Stations send in bursts, so the speed is an average over this many seconds.
 priv const SPEED_OVER: u64 = 5
 /// Titles to pass on per second.
@@ -248,6 +251,9 @@ priv struct Deck {
     /// Whether the speaker is open for `format`.
     open: bool = false
     sound_failures: u32 = 0
+    /// When the first of those was, and whether the output worked before.
+    failed_at: u64 = 0
+    worked: bool = false
     output: Playing = Playing {}
     check_at: u64 = 0
     track: Track = Track {}
@@ -462,10 +468,13 @@ priv fn Deck.sound(mut d: Deck, mut p: Player, f: flac.Format, pcm: [u8], q: Que
 
 /// Counts a failure of the output, and says whether to give up. Later failures
 /// are followed by a pause, because a new output may need a moment.
-priv fn Deck.sound_failed(mut d: Deck, why: str) -> bool needs { Listener, std.tasks.Tasks } {
-    Listener.tell(.Problem(Problem { area: .Output, why: why.clone() }))
+priv fn Deck.sound_failed(mut d: Deck, why: str) -> bool needs { Listener, std.sys.Clock, std.tasks.Tasks } {
+    let now = std.sys.Clock.now()
+    if d.sound_failures == 0 { d.failed_at = now }
+    // After that many, another one is no news.
+    if d.sound_failures < SOUND_TRIES { Listener.tell(.Problem(Problem { area: .Output, why: why.clone() })) }
     d.sound_failures += 1
-    if d.sound_failures >= SOUND_TRIES { return true }
+    if d.sound_failures >= SOUND_TRIES && !(d.worked && now - d.failed_at < SOUND_PATIENCE) { return true }
     if d.sound_failures > 1 { let _ = try std.tasks.sleep(std.time.millis(500)) }
     false
 }
@@ -477,6 +486,7 @@ priv fn Deck.check_output(mut d: Deck) needs { Speaker, Listener, std.sys.Clock 
     if now < d.check_at { return }
     d.check_at = now + 5 * SECOND
     d.sound_failures = 0
+    d.worked = true
     let on = Speaker.playing_on()
     if on.name.is_empty() { on.name = d.output.name.clone() }
     if on == d.output { return }
