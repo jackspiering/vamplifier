@@ -84,6 +84,12 @@ test "a damaged file is kept aside, not overwritten" {
         assert r is .Err(_)
         assert std.sys.Fs.read_text("/home/data/favourites.json.damaged")? == "[{\"name\": \"Cry"
         assert s.toggle_favourite(radio("a"))?.len() == 1
+        // And when it happens again, the first one is still there.
+        std.sys.Fs.write("/home/data/favourites.json", std.bytes.of_str("[{"))?
+        let again = try s.favourites()
+        assert again is .Err(e) && e.why.contains("It is now /home/data/favourites.json.damaged2,")
+        assert std.sys.Fs.read_text("/home/data/favourites.json.damaged")? == "[{\"name\": \"Cry"
+        assert std.sys.Fs.read_text("/home/data/favourites.json.damaged2")? == "[{"
     }
 }
 

@@ -248,10 +248,17 @@ priv fn is_too_large(path: str) -> bool needs { std.sys.Fs } {
     st.kind is .File && st.len > LARGEST_FILE
 }
 
-/// Moves a file out of the way, and says so.
+/// Moves a file out of the way, and says so. An earlier one stays, because that may be the
+/// one with everything in it.
 priv fn set_aside(path: str, what: str) -> ShelfError needs { std.sys.Fs } {
-    std.sys.Fs.rename(path, "$path.damaged") catch { _ => return ShelfError { why: "$path is $what" } }
-    ShelfError { why: "$path is $what. It is now $path.damaged, and Vamplifier starts a new one." }
+    let to = "$path.damaged"
+    let n: u64 = 2
+    while (try std.sys.Fs.stat(to)).is_ok() {
+        to = "$path.damaged$n"
+        n += 1
+    }
+    std.sys.Fs.rename(path, to) catch { _ => return ShelfError { why: "$path is $what" } }
+    ShelfError { why: "$path is $what. It is now $to, and Vamplifier starts a new one." }
 }
 
 priv fn write<T: std.Json>(dir: str, name: str, value: T) needs { std.sys.Fs } fails { ShelfError } {
