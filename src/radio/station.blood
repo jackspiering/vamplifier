@@ -184,6 +184,9 @@ pub fn add_new(mut out: Vec<Station>, more: [Station]) {
     for s in more { if known.insert(s.url.clone()) { out.push(s.clone()) } }
 }
 
+/// Takes off the invisible mark that Windows likes to put at the start of a text.
+pub fn without_mark(text: str) -> str { if text.starts_with("\u{feff}") { text[3..].clone() } else { text.clone() } }
+
 /// Reads a playlist. Lines it can't use are skipped, and an address counts once.
 pub fn parse_m3u(text: str) -> Vec<Station> {
     let out: Vec<Station> = []
@@ -192,7 +195,7 @@ pub fn parse_m3u(text: str) -> Vec<Station> {
     let quality: Option<Quality> = .None
     let genre = ""
     let country = ""
-    for raw in text.split("\n") {
+    for raw in without_mark(text).split("\n") {
         let line = clean(raw)
         if line.starts_with("#EXTINF:") {
             let (details, title) = split_details(line[8..].clone())

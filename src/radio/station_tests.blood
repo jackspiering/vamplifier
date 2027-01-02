@@ -37,6 +37,16 @@ test "copes with other people's playlists" {
     assert got[2].name == "http://c.example/"
 }
 
+test "a playlist is a playlist, also without its usual first line" {
+    let url = "https://example.org/a.m3u"
+    for yes in ["#EXTM3U\n", "\u{feff}#EXTM3U\r\n", "\r\n\n#EXTM3U", "#EXTINF:-1,One\n", "# mine", "http://a.example/", "\u{feff}HTTPS://a.example/"] { std.test.assert_eq(yes, begins_playlist(yes, url), true) }
+    for no in ["", "fLaC", "OggS", "<html>", "hello"] { std.test.assert_eq(no, begins_playlist(no, url), false) }
+    // Another address has to say it itself.
+    assert begins_playlist("\u{feff}#EXTM3U", "https://example.org/a") && !begins_playlist("# mine", "https://example.org/a")
+    // The mark isn't part of the first address.
+    assert parse_m3u("\u{feff}http://a.example/\nhttp://b.example/\n").map({ s => s.url.clone() }) == ["http://a.example/", "http://b.example/"]
+}
+
 test "genres and countries, for playlists that have them" {
     for (details, genre, country) in [
         (" tvg-country=\"NL\" group-title=\"Pop;Rock\"", "Pop, Rock", "NL"),
@@ -186,6 +196,12 @@ test "the name of an address never has a password in it" {
     assert address_name("https://example.org:8000/user@home?mail=me@example.net") == "example.org/user@home"
     assert address_name("https://example.org#top") == "example.org"
     assert address_host("https://token@example.org/a") == "example.org"
+}
+
+test "the name of an IPv6 address" {
+    assert address_name("http://[2001:db8::1]:8000/rock?x=1") == "[2001:db8::1]/rock"
+    assert address_name("http://[2001:db8::1]/rock") == "[2001:db8::1]/rock"
+    for url in ["http://[2001:db8::1]:8000/rock", "http://[2001:db8::1]:8000", "http://[2001:db8::1]"] { std.test.assert_eq(url, address_host(url), "[2001:db8::1]") }
 }
 
 test "only a playlist at home may name stations at home" {
