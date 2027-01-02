@@ -8,6 +8,7 @@ A last search for bugs found these, and they are fixed:
 
 - When the sound of your system starts again, such as after an update, Vamplifier no longer gives up after two seconds. An output that worked gets 15 seconds to come back
 - When a station drops the connection and then refuses you for a moment, Vamplifier keeps trying. It used to stop for good
+- On a Mac, an output that refuses a new sample rate, or needs more than two seconds for it, plays now. macOS then resamples the sound, and Vamplifier says so
 - More playlists work from an address: those that begin with an empty line, a comment or the invisible mark that Windows adds
 - `vamp remove ""` no longer removes your station if you have only one of your own
 - A second damaged file no longer replaces the first one that Vamplifier kept for you

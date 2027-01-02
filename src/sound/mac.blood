@@ -293,7 +293,9 @@ pub fn Client.start(mut c: Client, rate: u32, channels: u8, choice: str)
     if now != best {
         // First, so closing puts it back when the device took the rate but was slow to say so.
         if c.old_rate == 0 { c.old_rate = now }
-        set_rate(c, best)?
+        // Some outputs refuse, or need longer than we wait. macOS then resamples, and the
+        // player says so. Failing here would mean that such an output never plays.
+        let _ = try set_rate(c, best)
     }
     c.frame = channels.to_u64() * 3
     c.size = rate.to_u64() / 20 * c.frame
